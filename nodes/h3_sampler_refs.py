@@ -28,10 +28,16 @@ except Exception:
         _h3_info = _h3_error = _h3_noop
 
 
-def _h3_fail(message, exc_type=RuntimeError, title="H3 Multishot", tag=None):
+def _h3_fail(message, exc_type=RuntimeError,
+             title="Multishot Advance Sampler", tag=None):
     msg = str(message)
     _h3_error(msg, title=title, tag=tag)
     return exc_type(msg)
+
+
+def _h3_i2va_alignment_prefix():
+    return ("For the target video, at 0.00 seconds into the target video, "
+            "<Picture 1> (from [Shot 1]) is fully referenced.\n\n")
 
 
 def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
@@ -48,7 +54,7 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
     for item, block in zip(ref_image_items, ref_image_blocks):
         ref_items.append(item)
         ref_blocks.append(block)
-    # KursatAs 2026-08-19 04:45: voice identity remains stored in voice_block,
+    # KursatAs 2026-08-19: voice identity remains stored in voice_block,
     # but it only enters conditioning for shots that explicitly speak.
     if voice_block is not None and speech_active:
         ref_items.append({"type": "audio"})
@@ -80,7 +86,7 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
     # trigger invented dialogue.
     extra_clips = []
     if reference_video is not None and int(reference_video.shape[0]):
-        # KursatAs 2026-08-19 04:45: for silent shots, keep the visual
+        # KursatAs 2026-08-19: for silent shots, keep the visual
         # reference clip but withhold its audio so it cannot act as dialogue
         # conditioning.
         rv_audio = reference_video_audio if speech_active else None
@@ -94,16 +100,16 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
                 "sample_rate": sr,
             }
             if si == 1:
-                print("[H3Memory] reference_video: %d frame(s), no audio "
+                print("[Multishot-Advance] reference_video: %d frame(s), no audio "
                       "supplied - pairing with silence" % rv_n, flush=True)
         elif rv_audio is not None and si == 1:
-            print("[H3Memory] reference_video: %d frame(s) + audio" % rv_n,
+            print("[Multishot-Advance] reference_video: %d frame(s) + audio" % rv_n,
                   flush=True)
         elif not speech_active and reference_video_audio is not None and si == 1:
-            print("[H3Memory] reference_video: %d frame(s), audio withheld "
+            print("[Multishot-Advance] reference_video: %d frame(s), audio withheld "
                   "by speech guard for this silent shot" % rv_n, flush=True)
         if si == 1 and rv_n > 64:
-            print("[H3Memory] reference_video is %d frames; it is "
+            print("[Multishot-Advance] reference_video is %d frames; it is "
                   "subsampled to 2 fps but that is still a lot of reference "
                   "tokens on EVERY step. Trim the clip before wiring it."
                   % rv_n, flush=True)
@@ -121,11 +127,11 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
         fr = fr[:_jb_grid(fr.shape[0])]
         z = video_vae.encode(fr)
         a_lat, a_t = (None, 0)
-        # KursatAs 2026-08-19 04:45: bank clips become video_audio only for
+        # KursatAs 2026-08-19: bank clips become video_audio only for
         # speaking shots. Silent shots use kind=video to preserve continuity
         # without injecting previous speech.
         if speech_active and clip_audio is not None:
-            # KursatAs 2026-08-15 18:37: route through ref-audio compat.
+            # KursatAs 2026-08-15: route through ref-audio compat.
             a_lat, a_t = _encode_ref_audio_compat(mmh3, audio_vae, clip_audio)
             # the soundtrack takes its own <Audio j>, emitted before <Video k>
             ref_items.append({"type": "audio"})
@@ -179,7 +185,7 @@ def h3_build_shot_keyframes(mmh3, si, prompt, continuity, keyframe_images,
             "boundary plates (and enable their gate) for N shots, or switch "
             "continuity to context_pin.")
         raise _h3_fail(msg, ValueError, "H3 FLF chain config",
-                       tag="H3Memory")
+                       tag="MultishotAdvanceSampler")
 
     if continuity == "flf_chain" and keyframe_images is not None:
         # TRUE FFLF: shot i runs between boundary image i and i+1.
@@ -197,15 +203,18 @@ def h3_build_shot_keyframes(mmh3, si, prompt, continuity, keyframe_images,
             kf_vision.append(kf_b)
             keyframes.append({"resolved_frame_index": frame_count - 1,
                               "image": kf_b})
-            # the documented FL2VA alignment instruction, first line
+            # KursatAs 2026-08-21: keep keyframe prompts on the guide's
+            # KursatAs 2026-08-21: first-line alignment contract.
             prompt = (
-                "How the reference pictures align with the target video - "
+                "How the reference pictures align with the target video — "
                 "Picture 1 (from Shot 1) aligns with the 0.00-second mark of "
                 "the target video; Picture 2 (from Shot 1) aligns with the "
                 "%.2f-second mark of the target video.\n\n"
                 % (frame_count / 24.0)
             ) + prompt
-        print("[H3Memory] FFLF shot %d: pinned between boundary keyframes %d "
+        else:
+            prompt = _h3_i2va_alignment_prefix() + prompt
+        print("[Multishot-Advance] FFLF shot %d: pinned between boundary keyframes %d "
               "and %d" % (si + 1, si, min(si + 1, n_kf - 1)), flush=True)
     elif last_tail is not None and continuity == "first_frame":
         # the model's own hand-off: the previous last frame goes in BOTH ways
@@ -216,6 +225,7 @@ def h3_build_shot_keyframes(mmh3, si, prompt, continuity, keyframe_images,
         kf_img = mmh3._resize(last_tail[-1:], width, height, "disabled")
         kf_vision.append(kf_img)
         keyframes.append({"resolved_frame_index": 0, "image": kf_img})
+        prompt = _h3_i2va_alignment_prefix() + prompt
     elif last_tail is not None and continuity == "seamless":
         kf_img = mmh3._resize(last_tail[-1:], width, height, "disabled")
         keyframes.append({"resolved_frame_index": 0, "image": kf_img})
@@ -228,7 +238,7 @@ def h3_build_shot_keyframes(mmh3, si, prompt, continuity, keyframe_images,
         # Indices 4 and 8 are INTERIOR anchors, which stock comfy rejects. Our
         # layout patch generalises the math.
         #
-        # KursatAs 2026-08-17 09:54: only an ACTIVE Motion-Context layout patch
+        # KursatAs 2026-08-17: only an ACTIVE Motion-Context layout patch
         # owns this site. A registered node alone should not block
         # seamless_tail; a live MC layout patch should, since it only serves
         # rows carrying its own marker and these raw keyframes would fall
@@ -245,17 +255,17 @@ def h3_build_shot_keyframes(mmh3, si, prompt, continuity, keyframe_images,
                 "continuity=context_pin (better, and it is what that pack is "
                 "for), or first_frame, or remove that pack to use "
                 "seamless_tail.")
-            _h3_error(msg, topic="seamless_tail_conflict", tag="H3Memory")
+            _h3_error(msg, topic="seamless_tail_conflict", tag="MultishotAdvanceSampler")
             raise ValueError(msg)
         if si == 1 and mc_status["registered"]:
-            # KursatAs 2026-08-17 09:54: a registered Motion-Context node is
+            # KursatAs 2026-08-17: a registered Motion-Context node is
             # not enough to block seamless_tail; only an active layout patch
             # owns the site.
             msg = ("seamless_tail: Motion-Context node is registered but its "
                    "layout patch is not active; using H3's "
                    "interior-keyframe patch.")
-            print("[H3Memory] " + msg, flush=True)
-            _h3_info(msg, topic="seamless_tail", tag="H3Memory",
+            print("[Multishot-Advance] " + msg, flush=True)
+            _h3_info(msg, topic="seamless_tail", tag="MultishotAdvanceSampler",
                      timeout_ms=7000)
         ik_ok, ik_msg = ensure_interior_keyframes(verbose=False)
         if not ik_ok:
@@ -263,7 +273,7 @@ def h3_build_shot_keyframes(mmh3, si, prompt, continuity, keyframe_images,
                 "continuity=seamless_tail needs interior keyframe anchors "
                 f"and the layout patch failed: {ik_msg}. Use "
                 "continuity=first_frame or context_pin instead.")
-            _h3_error(msg, topic="seamless_tail_unavailable", tag="H3Memory")
+            _h3_error(msg, topic="seamless_tail_unavailable", tag="MultishotAdvanceSampler")
             raise ValueError(msg)
         for j in range(tail_k + 1):
             pi = -(1 + 4 * (tail_k - j))          # -9, -5, -1
@@ -291,8 +301,8 @@ def h3_build_shot_keyframes(mmh3, si, prompt, continuity, keyframe_images,
             msg = ("end_anchor ignored in first_frame mode: a last-frame pin "
                    "makes fl2va plan a camera MOVE between the two frames. "
                    "Control drift with prompt wording instead.")
-            print("[H3Memory] " + msg, flush=True)
-            _h3_info(msg, topic="end_anchor", tag="H3Memory")
+            print("[Multishot-Advance] " + msg, flush=True)
+            _h3_info(msg, topic="end_anchor", tag="MultishotAdvanceSampler")
     elif end_anchor and house_frame is not None and si > 0:
         # return-to-house DOUBLE pin at the shot's tail: closes the compounding
         # push-in creep so the next join inherits a tail the text agrees with.

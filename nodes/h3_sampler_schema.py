@@ -383,7 +383,7 @@ def h3_memory_sampler_input_types():
         "save_every_shot": ("BOOLEAN", {
             "default": True, "label_on": "write each shot as it decodes",
             "label_off": "off",
-            # KursatAs 2026-08-19 20:37: keep the UI text aligned with the
+            # KursatAs 2026-08-19: keep the UI text aligned with the
             # renamed Multishot Advance per-shot output folder.
             "tooltip": "Write EVERY shot to "
                        "output/video/multishot_advance_shots/ the "
@@ -549,8 +549,9 @@ def h3_memory_sampler_input_types():
                        "clips and continue from the first changed --- "
                        "prompt. rebuild_cache: ignore old cache, render "
                        "all clips, and write a fresh cache."}),
-        "project": ("H3_ADVANCE_PROJECT", {
-            "tooltip": "Optional project handle from H3 Advance Project. "
+        "project": ("MULTISHOT_ADVANCE_PROJECT", {
+            "tooltip": "Optional project handle from Multishot Advance "
+                       "Project. "
                        "When connected, shot-cache prefixes are read/written "
                        "under the project folder and only the safe unchanged "
                        "prefix reported by the project can be restored."}),

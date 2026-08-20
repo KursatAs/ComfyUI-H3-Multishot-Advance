@@ -11,24 +11,28 @@ except Exception:
             return False
 
 try:
-    from .h3_model_runtime import _H3ModelLoaderSupport
+    from .h3_model_runtime import _MultishotAdvanceModelLoaderSupport
 except Exception:
-    from h3_model_runtime import _H3ModelLoaderSupport
+    from h3_model_runtime import _MultishotAdvanceModelLoaderSupport
 
 try:
-    from .h3_clip_runtime import _H3ClipLoaderSupport
+    from .h3_clip_runtime import _MultishotAdvanceClipLoaderSupport
 except Exception:
-    from h3_clip_runtime import _H3ClipLoaderSupport
+    from h3_clip_runtime import _MultishotAdvanceClipLoaderSupport
 
 
-def _h3_fail(message, exc_type=RuntimeError, title="H3 Multishot", tag=None):
+def _h3_fail(message, exc_type=RuntimeError,
+             title="Multishot Advance Multi Model Loader", tag=None):
     msg = str(message)
     _h3_error(msg, title=title, tag=tag)
     return exc_type(msg)
 
 
-class H3MultiLoader:
+class MultishotAdvanceMultiModelLoader:
     """Load the full MiniMax-H3 model stack from one node."""
+
+    MODEL_SLOT_1 = "model_1"
+    MODEL_SLOT_2 = "model_2"
 
     @staticmethod
     def _vae_names():
@@ -69,15 +73,28 @@ class H3MultiLoader:
             pass
         return (values, options, *spec[2:])
 
+    @staticmethod
+    def _model_slot_spec(spec, label):
+        if not isinstance(spec, tuple) or not spec:
+            return spec
+        values = spec[0]
+        options = dict(spec[1]) if len(spec) > 1 and isinstance(spec[1], dict) else {}
+        options["tooltip"] = (
+            f"{label}. Pick a MiniMax-H3 diffusion model. Only the slot chosen "
+            "by active_model is loaded.")
+        return (values, options, *spec[2:])
+
     @classmethod
     def INPUT_TYPES(cls):
-        model_inputs = _H3ModelLoaderSupport.input_types()
-        clip_inputs = _H3ClipLoaderSupport.input_types()
+        model_inputs = _MultishotAdvanceModelLoaderSupport.input_types()
+        clip_inputs = _MultishotAdvanceClipLoaderSupport.input_types()
         vaes = cls._vae_names()
-        # KursatAs 2026-08-18 09:11: One H3 stack loader keeps the canvas
+        # KursatAs 2026-08-18: One H3 stack loader keeps the canvas
         # clean while preserving the exact proven model/CLIP/VAE loaders.
+        model_spec = model_inputs["required"]["model_name"]
         return {"required": {
-            "model_name": model_inputs["required"]["model_name"],
+            "model_1_name": cls._model_slot_spec(model_spec, "Model slot 1"),
+            "model_2_name": cls._model_slot_spec(model_spec, "Model slot 2"),
             "clip_name": clip_inputs["required"]["clip_name"],
             "clip_type": cls._clip_type_default(
                 clip_inputs["required"]["type"]),
@@ -93,6 +110,10 @@ class H3MultiLoader:
             "activation_reserve_gb":
                 model_inputs["optional"]["activation_reserve_gb"],
             "mmproj_name": clip_inputs["optional"]["mmproj_name"],
+            "active_model": ((cls.MODEL_SLOT_1, cls.MODEL_SLOT_2), {
+                "default": cls.MODEL_SLOT_1,
+                "tooltip": "Choose which MiniMax-H3 model slot is loaded. "
+                           "The inactive slot is not loaded at all."}),
         }}
 
     RETURN_TYPES = ("MODEL", "CLIP", "VAE", "VAE")
@@ -106,24 +127,32 @@ class H3MultiLoader:
     def VALIDATE_INPUTS(cls, **kwargs):
         return True
 
-    def load(self, model_name, clip_name, clip_type, video_vae_name,
+    def load(self, model_1_name, model_2_name, clip_name, clip_type, video_vae_name,
              audio_vae_name, activation_reserve_gb=0.0,
-             mmproj_name="(auto)"):
+             mmproj_name="(auto)", active_model=MODEL_SLOT_1):
         import nodes as core_nodes
         if str(video_vae_name).startswith("(no VAE"):
             raise _h3_fail("No VAE files found. Install the MiniMax-H3 video "
                            "and audio VAE files, then restart ComfyUI.",
                            RuntimeError, "H3 VAE missing",
-                           tag="H3MultiLoader")
+                           tag="MultishotAdvanceMultiModelLoader")
         if str(audio_vae_name).startswith("(no VAE"):
             raise _h3_fail("No VAE files found. Install the MiniMax-H3 video "
                            "and audio VAE files, then restart ComfyUI.",
                            RuntimeError, "H3 VAE missing",
-                           tag="H3MultiLoader")
+                           tag="MultishotAdvanceMultiModelLoader")
 
-        model = _H3ModelLoaderSupport().load(
+        active_model = str(active_model or self.MODEL_SLOT_1)
+        if active_model not in (self.MODEL_SLOT_1, self.MODEL_SLOT_2):
+            active_model = self.MODEL_SLOT_1
+        model_name = model_2_name if active_model == self.MODEL_SLOT_2 else model_1_name
+
+        # KursatAs 2026-08-20: dual model slots are a fast switch, not a
+        # two-model loader. Only the selected MiniMax-H3 checkpoint is touched;
+        # the inactive slot creates no disk load and no VRAM allocation.
+        model = _MultishotAdvanceModelLoaderSupport().load(
             model_name, activation_reserve_gb)[0]
-        clip = _H3ClipLoaderSupport().load(
+        clip = _MultishotAdvanceClipLoaderSupport().load(
             clip_name, clip_type, mmproj_name)[0]
         vae_loader = core_nodes.VAELoader()
         try:
@@ -131,14 +160,14 @@ class H3MultiLoader:
         except Exception as e:
             raise _h3_fail("Video VAE could not be loaded: %s" % e,
                            RuntimeError, "H3 video VAE missing",
-                           tag="H3MultiLoader")
+                           tag="MultishotAdvanceMultiModelLoader")
         try:
             audio_vae = vae_loader.load_vae(audio_vae_name)[0]
         except Exception as e:
             raise _h3_fail("Audio VAE could not be loaded: %s" % e,
                            RuntimeError, "H3 audio VAE missing",
-                           tag="H3MultiLoader")
-        # KursatAs 2026-08-19 19:22: project cache must identify the model
+                           tag="MultishotAdvanceMultiModelLoader")
+        # KursatAs 2026-08-19: project cache must identify the model
         # stack by stable names after a ComfyUI restart; runtime object ids are
         # deliberately not usable for long-lived projects.
         for obj, attrs in (
@@ -161,11 +190,17 @@ class H3MultiLoader:
                     setattr(obj, key, str(value))
                 except Exception:
                     pass
-        print("[H3MultiLoader] loaded model=%r, clip=%r, video_vae=%r, "
-              "audio_vae=%r" % (model_name, clip_name, video_vae_name,
-                                audio_vae_name), flush=True)
+        print("[Multishot-Advance] active %s loaded model=%r, clip=%r, "
+              "video_vae=%r, audio_vae=%r" % (
+                  active_model, model_name, clip_name, video_vae_name,
+                  audio_vae_name), flush=True)
         return (model, clip, video_vae, audio_vae)
 
 
-NODE_CLASS_MAPPINGS = {"H3MultiLoader": H3MultiLoader}
-NODE_DISPLAY_NAME_MAPPINGS = {"H3MultiLoader": "H3 Multi Model Loader"}
+NODE_CLASS_MAPPINGS = {
+    "MultishotAdvanceMultiModelLoader": MultishotAdvanceMultiModelLoader,
+}
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "MultishotAdvanceMultiModelLoader":
+        "Multishot Advance Multi Model Loader",
+}

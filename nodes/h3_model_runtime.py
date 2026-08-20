@@ -14,7 +14,8 @@ except Exception:
             return False
 
 
-def _h3_fail(message, exc_type=RuntimeError, title="H3 Multishot", tag=None):
+def _h3_fail(message, exc_type=RuntimeError,
+             title="Multishot Advance Multi Model Loader", tag=None):
     msg = str(message)
     _h3_error(msg, title=title, tag=tag)
     return exc_type(msg)
@@ -105,7 +106,7 @@ def _auto_cache_load():
         if _auto_cache.pop("_schema", None) != _AUTO_SCHEMA:
             _stale = len(_auto_cache)
             if _stale:
-                print("[H3AutoReserve] discarded %d cached reserve(s) written "
+                print("[Multishot-Advance] discarded %d cached reserve(s) written "
                       "before the partial-load measurement fix. Those numbers "
                       "could be inflated by the offloaded weight bytes and "
                       "never shrank. They re-measure on the next run."
@@ -130,7 +131,7 @@ def _auto_cache_store(key, pool_bytes):
         _io.open(_auto_cache_path(), "w", encoding="utf-8").write(
             json.dumps(_out, indent=1))
     except Exception as e:
-        print(f"[H3AutoReserve] cache write failed ({e}) - measurements "
+        print(f"[Multishot-Advance] cache write failed ({e}) - measurements "
               f"will not persist across restarts", flush=True)
     return True
 
@@ -339,7 +340,7 @@ def _install_auto_reserve(patcher, model_name):
                            "scaled to %.1f GB (pool tracks geometry, not "
                            "the checkpoint)"
                            % (bfrom[1] / 2**30, bfrom[0], borrowed / 2**30))
-                    print("[H3AutoReserve] first run with this model at this "
+                    print("[Multishot-Advance] first run with this model at this "
                           "shape - borrowing a measured pool from another "
                           "model/shape on this card: %.1f GB at cells=%d "
                           "scales to %.1f GB here. This shot still records "
@@ -407,7 +408,7 @@ def _install_auto_reserve(patcher, model_name):
                         "%.1f GB reported free"
                         % (_was / 2**30, reserve / 2**30, _w / 2**30,
                            _free / 2**30))
-                print("[H3AutoReserve] TIGHT: %.1f GB of weights against "
+                print("[Multishot-Advance] TIGHT: %.1f GB of weights against "
                       "%.1f GB reported free, so this shot has no headroom. "
                       "Reserving %.1f GB (the measured pool) rather than the "
                       "payload estimate, which does not fit. Note the reported "
@@ -436,7 +437,7 @@ def _install_auto_reserve(patcher, model_name):
                     reserve += _bump
                     how += (" | +driver headroom (tight) +%.1f GB"
                             % (_bump / 2**30))
-                    print("[H3AutoReserve] driver headroom (tight path): "
+                    print("[Multishot-Advance] driver headroom (tight path): "
                           "raising the reserve by %.1f GB so extra weights "
                           "stream instead of the peak riding the last few "
                           "percent of VRAM (that zone measured 2-12x slower)."
@@ -467,7 +468,7 @@ def _install_auto_reserve(patcher, model_name):
                             "yielded to weights): ~%.1f GB of weights can stay "
                             "resident"
                             % (_was / 2**30, reserve / 2**30, _resid / 2**30))
-                    print("[H3AutoReserve] pool need %.1f GB cannot fit "
+                    print("[Multishot-Advance] pool need %.1f GB cannot fit "
                           "beside %.1f GB of weights in %.1f GB free. "
                           "Reserving %.1f GB for the pool and letting the "
                           "weights stream - clamping the pool here does not "
@@ -476,7 +477,7 @@ def _install_auto_reserve(patcher, model_name):
                           % (_known_need / 2**30, _w / 2**30,
                              _free / 2**30, reserve / 2**30), flush=True)
                     if _card_max < _known_need:
-                        print("[H3AutoReserve] WARNING: even with zero weights "
+                        print("[Multishot-Advance] WARNING: even with zero weights "
                               "resident the card has %.1f GB for a %.1f GB "
                               "pool. This can die inside a CUDA kernel. Lower "
                               "frames_per_shot or resolution."
@@ -509,7 +510,7 @@ def _install_auto_reserve(patcher, model_name):
                     # A warning that cries wolf on every new resolution teaches
                     # people to cancel jobs that would have worked.
                     if _was > reserve * 1.35 and _known_need:
-                        print("[H3AutoReserve] WARNING: this shape previously "
+                        print("[Multishot-Advance] WARNING: this shape previously "
                               "MEASURED a %.1f GB activation pool and only "
                               "%.1f GB is available after the %.1f GB of "
                               "weights. That is not a slow render - it usually "
@@ -519,7 +520,7 @@ def _install_auto_reserve(patcher, model_name):
                               % (_known_need / 2**30, reserve / 2**30,
                                  _w / 2**30), flush=True)
                     elif _was > reserve * 1.35:
-                        print("[H3AutoReserve] first run at this shape - the "
+                        print("[Multishot-Advance] first run at this shape - the "
                               "%.1f GB figure is a placeholder (%.0f%% of "
                               "free), not a measurement, and has been clamped "
                               "to %.1f GB so the %.1f GB of weights stay "
@@ -554,7 +555,7 @@ def _install_auto_reserve(patcher, model_name):
                                       _AUTO_MIN_POOL))
                     how += (" | +driver headroom %.1f -> %.1f GB"
                             % (reserve / 2**30, _target / 2**30))
-                    print("[H3AutoReserve] driver headroom: raising the "
+                    print("[Multishot-Advance] driver headroom: raising the "
                           "reserve %.1f -> %.1f GB so ~%.1f GB of weights "
                           "stream instead of riding the last few percent "
                           "of VRAM (that zone measured 2-12x slower)."
@@ -566,7 +567,7 @@ def _install_auto_reserve(patcher, model_name):
         except Exception:
             pass
         _auto_session[key] = reserve
-        print(f"[H3AutoReserve] shape cells={cells}: reserving "
+        print(f"[Multishot-Advance] shape cells={cells}: reserving "
               f"{reserve/2**30:.1f} GB ({how})", flush=True)
         return reserve
 
@@ -606,7 +607,7 @@ def _auto_measure_end(before, patcher=None, steps=None):
         if best is None or sit < best:
             _auto_session[base_key] = sit
         elif best > 0 and sit > 2.5 * best:
-            print(f"[H3AutoReserve] SLOWDOWN: {sit:.0f}s/step vs "
+            print(f"[Multishot-Advance] SLOWDOWN: {sit:.0f}s/step vs "
                   f"{best:.0f}s/step earlier this session ({sit/best:.1f}x). "
                   f"This is the VRAM-spill signature: the driver is paging "
                   f"to system RAM instead of erroring. Fix: raise the "
@@ -620,7 +621,7 @@ def _auto_measure_end(before, patcher=None, steps=None):
         peak = torch.cuda.max_memory_reserved()
         total = torch.cuda.get_device_properties(0).total_memory
         if peak >= total * 0.97:
-            print(f"[H3AutoReserve] WARNING: peak reserved "
+            print(f"[Multishot-Advance] WARNING: peak reserved "
                   f"{peak/2**30:.1f} GB of {total/2**30:.1f} GB - the "
                   f"allocator hit the card's ceiling; any overflow was "
                   f"paged to system RAM by the driver (silent, slow).",
@@ -687,7 +688,7 @@ def _auto_measure_end(before, patcher=None, steps=None):
         _ceiling_bound = bool(_total) and peak > _total * 0.94
         if _partial and _ceiling_bound:
             _floor = _auto_cache_floor(key, pool)
-            print(f"[H3AutoReserve] measurement capped: only "
+            print(f"[Multishot-Advance] measurement capped: only "
                   f"{loaded/2**30:.1f} of {full/2**30:.1f} GB of weights were "
                   f"resident AND peak {peak/2**30:.1f} GB pressed the "
                   f"{_total/2**30:.1f} GB card, so the pool was truncated. "
@@ -699,7 +700,7 @@ def _auto_measure_end(before, patcher=None, steps=None):
             if pool > 512 * 1024**2:
                 _auto_cache_store(key, pool)
                 _auto_session.pop(key, None)
-                print(f"[H3AutoReserve] measured pool {pool/2**30:.1f} GB with "
+                print(f"[Multishot-Advance] measured pool {pool/2**30:.1f} GB with "
                       f"weights streaming ({loaded/2**30:.1f} of "
                       f"{full/2**30:.1f} GB resident). Peak {peak/2**30:.1f} GB "
                       f"stayed clear of the {_total/2**30:.1f} GB ceiling, so "
@@ -717,20 +718,20 @@ def _auto_measure_end(before, patcher=None, steps=None):
             # measured at 14-15.
             _pinned = _auto_session.get(key) or 0
             if _pinned and pool >= _pinned * 0.85:
-                print(f"[H3AutoReserve] discarding this shot's pool figure "
+                print(f"[Multishot-Advance] discarding this shot's pool figure "
                       f"({pool/2**30:.1f} GB): no weights were resident and "
                       f"it hugs the {_pinned/2**30:.1f} GB reserve, so it "
                       f"measures the reserve, not the need.", flush=True)
             else:
                 _auto_cache_store(key, pool)
                 _auto_session.pop(key, None)
-                print(f"[H3AutoReserve] measured pool {pool/2**30:.1f} GB "
+                print(f"[Multishot-Advance] measured pool {pool/2**30:.1f} GB "
                       f"with all weights streaming - it sits well under the "
                       f"reserve, so the figure is real need.", flush=True)
         elif pool > 512 * 1024**2:          # ignore no-op runs
             _auto_cache_store(key, pool)
             _auto_session.pop(key, None)     # re-pin from measured
-            print(f"[H3AutoReserve] measured pool {pool/2**30:.1f} GB for "
+            print(f"[Multishot-Advance] measured pool {pool/2**30:.1f} GB for "
                   f"this shape+payload (peak {peak/2**30:.1f} - resident "
                   f"weights {loaded/2**30:.1f}) - next run reserves "
                   f"{max(pool*_AUTO_MARGIN, 2*1024**3)/2**30:.1f} GB",
@@ -739,8 +740,8 @@ def _auto_measure_end(before, patcher=None, steps=None):
         pass
 
 
-class _H3ModelLoaderSupport:
-    """Internal model-loading support used by H3MultiLoader."""
+class _MultishotAdvanceModelLoaderSupport:
+    """Internal model-loading support used by Multishot Advance loader."""
 
     @staticmethod
     def _list_names(folder="diffusion_models"):
@@ -776,9 +777,13 @@ class _H3ModelLoaderSupport:
         names = cls._list_names("diffusion_models")
         return {"required": {"model_name": (names, {
             "tooltip": "safetensors or GGUF - loader routes automatically."})},
+            # KursatAs 2026-08-21: keep stock, AUTO, and manual reserve modes
+            # in one numeric control; ComfyUI stock is the new default.
             "optional": {"activation_reserve_gb": ("FLOAT", {
-                "default": 0.0, "min": 0.0, "max": 128.0, "step": 0.5,
-                "tooltip": "0 = AUTO (recommended). The pack sizes the "
+                "default": -1.0, "min": -1.0, "max": 128.0, "step": 0.5,
+                "tooltip": "-1 (default; any negative value) = ComfyUI's "
+                "stock memory estimator, with no H3 override. 0 = AUTO. "
+                "The pack sizes the "
                 "activation reserve for the actual render shape, measures the "
                 "real peak each run, and tightens itself per machine - lower "
                 "resolutions get faster automatically. Set a number only to "
@@ -800,7 +805,7 @@ class _H3ModelLoaderSupport:
         cands = []
         for folder in ("diffusion_models", "unet", "checkpoints"):
             try:
-                for f in _H3ModelLoaderSupport._list_names(folder):
+                for f in _MultishotAdvanceModelLoaderSupport._list_names(folder):
                     if os.path.basename(f).lower() == want:
                         cands.append((folder, f))
             except Exception:
@@ -811,7 +816,7 @@ class _H3ModelLoaderSupport:
                 return model_name
         uniq = sorted(set(f for _, f in cands))
         if len(uniq) == 1 and uniq[0] != model_name:
-            print("[H3ModelLoader] %r is not at the saved path; resolved by "
+            print("[Multishot-Advance] %r is not at the saved path; resolved by "
                   "basename to %r (the model tree moved since this workflow "
                   "was saved)." % (model_name, uniq[0]), flush=True)
             return uniq[0]
@@ -840,7 +845,7 @@ class _H3ModelLoaderSupport:
             return bool(info) and info.get("available") and not info.get("disabled")
         if live("cuda") or live("triton"):
             return
-        print("[H3ModelLoader] NOTE: only comfy-kitchen's 'eager' backend is "
+        print("[Multishot-Advance] NOTE: only comfy-kitchen's 'eager' backend is "
               "live on this box (cuda needs torch cu130+; triton needs "
               "--enable-triton-backend). Comfy-native quantised checkpoints "
               "(w4a8/int8/nvfp4/fp8) dequantise to bf16 every step here - "
@@ -860,16 +865,22 @@ class _H3ModelLoaderSupport:
             patcher.model.h3_checkpoint_name = str(model_name)
         except Exception:
             pass
-        if activation_reserve_gb and activation_reserve_gb > 0:
-            _cap = int(activation_reserve_gb * (1024 ** 3))
+        # KursatAs 2026-08-21: negative = untouched ComfyUI estimator,
+        # zero = H3 AUTO, positive = a manually pinned reserve in GiB.
+        reserve_gb = float(activation_reserve_gb or 0.0)
+        if reserve_gb < 0:
+            print("[Multishot-Advance] activation reserve: ComfyUI stock "
+                  "estimator (H3 override disabled)", flush=True)
+        elif reserve_gb > 0:
+            _cap = int(reserve_gb * (1024 ** 3))
             # Must live on the inner BaseModel, not the ModelPatcher: LoRA
             # stacks and guiders clone() the patcher before sampling and an
             # instance attribute does not survive the clone, silently
             # restoring comfy's estimate. Clones share this BaseModel.
             patcher.model.memory_required = lambda *a, _c=_cap, **k: _c
             patcher.memory_required = lambda *a, _c=_cap, **k: _c
-            print(f"[H3ModelLoader] activation reserve PINNED at "
-                  f"{activation_reserve_gb:.1f} GB (manual - correct for one "
+            print(f"[Multishot-Advance] activation reserve PINNED at "
+                  f"{reserve_gb:.1f} GB (manual - correct for one "
                   f"resolution only; 0 = auto adapts to any)", flush=True)
         else:
             _install_auto_reserve(patcher, model_name)
@@ -895,12 +906,12 @@ class _H3ModelLoaderSupport:
                     break
             if not _hit:
                 _msg = (
-                    "[H3ModelLoader] model file not found: %r. Searched: %s. "
+                    "[Multishot-Advance] model file not found: %r. Searched: %s. "
                     "Pick your model file in this node's dropdown (a workflow "
                     "saved on another machine remembers a name your models "
                     "folder does not have)." % (model_name, ", ".join(_roots)))
                 raise _h3_fail(_msg, RuntimeError, "H3 model missing",
-                               tag="H3ModelLoader")
+                               tag="MultishotAdvanceMultiModelLoader")
         if model_name.lower().endswith(".gguf"):
             # resolve the live UnetLoaderGGUF from the global registry -
             # custom node packages load under mangled module names, so the
@@ -910,7 +921,7 @@ class _H3ModelLoaderSupport:
             if cls is None:
                 _msg = "ComfyUI-GGUF not loaded - install/enable it and restart."
                 raise _h3_fail(_msg, RuntimeError, "H3 GGUF missing",
-                               tag="H3ModelLoader")
+                               tag="MultishotAdvanceMultiModelLoader")
             # ComfyUI-GGUF rejects unknown architectures before reading any
             # tensor, and upstream does not know minimax_h3. Import-time
             # patching covers the packaged install; re-assert here in case
@@ -931,7 +942,7 @@ class _H3ModelLoaderSupport:
                                 and hasattr(_m, "TXT_ARCH_LIST")):
                             if "minimax_h3" not in _m.IMG_ARCH_LIST:
                                 _m.IMG_ARCH_LIST.add("minimax_h3")
-                                print("[H3ModelLoader] taught ComfyUI-GGUF "
+                                print("[Multishot-Advance] taught ComfyUI-GGUF "
                                       "the 'minimax_h3' architecture (in "
                                       "memory, loose-file fallback)",
                                       flush=True)

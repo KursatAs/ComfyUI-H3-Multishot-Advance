@@ -8,8 +8,9 @@ import os as _os
 import re as _re
 
 
-_H3_ADVANCE_PROJECT_VERSION = 1
-_H3_ADVANCE_PROJECT_TYPE = "H3_ADVANCE_PROJECT"
+_MULTISHOT_ADVANCE_PROJECT_VERSION = 1
+_MULTISHOT_ADVANCE_PROJECT_TYPE = "MULTISHOT_ADVANCE_PROJECT"
+_H3_PROJECT_PICKER_MANUAL = "(manual / new project_name)"
 
 
 def _h3_project_root():
@@ -18,7 +19,7 @@ def _h3_project_root():
         base = folder_paths.get_user_directory()
     except Exception:
         base = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
-    # KursatAs 2026-08-19 20:37: keep Advance project manifests under a
+    # KursatAs 2026-08-19: keep Advance project manifests under a
     # package-specific user folder instead of the generic legacy H3 name.
     return _os.path.abspath(_os.path.join(base,
                                           "multishot_advance_projects"))
@@ -33,6 +34,37 @@ def _h3_project_slug(project_name):
     if not name:
         name = "Untitled_Project"
     return name[:96]
+
+
+def _h3_project_picker_names():
+    names = []
+    root = _h3_project_root()
+    try:
+        entries = sorted(_os.listdir(root), key=lambda x: x.casefold())
+    except Exception:
+        entries = []
+    for entry in entries:
+        path = _os.path.join(root, entry)
+        if not _os.path.isdir(path):
+            continue
+        manifest, _read_error = _h3_project_read_manifest(
+            _h3_project_manifest_path(path))
+        if isinstance(manifest, dict):
+            name = str(manifest.get("project_name") or "").strip()
+            if not name:
+                name = str(manifest.get("project_slug") or "").strip()
+        else:
+            name = entry
+        if name and name not in names:
+            names.append(name)
+    return [_H3_PROJECT_PICKER_MANUAL] + names
+
+
+def _h3_project_picker_value(value):
+    value = str(value or "").strip()
+    if not value or value == _H3_PROJECT_PICKER_MANUAL:
+        return ""
+    return value
 
 
 def _h3_project_sha256_text(text):
@@ -75,7 +107,7 @@ def _h3_project_prepare_shots(script, shot_count=0):
         return shots
     if len(shots) > n:
         return shots[:n]
-    # KursatAs 2026-08-19 19:31: mirror sampler shot_count semantics exactly:
+    # KursatAs 2026-08-19: mirror sampler shot_count semantics exactly:
     # a short script repeats the last prompt, so the project manifest must
     # track the same logical shot list that will be cached by the sampler.
     while len(shots) < n:
@@ -202,7 +234,7 @@ def _h3_project_preserved_prefixes(previous, safe_prefix_shots,
         idx = _h3_project_prefix_index(item)
         if 0 < idx <= int(safe_prefix_shots):
             if project_dir:
-                # KursatAs 2026-08-19 19:25: project metadata must not claim
+                # KursatAs 2026-08-19: project metadata must not claim
                 # a prefix is available after the user manually deletes cache
                 # .pt files. The sampler still validates file contents later.
                 path = _h3_project_prefix_disk_path(item, project_dir)
@@ -252,34 +284,35 @@ def _h3_project_make_manifest(project_name, project_slug, source_script_text,
                               shots, shot_hashes, script_hash,
                               requested_shot_count, safe_prefix_shots,
                               first_changed_shot, mode, dirty_reason="",
-                              prefixes=None, previous=None):
+                              prefixes=None, previous=None,
+                              prompt_builder_state=None):
     now = _datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     prefixes = list(prefixes or [])
     previous = previous if isinstance(previous, dict) else {}
     summary = _h3_project_cache_summary(
         prefixes, len(shots), first_changed_shot, dirty_reason)
     manifest = {
-        "type": _H3_ADVANCE_PROJECT_TYPE,
-        "version": _H3_ADVANCE_PROJECT_VERSION,
+        "type": _MULTISHOT_ADVANCE_PROJECT_TYPE,
+        "version": _MULTISHOT_ADVANCE_PROJECT_VERSION,
         "project_name": str(project_name or ""),
         "project_slug": str(project_slug or ""),
-        # KursatAs 2026-08-19 19:26: rebuilding the editable manifest must
+        # KursatAs 2026-08-19: rebuilding the editable manifest must
         # not reset project identity/history every time the node executes.
         "created_at": str(previous.get("created_at") or now),
         "updated_at": now,
         "mode": str(mode or "load_or_create"),
-        # KursatAs 2026-08-19 19:10: project files store editable render
+        # KursatAs 2026-08-19: project files store editable render
         # state only; completed mp4 outputs intentionally stay outside.
         "outputs_are_not_archived": True,
-        # KursatAs 2026-08-19 19:20: project loading must not require the
+        # KursatAs 2026-08-19: project loading must not require the
         # workflow string input to still contain the old script tomorrow.
         "script_text": str(script_text or ""),
-        # KursatAs 2026-08-19 19:37: keep the user's original text separately;
+        # KursatAs 2026-08-19: keep the user's original text separately;
         # script_text is the expanded effective script that should drive the
         # sampler and exactly match shot_count_out.
         "source_script_text": str(source_script_text or ""),
         "script_hash": script_hash,
-        # KursatAs 2026-08-19 19:34: store the requested sampler shot_count
+        # KursatAs 2026-08-19: store the requested sampler shot_count
         # separately from the effective shot list so a named project can be
         # reopened with an empty script input and still restore repeated shots.
         "requested_shot_count": int(requested_shot_count),
@@ -294,13 +327,13 @@ def _h3_project_make_manifest(project_name, project_slug, source_script_text,
             "directory": "cache",
             "safe_prefix_shots": int(safe_prefix_shots),
             "first_changed_shot": first_changed_shot,
-            # KursatAs 2026-08-19 19:18: prefix metadata is project state;
+            # KursatAs 2026-08-19: prefix metadata is project state;
             # it tracks sampler-state cache files, not exported videos.
-            # KursatAs 2026-08-19 19:30: keep a compact editor-style render
+            # KursatAs 2026-08-19: keep a compact editor-style render
             # state so reopening a project can immediately say complete,
             # partial, empty, or dirty without inspecting every .pt blob.
             "render_state": summary["render_state"],
-            # KursatAs 2026-08-19 19:35: dirty state needs a reason; editor
+            # KursatAs 2026-08-19: dirty state needs a reason; editor
             # decisions later should know whether the cause was a prompt edit,
             # explicit rebuild, new project, shot_count, or sampler config.
             "dirty_reason": summary["dirty_reason"],
@@ -311,9 +344,16 @@ def _h3_project_make_manifest(project_name, project_slug, source_script_text,
             "prefixes": prefixes,
         },
     }
+    prompt_builder = _h3_project_prompt_builder_state(prompt_builder_state)
+    if prompt_builder is None:
+        previous_builder = previous.get("prompt_builder")
+        if isinstance(previous_builder, dict):
+            prompt_builder = dict(previous_builder)
+    if isinstance(prompt_builder, dict):
+        manifest["prompt_builder"] = prompt_builder
     sampler = previous.get("sampler")
     if isinstance(sampler, dict):
-        # KursatAs 2026-08-19 19:26: Project node runs before the sampler in
+        # KursatAs 2026-08-19: Project node runs before the sampler in
         # the graph; preserving the last sampler block avoids erasing useful
         # render-config metadata simply because the project was reopened.
         manifest["sampler"] = dict(sampler)
@@ -323,7 +363,7 @@ def _h3_project_make_manifest(project_name, project_slug, source_script_text,
 def h3_advance_project_active(project):
     return (
         isinstance(project, dict)
-        and project.get("type") == _H3_ADVANCE_PROJECT_TYPE
+        and project.get("type") == _MULTISHOT_ADVANCE_PROJECT_TYPE
         and project.get("project_dir")
     )
 
@@ -396,6 +436,17 @@ def _h3_project_jsonable(value):
     return str(value)
 
 
+def _h3_project_prompt_builder_state(value):
+    if not isinstance(value, dict):
+        return None
+    state = _h3_project_jsonable(value)
+    if not isinstance(state, dict):
+        return None
+    state.setdefault("type", "MULTISHOT_ADVANCE_PROMPT_BUILDER_STATE")
+    state.setdefault("version", 1)
+    return state
+
+
 def h3_advance_project_record_sampler_config(project, base_key, cache_base):
     if not h3_advance_project_active(project):
         return False
@@ -417,7 +468,7 @@ def h3_advance_project_record_sampler_config(project, base_key, cache_base):
     base_key = str(base_key or "")
     base_changed = bool(previous_base_key and previous_base_key != base_key)
     if base_changed:
-        # KursatAs 2026-08-19 19:28: a changed sampler/cache base means the
+        # KursatAs 2026-08-19: a changed sampler/cache base means the
         # old prefix .pt files represent a different render configuration.
         # The sampler would refuse them anyway; clearing metadata keeps the
         # project report honest.
@@ -435,7 +486,7 @@ def h3_advance_project_record_sampler_config(project, base_key, cache_base):
             "new_base_key": base_key,
             "updated_at": now,
         }
-    # KursatAs 2026-08-19 19:22: the project manifest records the exact
+    # KursatAs 2026-08-19: the project manifest records the exact
     # sampler/cache identity that produced the prefix state. The .pt files are
     # still the source of truth; this is the human/debuggable project index.
     manifest["sampler"] = {
@@ -453,14 +504,14 @@ def h3_advance_project_record_sampler_config(project, base_key, cache_base):
     return True
 
 
-class H3AdvanceProject:
-    """Create or load a reusable H3 Advance project manifest."""
+class MultishotAdvanceProject:
+    """Create or load a reusable Multishot Advance project manifest."""
 
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": {
             "project_name": ("STRING", {
-                "default": "My_H3_Project",
+                "default": "My_MultiShot_Advance_Project",
                 "tooltip": "Project folder name under ComfyUI/user/"
                            "multishot_advance_projects. The name is "
                            "sanitized for disk."
@@ -502,19 +553,52 @@ class H3AdvanceProject:
                            "The edited effective script becomes the project "
                            "script so it can be reopened later."
             }),
+            "prompt_builder_state": ("MULTISHOT_ADVANCE_PROMPT_BUILDER_STATE", {
+                "tooltip": "Optional structured state from Multishot Advance "
+                           "Prompt Builder. Stored in project.json so "
+                           "reopening the project can restore the builder's "
+                           "editable fields."
+            }),
+            "project_name_override": ("STRING", {
+                "forceInput": True,
+                "tooltip": "Optional STRING project name from Multishot "
+                           "Advance Prompt Builder.project_name_out. If "
+                           "connected, it overrides the project_name widget."
+            }),
+            "project_picker": (_h3_project_picker_names(), {
+                "default": _H3_PROJECT_PICKER_MANUAL,
+                "tooltip": "Existing project folders under ComfyUI/user/"
+                           "multishot_advance_projects. Select one to load "
+                           "it without typing the project name. Leave manual "
+                           "to create/use the project_name text field."
+            }),
         }}
 
-    RETURN_TYPES = ("H3_ADVANCE_PROJECT", "STRING", "INT", "STRING")
+    RETURN_TYPES = ("MULTISHOT_ADVANCE_PROJECT", "STRING", "INT", "STRING")
     RETURN_NAMES = ("project", "script_out", "shot_count_out", "report")
     FUNCTION = "build"
     CATEGORY = "conditioning/minimax"
 
+    @classmethod
+    def VALIDATE_INPUTS(cls, project_picker):
+        return True
+
     def build(self, project_name, script, mode="load_or_create",
               shot_count=0, apply_shot_override=False,
-              override_shot_index=0, override_prompt=""):
+              override_shot_index=0, override_prompt="",
+              prompt_builder_state=None, project_name_override="",
+              project_picker=_H3_PROJECT_PICKER_MANUAL):
         mode = str(mode or "load_or_create")
         if mode not in ("load_or_create", "read_only", "rebuild_project"):
             mode = "load_or_create"
+        project_name_source = "project_name"
+        if str(project_name_override or "").strip():
+            project_name = str(project_name_override or "").strip()
+            project_name_source = "project_name_override"
+        picked_project = _h3_project_picker_value(project_picker)
+        if picked_project:
+            project_name = picked_project
+            project_name_source = "project_picker"
 
         slug = _h3_project_slug(project_name)
         root = _h3_project_root()
@@ -533,7 +617,7 @@ class H3AdvanceProject:
                 and read_error is None):
             shots = _h3_project_shots_from_manifest(previous)
             if shots:
-                # KursatAs 2026-08-19 19:20: empty script input means "load
+                # KursatAs 2026-08-19: empty script input means "load
                 # this named project", not "overwrite the project with one
                 # blank shot". This is the actual reopen-next-day path.
                 input_script = str(previous.get("script_text")
@@ -549,7 +633,7 @@ class H3AdvanceProject:
                 loaded_script_from_manifest = True
 
         shots = _h3_project_prepare_shots(input_script, requested_shot_count)
-        # KursatAs 2026-08-19 19:39: apply shot override before hashes are
+        # KursatAs 2026-08-19: apply shot override before hashes are
         # computed. Otherwise a separate editor node could change the script
         # after Project has already decided which prefix cache is safe.
         shots, override_applied, override_report = (
@@ -598,13 +682,18 @@ class H3AdvanceProject:
 
         preserved_prefixes, missing_prefixes = _h3_project_preserved_prefixes(
             previous, safe_prefix, project_dir)
+        prompt_builder_state = _h3_project_prompt_builder_state(
+            prompt_builder_state)
+        if prompt_builder_state is not None:
+            prompt_builder_state["project_name"] = str(project_name or "")
+            prompt_builder_state["project_slug"] = slug
 
         manifest = _h3_project_make_manifest(
             project_name, slug, source_script_text, script_text, shots,
             shot_hashes, script_hash,
             requested_shot_count, safe_prefix, first_changed, mode,
             dirty_reason,
-            preserved_prefixes, previous)
+            preserved_prefixes, previous, prompt_builder_state)
 
         wrote_manifest = False
         write_error = None
@@ -622,8 +711,9 @@ class H3AdvanceProject:
                     write_error = str(exc)
 
         report_lines = [
-            "H3 Advance Project",
+            "Multishot Advance Project",
             f"project: {project_name} ({slug})",
+            f"project source: {project_name_source}",
             f"mode: {mode}",
             f"shots: {effective_shot_count}",
             f"folder: {project_dir}",
@@ -673,6 +763,10 @@ class H3AdvanceProject:
                 "dirty reason: %s" % cache_summary.get("dirty_reason"))
         if isinstance((previous or {}).get("sampler"), dict):
             report_lines.append("sampler config: preserved")
+        if prompt_builder_state is not None:
+            report_lines.append("prompt builder: captured")
+        elif isinstance(manifest.get("prompt_builder"), dict):
+            report_lines.append("prompt builder: loaded from project.json")
 
         if wrote_manifest:
             report_lines.append("manifest: written")
@@ -682,10 +776,12 @@ class H3AdvanceProject:
             report_lines.append("manifest write skipped: " + write_error)
 
         project = {
-            "type": _H3_ADVANCE_PROJECT_TYPE,
-            "version": _H3_ADVANCE_PROJECT_VERSION,
+            "type": _MULTISHOT_ADVANCE_PROJECT_TYPE,
+            "version": _MULTISHOT_ADVANCE_PROJECT_VERSION,
             "name": str(project_name or ""),
             "slug": slug,
+            "project_name_source": project_name_source,
+            "project_picker": str(project_picker or ""),
             "mode": mode,
             "project_root": root,
             "project_dir": project_dir,
@@ -699,7 +795,7 @@ class H3AdvanceProject:
                 loaded_shot_count_from_manifest,
             "shot_override_applied": override_applied,
             "shot_override_report": override_report,
-            # KursatAs 2026-08-19 19:33: expose the effective shot_count so
+            # KursatAs 2026-08-19: expose the effective shot_count so
             # project and sampler cannot silently disagree about repeated or
             # truncated shots.
             "effective_shot_count": effective_shot_count,
@@ -718,6 +814,10 @@ class H3AdvanceProject:
                 "needs_render_from"),
             "missing_prefix_files": int(missing_prefixes),
             "manifest": manifest,
+            "prompt_builder_state": (
+                manifest.get("prompt_builder")
+                if isinstance(manifest.get("prompt_builder"), dict)
+                else None),
             "sampler_base_key": str(
                 ((manifest.get("sampler") or {}).get("base_key") or "")),
             "manifest_written": wrote_manifest,
@@ -727,7 +827,55 @@ class H3AdvanceProject:
                 "\n".join(report_lines))
 
 
-NODE_CLASS_MAPPINGS = {"H3AdvanceProject": H3AdvanceProject}
+NODE_CLASS_MAPPINGS = {"MultishotAdvanceProject": MultishotAdvanceProject}
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "H3AdvanceProject": "H3 Advance Project",
+    "MultishotAdvanceProject": "Multishot Advance Project",
 }
+
+
+try:
+    from aiohttp import web as _h3_web
+    from server import PromptServer as _H3PromptServer
+
+    @_H3PromptServer.instance.routes.get("/h3_multishot_advance/project")
+    async def _h3_project_manifest_api(request):
+        name = str(request.query.get("name") or "").strip()
+        if not name:
+            return _h3_web.json_response(
+                {"ok": False, "error": "missing project name"}, status=400)
+
+        slug = _h3_project_slug(name)
+        project_dir = _os.path.join(_h3_project_root(), slug)
+        manifest_path = _h3_project_manifest_path(project_dir)
+        manifest, read_error = _h3_project_read_manifest(manifest_path)
+        if read_error:
+            return _h3_web.json_response({
+                "ok": False,
+                "project_name": name,
+                "project_slug": slug,
+                "error": read_error,
+            }, status=500)
+        if manifest is None:
+            return _h3_web.json_response({
+                "ok": False,
+                "project_name": name,
+                "project_slug": slug,
+                "error": "project not found",
+            }, status=404)
+
+        builder = manifest.get("prompt_builder")
+        if not isinstance(builder, dict):
+            builder = None
+        return _h3_web.json_response({
+            "ok": True,
+            "project_name": manifest.get("project_name", name),
+            "project_slug": manifest.get("project_slug", slug),
+            "script_text": manifest.get("script_text", ""),
+            "source_script_text": manifest.get("source_script_text", ""),
+            "requested_shot_count": manifest.get("requested_shot_count", 0),
+            "effective_shot_count": manifest.get("effective_shot_count",
+                                                  manifest.get("shot_count", 0)),
+            "prompt_builder": builder,
+        })
+except Exception:
+    pass

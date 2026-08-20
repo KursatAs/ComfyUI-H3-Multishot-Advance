@@ -22,20 +22,20 @@ def h3_build_sampler_cache_base(
         project=None):
     project_mode = (
         isinstance(project, dict)
-        and project.get("type") == "H3_ADVANCE_PROJECT"
+        and project.get("type") == "MULTISHOT_ADVANCE_PROJECT"
     )
     return {
         "version": _H3_SHOT_CACHE_VERSION,
-        "node": "H3MultishotMemorySampler",
-        # KursatAs 2026-08-19 19:14: project cache must survive a ComfyUI
+        "node": "MultishotAdvanceSampler",
+        # KursatAs 2026-08-19: project cache must survive a ComfyUI
         # restart, so volatile runtime object ids are excluded in project
         # mode. Compatibility is still guarded by checkpoint names, settings,
         # prompt-prefix keys, and input tensor fingerprints.
         "project_cache": 1 if project_mode else 0,
-        # KursatAs 2026-08-19 04:45: speech guard changes conditioning refs;
+        # KursatAs 2026-08-19: speech guard changes conditioning refs;
         # old prefix caches were built with voice/audio always riding along.
         "speech_guard": 1,
-        # KursatAs 2026-08-18 07:49: Keep total shot_count out of the base key
+        # KursatAs 2026-08-18: Keep total shot_count out of the base key
         # so a 2-shot cache can resume when the user extends the same project
         # to 3+ shots. Prefix keys still include the exact prior prompts.
         "width": int(width),

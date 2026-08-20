@@ -33,7 +33,8 @@ except Exception:
     )
 
 
-def _h3_fail(message, exc_type=RuntimeError, title="H3 Multishot", tag=None):
+def _h3_fail(message, exc_type=RuntimeError,
+             title="Multishot Advance Sampler", tag=None):
     msg = str(message)
     _h3_error(msg, title=title, tag=tag)
     return exc_type(msg)
@@ -67,7 +68,7 @@ def h3_prepare_sigmas_and_sampler(model, scheduler, steps, sigmas,
         steps = int(len(sigmas)) - 1
         print("[%s] custom sigmas supplied (%d steps): the steps and "
               "scheduler widgets are ignored for this run."
-              % ("H3Memory", steps), flush=True)
+              % ("MultishotAdvanceSampler", steps), flush=True)
     else:
         sigmas = ncs.BasicScheduler().get_sigmas(model, scheduler,
                                                  steps, 1.0)[0]
@@ -96,7 +97,7 @@ def h3_prepare_two_pass(two_pass_upscale, continuity, width, height,
                 "does support two_pass_upscale (the pin is resampled "
                 "onto the pass-1 grid), or turn two_pass_upscale off.")
             raise _h3_fail(_msg, ValueError, "H3 incompatible settings",
-                           tag="H3Memory")
+                           tag="MultishotAdvanceSampler")
         _tp_tr = _load_upscaler_utils()
         _f = max(1.0, float(upscale_factor))
         _tp_w1 = max(32, int(round(width / _f / 32)) * 32)
@@ -109,7 +110,7 @@ def h3_prepare_two_pass(two_pass_upscale, continuity, width, height,
         _pv = _pv.unbind()[0] if getattr(_pv, "is_nested", False) else _pv
         _tp_lat_th, _tp_lat_tw = int(_pv.shape[-2]), int(_pv.shape[-1])
         del _probe, _pv
-        print(f"[H3Memory] two-pass: {_tp_w1}x{_tp_h1} for {_k} steps -> "
+        print(f"[Multishot-Advance] two-pass: {_tp_w1}x{_tp_h1} for {_k} steps -> "
               f"latent x{width / _tp_w1:.2f} -> {width}x{height} for "
               f"{steps - _k} steps (audio_denoise "
               f"{upscale_audio_denoise}).", flush=True)
@@ -131,7 +132,7 @@ def _has_batch(x):
 
 def h3_reference_rows_expected(n, cap, reference_images, reference_video,
                                voice_ref, start_image, self_anchor_voice):
-    # KursatAs 2026-08-17 09:18: checkpoint warnings must follow real ref-row
+    # KursatAs 2026-08-17: checkpoint warnings must follow real ref-row
     # sources, not only the memory_frames widget.
     return (
         (n > 1 and cap > 0)
@@ -155,16 +156,16 @@ def h3_report_checkpoint_setup(model, continuity, ref_rows_expected,
             msg = ("fl2va quality path active: continuity=first_frame is "
                    "the intended hand-off mode for this checkpoint. "
                    "Reference-row features are not required for this path.")
-            print("[H3Memory] " + msg, flush=True)
+            print("[Multishot-Advance] " + msg, flush=True)
             _h3_info(msg, topic="fl2va_quality",
-                     tag="H3Memory", timeout_ms=6000)
+                     tag="MultishotAdvanceSampler", timeout_ms=6000)
         elif continuity == "first_frame" and is_ref:
             msg = ("continuity=first_frame hands the previous last frame "
                    "over as the fl2va task, but a ref2va checkpoint is "
                    "loaded. The hand-off will be weak (soft keyframe "
                    "only). Load an fl2va checkpoint.")
-            print("[H3Memory] WARNING: " + msg, flush=True)
-            _h3_warning(msg, topic="checkpoint", tag="H3Memory")
+            print("[Multishot-Advance] WARNING: " + msg, flush=True)
+            _h3_warning(msg, topic="checkpoint", tag="MultishotAdvanceSampler")
         elif continuity != "first_frame" and is_fl and ref_rows_expected:
             msg = ("fl2va checkpoint loaded: this is the quality/first-"
                    "frame path, but the current workflow also enables "
@@ -173,8 +174,8 @@ def h3_report_checkpoint_setup(model, continuity, ref_rows_expected,
                    "refs). Those slots will be ignored by fl2va. Use "
                    "continuity=first_frame for the fl2va path, or load "
                    "ref2va when you want reference-row conditioning.")
-            print("[H3Memory] WARNING: " + msg, flush=True)
-            _h3_warning(msg, topic="checkpoint", tag="H3Memory")
+            print("[Multishot-Advance] WARNING: " + msg, flush=True)
+            _h3_warning(msg, topic="checkpoint", tag="MultishotAdvanceSampler")
         if start_image is not None and is_fl:
             # Reported from the field: start_image connected, fl2va loaded,
             # continuity=first_frame, and shot 1 does not open on the supplied
@@ -189,8 +190,8 @@ def h3_report_checkpoint_setup(model, continuity, ref_rows_expected,
                    "pack, use continuity=flf_chain with keyframe_images "
                    "(N+1 stills for N shots). To use start_image as an "
                    "identity reference, load a ref2va checkpoint.")
-            print("[H3Memory] NOTE: " + msg, flush=True)
-            _h3_info(msg, topic="start_image", tag="H3Memory")
+            print("[Multishot-Advance] NOTE: " + msg, flush=True)
+            _h3_info(msg, topic="start_image", tag="MultishotAdvanceSampler")
     return ckpt, is_fl, is_ref
 
 
@@ -206,7 +207,7 @@ def h3_make_stream_assembler(low_ram_master, join_fx, color_level):
     if str(color_level) == "scene":
         blockers.append("color_level=scene")
     if blockers:
-        print("[H3Memory] low_ram_master: falling back to the RAM path - "
+        print("[Multishot-Advance] low_ram_master: falling back to the RAM path - "
               "%s read neighbouring shots and are not streamable in v1."
               % "+".join(blockers), flush=True)
         return None
@@ -226,11 +227,11 @@ def h3_make_stream_assembler(low_ram_master, join_fx, color_level):
         _tdir = os.path.join(_fp.get_output_directory(), "video",
                              "H3CHAIN_STREAM", "tmp_%d" % os.getpid())
         stream_assembler = ShotStreamAssembler(_tdir, fps=24)
-        print("[H3Memory] low_ram_master ON: shots stage to %s, peak host "
+        print("[Multishot-Advance] low_ram_master ON: shots stage to %s, peak host "
               "RAM = one shot." % _tdir, flush=True)
         return stream_assembler
     except Exception as e:  # noqa: BLE001
-        print("[H3Memory] low_ram_master unavailable (%s) - using the RAM "
+        print("[Multishot-Advance] low_ram_master unavailable (%s) - using the RAM "
               "path." % e, flush=True)
         return None
 
@@ -248,8 +249,8 @@ def h3_load_upscale_model(upscale_model_name, output_scale, width, height,
             "upscale_model_name=%r could not be loaded: %s. Fix the name or "
             "set it to (none) - failing now rather than after the first shot "
             "has rendered." % (upscale_model_name, e))
-        raise _h3_fail(msg, RuntimeError, "H3 upscale model", tag="H3Memory")
-    print("[H3Memory] upscale model: %s (loaded and verified)"
+        raise _h3_fail(msg, RuntimeError, "H3 upscale model", tag="MultishotAdvanceSampler")
+    print("[Multishot-Advance] upscale model: %s (loaded and verified)"
           % upscale_model_name, flush=True)
     # Predict the cost NOW, not after the first shot has been sampled and
     # upscaled. Frames accumulate on the host until the master is joined, so
@@ -265,7 +266,7 @@ def h3_load_upscale_model(upscale_model_name, output_scale, width, height,
     ow, oh = int(round(width * f)), int(round(height * f))
     per = ow * oh * 3 * 2 / 2**30          # fp16 on the host
     tot = per * frames_per_shot * max(1, shot_count)
-    print("[H3Memory] upscale will produce %dx%d (%.1fx): %.0f MB per "
+    print("[Multishot-Advance] upscale will produce %dx%d (%.1fx): %.0f MB per "
           "frame, %.1f GB per shot, %.1f GB for %d shot(s)%s"
           % (ow, oh, f, per * 1024, per * frames_per_shot, tot,
              max(1, shot_count),
@@ -280,8 +281,8 @@ def h3_load_upscale_model(upscale_model_name, output_scale, width, height,
                "master is joined, so this dies at the join after every shot "
                "has been paid for. Set output_scale to %.2f or lower, or "
                "turn the upscaler off." % limit)
-        print("[H3Memory] WARNING: " + msg, flush=True)
-        _h3_warning(msg, topic="ram", tag="H3Memory")
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, topic="ram", tag="MultishotAdvanceSampler")
     return upscale_model
 
 
@@ -316,15 +317,15 @@ def h3_report_chain_setup(chain_gain_control, continuity, n, bank_pinned, cap,
                           is_fl, bank_clip_frames, jb_grid):
     if (chain_gain_control == "flatten_pin"
             and continuity == "context_pin" and n > 1):
-        # KursatAs 2026-08-17 20:48: flatten_pin is useful for A/B tests, but
+        # KursatAs 2026-08-17: flatten_pin is useful for A/B tests, but
         # it touches the raw context_pin latent before sampling and can add to
         # the same VRAM peak we are trying to reduce.
         msg = ("chain_gain_control=flatten_pin is experimental and can raise "
                "VRAM because it high-pass filters the raw context_pin latent "
                "before sampling. Default remains off; switch to flatten or "
                "off if VRAM climbs.")
-        print("[H3Memory] WARNING: " + msg, flush=True)
-        _h3_warning(msg, topic="experimental", tag="H3Memory")
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, topic="experimental", tag="MultishotAdvanceSampler")
 
     if bank_pinned == 0 and n > 4:
         msg = ("bank_pinned=0 on a %d-shot chain. With no pinned slot the "
@@ -333,10 +334,10 @@ def h3_report_chain_setup(chain_gain_control, continuity, n, bank_pinned, cap,
                "4-10 kHz energy by shot 8 (five-arm A/B, 2026-08-11). Set "
                "bank_pinned=1, and keep chains short if the voice matters."
                % n)
-        print("[H3Memory] WARNING: " + msg, flush=True)
-        _h3_warning(msg, topic="continuity", tag="H3Memory")
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, topic="continuity", tag="MultishotAdvanceSampler")
     if continuity == "first_frame":
-        print("[H3Memory] first_frame mode: memory-bank reference rows are "
+        print("[Multishot-Advance] first_frame mode: memory-bank reference rows are "
               "bypassed; continuity comes from the fl2va previous-frame "
               "handoff.", flush=True)
     else:
@@ -346,7 +347,7 @@ def h3_report_chain_setup(chain_gain_control, continuity, n, bank_pinned, cap,
             "configured, but fl2va ignores reference-row bank slots unless "
             "you switch to ref2va."
         )
-        print(f"[H3Memory] memory-bank mode: no keyframe, "
+        print(f"[Multishot-Advance] memory-bank mode: no keyframe, "
               f"{bank_pinned} pinned + {cap - min(bank_pinned, cap)} recent "
               f"slot(s), {jb_grid(bank_clip_frames)}f clips; {bank_suffix}",
               flush=True)

@@ -46,22 +46,22 @@ def h3_apply_shot_quality(imgs, si, color_level, chain_gain_control,
     if color_level == "mvgd":   # per-shot, rolling house reference
         if si == 0:
             cc_mu, cc_cov = _cc_stats(imgs[-min(24, imgs.shape[0]):])
-            print("[H3Memory] colour house stats set (shot 1 settled tail)",
+            print("[Multishot-Advance] colour house stats set (shot 1 settled tail)",
                   flush=True)
         else:
             imgs = _cc_apply(imgs, cc_mu, cc_cov)
-            print("[H3Memory] colour levelled to house", flush=True)
+            print("[Multishot-Advance] colour levelled to house", flush=True)
 
     if (si == 0 and chain_gain_control != "off"
             and continuity in ("context_pin", "latent_handoff")):
         if (chain_gain_control == "flatten_pin"
                 and continuity == "context_pin"):
-            print("[H3Memory] NOTE: flatten_pin levels decoded frames and "
+            print("[Multishot-Advance] NOTE: flatten_pin levels decoded frames and "
                   "the bank, and also softens the raw context_pin latent "
                   "before it is pinned. It is experimental and not a "
                   "guaranteed ratchet fix.", flush=True)
         else:
-            print("[H3Memory] NOTE: chain_gain_control corrects the decoded "
+            print("[Multishot-Advance] NOTE: chain_gain_control corrects the decoded "
                   "frames and the bank, but continuity=%s carries the "
                   "previous shot's RAW LATENTS, which it cannot reach - the "
                   "texture ratchet rides the pin regardless (measured +142%% "
@@ -73,7 +73,7 @@ def h3_apply_shot_quality(imgs, si, color_level, chain_gain_control,
         window = min(cg_win, imgs.shape[0])
         if si == 0:
             cg_ref = _cg_lap_var(imgs[-window:])
-            print(f"[H3Memory] chain: house texture level {cg_ref:.5f}",
+            print(f"[Multishot-Advance] chain: house texture level {cg_ref:.5f}",
                   flush=True)
         if cg_ref and chain_gain_control in ("flatten", "flatten_pin"):
             # the RAW tail texture of this shot, before levelling: the
@@ -81,7 +81,7 @@ def h3_apply_shot_quality(imgs, si, color_level, chain_gain_control,
             cg_last_raw = _cg_lap_var(imgs[-window:]) if si > 0 else cg_ref
             imgs, sigma = _cg_flatten(imgs, cg_ref)
             if sigma > 0:
-                print(f"[H3Memory] chain: levelled (sigma {sigma:.2f})",
+                print(f"[Multishot-Advance] chain: levelled (sigma {sigma:.2f})",
                       flush=True)
         elif cg_ref and chain_gain_control == "match_output" and si > 0:
             if _cg_lap_var(imgs[:window]) > cg_ref * 1.05:
@@ -98,7 +98,7 @@ def h3_report_continuity_diagnostics(imgs, wav, sr, continuity, si, last_tail,
         # did the model actually START on the handed-over frame?
         mad = float((imgs[0].detach().cpu().float()
                      - last_tail[-1].detach().cpu().float()).abs().mean())
-        print("[H3Memory] first_frame handover: frame0 vs prev last mad "
+        print("[Multishot-Advance] first_frame handover: frame0 vs prev last mad "
               "%.4f -> %s"
               % (mad, "HELD" if mad < 0.03 else
                  "IGNORED (wrong checkpoint? fl2va is required)"),
@@ -107,7 +107,7 @@ def h3_report_continuity_diagnostics(imgs, wav, sr, continuity, si, last_tail,
             msg = ("first_frame handover was ignored; frame0 differs from "
                    "the previous last frame (MAD %.4f). This usually means "
                    "the wrong checkpoint is loaded; fl2va is required." % mad)
-            _h3_warning(msg, topic="first_frame", tag="H3Memory")
+            _h3_warning(msg, topic="first_frame", tag="MultishotAdvanceSampler")
 
     if dbg_pins:
         # bracket adherence: the regenerated head frames should reproduce the
@@ -128,7 +128,7 @@ def h3_report_continuity_diagnostics(imgs, wav, sr, continuity, si, last_tail,
                 messages.append("idx %d mad %.4f (best %+d: %.4f)"
                                 % (index, scores.get(0, float("nan")),
                                    best, scores[best]))
-        print("[H3Memory] bracket adherence: " + "; ".join(messages),
+        print("[Multishot-Advance] bracket adherence: " + "; ".join(messages),
               flush=True)
         dbg_pins = []
 
@@ -149,7 +149,7 @@ def h3_report_continuity_diagnostics(imgs, wav, sr, continuity, si, last_tail,
                     float((imgs[frame_offset + key].detach().cpu().float()
                            - prev_tail[key].detach().cpu().float())
                           .abs().mean())))
-        print("[H3Memory] handoff replay fidelity: " + "; ".join(messages),
+        print("[Multishot-Advance] handoff replay fidelity: " + "; ".join(messages),
               flush=True)
         if ho_wav_tail is not None:
             # audio replay fidelity + speech-onset check: the head of this shot
@@ -166,7 +166,7 @@ def h3_report_continuity_diagnostics(imgs, wav, sr, continuity, si, last_tail,
                 idx = (env > 0.02).nonzero()
                 return (float(idx[0]) * 0.02) if idx.numel() else -1.0
 
-            print("[H3Memory] audio replay: env mad %.4f | speech onset "
+            print("[Multishot-Advance] audio replay: env mad %.4f | speech onset "
                   "prev-tail %.2fs vs new-head %.2fs"
                   % (mad, onset(prev_env[:common]), onset(new_env[:common])),
                   flush=True)
@@ -178,7 +178,7 @@ def h3_report_continuity_diagnostics(imgs, wav, sr, continuity, si, last_tail,
             post_idx = (post > 0.02).nonzero()
             t2 = (0.925 + float(post_idx[0]) * 0.02) if post_idx.numel() \
                 else -1.0
-            print("[H3Memory] new-line onset %.2fs (guard ends 1.33s, trim "
+            print("[Multishot-Advance] new-line onset %.2fs (guard ends 1.33s, trim "
                   "keeps from 0.88s) -> %s"
                   % (t2, "CLEAN" if (t2 < 0 or t2 >= 1.30)
                      else "SUPPRESSED-START RISK"), flush=True)

@@ -38,7 +38,7 @@ def _h3_apply_scene_color(frames_parts, color_level, keyframe_images):
         frames_parts[idx] = _cc_apply_perframe(frames_parts[idx], scene_mu)
     after = [float(_cc_stats(p)[0][0] / _cc_stats(p)[0][2]
                    .clamp_min(1e-6)) for p in frames_parts]
-    print("[H3Memory] scene colour match (per-frame, target = %s) "
+    print("[Multishot-Advance] scene colour match (per-frame, target = %s) "
           "| warmth before " % source
           + "/".join("%.2f" % v for v in before) + "  after "
           + "/".join("%.2f" % v for v in after), flush=True)
@@ -52,7 +52,7 @@ def _h3_batch_latents(parts, what):
         return {"samples": torch.zeros(0)}
     shapes = {tuple(x.shape[1:]) for x in parts}
     if len(shapes) > 1:
-        print(f"[H3Memory] {what}: shots do not share a grid "
+        print(f"[Multishot-Advance] {what}: shots do not share a grid "
               f"({sorted(shapes)}) - returning shot 1 only.",
               flush=True)
         return {"samples": parts[0]}
@@ -78,7 +78,7 @@ def _h3_finalize_streaming_output(stream_assembler, master_normalize,
     placeholder = torch.zeros((1, stream_assembler.shots[0]["h"],
                                stream_assembler.shots[0]["w"], 3),
                               dtype=torch.half)
-    print(f"[H3Memory] done (streamed): {total_shots} shots -> {master_path}. "
+    print(f"[Multishot-Advance] done (streamed): {total_shots} shots -> {master_path}. "
           "master_frames is a 1-frame placeholder; wire master_path.",
           flush=True)
     return (placeholder, {"waveform": waveform, "sample_rate": sr},
@@ -118,7 +118,7 @@ def h3_finalize_sampler_outputs(frames_parts, audio_parts, lat_v_parts,
     # that silently is not what it claims to be.
     lat_v = _h3_batch_latents(lat_v_parts, "video_latents")
     lat_a = _h3_batch_latents(lat_a_parts, "audio_latents")
-    print("[H3Memory] latents out: video %s, audio %s, head_frames=%d "
+    print("[Multishot-Advance] latents out: video %s, audio %s, head_frames=%d "
           "(UNTRIMMED - shots 2+ open with the replayed head)"
           % (tuple(lat_v["samples"].shape),
              tuple(lat_a["samples"].shape) if lat_a_parts else "none",
@@ -137,11 +137,11 @@ def h3_finalize_sampler_outputs(frames_parts, audio_parts, lat_v_parts,
         frames_parts, normalize_msg = _mn_normalize(
             frames_parts, master_normalize)
         if normalize_msg:
-            print("[H3Memory] master normalize (%s): %s"
+            print("[Multishot-Advance] master normalize (%s): %s"
                   % (master_normalize, normalize_msg), flush=True)
 
     master = _h3_assemble_master_frames(frames_parts)
-    print(f"[H3Memory] done: {total_shots} shots, {master.shape[0]} frames "
+    print(f"[Multishot-Advance] done: {total_shots} shots, {master.shape[0]} frames "
           f"(~{master.shape[0] / 24.0:.1f}s).", flush=True)
     return (master, {"waveform": waveform, "sample_rate": sr}, total_shots,
             lat_v, lat_a, int(cp_trim), "")

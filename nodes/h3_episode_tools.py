@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Reference, prompt, and studio-control helpers for H3 Advance."""
+"""Reference, prompt, and studio-control helpers for Multishot Advance."""
 import math
 
 
@@ -16,8 +16,9 @@ _H3_STUDIO_ASPECT_RATIOS = {
 
 
 def _h3_studio_resolution(aspect_ratio, megapixels, multiple):
-    # KursatAs 2026-08-18 12:28: fold ComfyUI's Resolution Selector math into
-    # H3Controls so size, frames and sampler settings live in one panel.
+    # KursatAs 2026-08-18: fold ComfyUI's Resolution Selector math into
+    # Multishot Advance Controls so size, frames and sampler settings live in
+    # one panel.
     w_ratio, h_ratio = _H3_STUDIO_ASPECT_RATIOS.get(
         aspect_ratio, _H3_STUDIO_ASPECT_RATIOS["3:4 (Portrait Standard)"])
     multiple = min(256, max(32, int(multiple or 32)))
@@ -29,7 +30,7 @@ def _h3_studio_resolution(aspect_ratio, megapixels, multiple):
     return int(width), int(height)
 
 
-class H3Controls:
+class MultishotAdvanceControls:
     """ONE set of widgets that drives BOTH stages of the studio graph.
 
     The two-stage chain has duplicated settings (stage A's conditioning node
@@ -60,7 +61,7 @@ class H3Controls:
                 "tooltip": "H3's 17k+5 grid at 24fps. 243 = ~10.1s default; "
                            "362 = ~15.1s trained max. Drives stage A's "
                            "length AND stage B's per-shot length."}),
-            # KursatAs 2026-08-18 12:46: H3Controls owns the sampler seed
+            # KursatAs 2026-08-18: Multishot Advance Controls owns the sampler seed
             # so the root workflow can drive render size, duration and
             # determinism from one panel.
             "seed": ("INT", {
@@ -68,11 +69,11 @@ class H3Controls:
                 "control_after_generate": "fixed",
                 "tooltip": "Seed sent to the H3 sampler. Default is 0 and "
                            "the after-generate mode defaults to fixed."}),
-            "steps": ("INT", {"default": 12, "min": 1, "max": 50}),
+            "steps": ("INT", {"default": 8, "min": 1, "max": 50}),
             "sampler_name": (_sampler_names_sc(), {"default": "er_sde"}),
             "scheduler": (_scheduler_names_sc(), {"default": "beta"}),
         }, "optional": {
-            # KursatAs 2026-08-18 12:46: optional controls stay below the
+            # KursatAs 2026-08-18: optional controls stay below the
             # core render controls so the panel reads top-to-bottom as setup
             # -> duration -> helpers.
             "shot_count": ("INT", {
@@ -112,7 +113,7 @@ class H3Controls:
             "model": ("MODEL", {
                 "tooltip": "Optional, EXTEND TAKE only: the loaded H3 model, "
                            "so 'auto' can size its weights."}),
-            # KursatAs 2026-08-17 20:48: extend-take planning must use the
+            # KursatAs 2026-08-17: extend-take planning must use the
             # same replay trim as the sampler; otherwise custom pin lengths
             # make take_seconds over- or under-plan the delivered duration.
             "pin_frames": ("INT", {
@@ -145,8 +146,8 @@ class H3Controls:
             n, f, total, summary = plan_take(take_seconds, window, width,
                                              height, 24, pin_frames, model)
             frames_per_shot, shot_count = f, n
-            print("[H3Controls] " + summary, flush=True)
-        print(f"[H3Controls] {width}x{height}, {frames_per_shot}f/shot, "
+            print("[Multishot-Advance] " + summary, flush=True)
+        print(f"[Multishot-Advance] {width}x{height}, {frames_per_shot}f/shot, "
               f"seed {seed}, {steps} steps, {sampler_name}/{scheduler}, "
               f"{aspect_ratio}, {megapixels:g} MP, snap {multiple}, "
               f"shots={'auto' if not shot_count else shot_count}, "
@@ -175,8 +176,8 @@ def _scheduler_names_sc():
 
 
 NODE_CLASS_MAPPINGS = {
-    "H3Controls": H3Controls,
+    "MultishotAdvanceControls": MultishotAdvanceControls,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "H3Controls": "H3 Controls Advance",
+    "MultishotAdvanceControls": "Multishot Advance Controls",
 }

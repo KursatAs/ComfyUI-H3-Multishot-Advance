@@ -10,7 +10,7 @@ and invent dialogue in a random language.
 import re
 
 
-# KursatAs 2026-08-19 04:45: sampler-level speech guard cues. Silent cues
+# KursatAs 2026-08-19: sampler-level speech guard cues. Silent cues
 # intentionally win over speech cues so "no dialogue" cannot be defeated by
 # nearby words like "voice", "talking", or "lip movement" in a guard sentence.
 _SILENT_PATTERNS = [
@@ -49,7 +49,7 @@ _SPEECH_PATTERNS = [
 
 _QUOTE_PATTERN = re.compile(r"[\"“”‘’'][^\"“”‘’']{4,}[\"“”‘’']")
 
-# KursatAs 2026-08-19 04:45: appended only on shots where no explicit
+# KursatAs 2026-08-19: appended only on shots where no explicit
 # foreground-speech cue exists. This keeps ambience available while stopping
 # H3 from reusing an old voice anchor as invented dialogue.
 _NO_SPEECH_GUARD = (

@@ -1,4 +1,4 @@
-"""H3 Speed Boosters: one switch panel for the third-party accelerators.
+"""Multishot Advance Speed Boosters: one switch panel for the third-party accelerators.
 
 Why this node exists instead of shipping the accelerator nodes in the canvas:
 ComfyUI refuses to queue a workflow containing ANY node class that is not
@@ -47,16 +47,16 @@ def _apply(model, class_name, url, label, **kw):
     if cls is None:
         _msg = ("%s is ON but its pack is not installed - rendering at normal "
                 "speed. Install: %s" % (label, url))
-        print("[H3SpeedBoosters] " + _msg, flush=True)
-        _h3_warning(_msg, topic="speed_booster", tag="H3SpeedBoosters")
+        print("[Multishot-Advance] " + _msg, flush=True)
+        _h3_warning(_msg, topic="speed_booster", tag="MultishotAdvanceSpeedBoosters")
         return model
 
     def _bypass(reason):
         _msg = ("%s is ON but could not be applied (%s) - rendering at normal "
                 "speed for this booster. Check/update its pack: %s"
                 % (label, reason, url))
-        print("[H3SpeedBoosters] " + _msg, flush=True)
-        _h3_warning(_msg, topic="speed_booster", tag="H3SpeedBoosters")
+        print("[Multishot-Advance] " + _msg, flush=True)
+        _h3_warning(_msg, topic="speed_booster", tag="MultishotAdvanceSpeedBoosters")
         return model
 
     try:
@@ -67,7 +67,7 @@ def _apply(model, class_name, url, label, **kw):
     except Exception as e:
         return _bypass("incompatible node API: %s" % e)
 
-    # KursatAs 2026-08-17 09:24: installed accelerator packs are still optional;
+    # KursatAs 2026-08-17: installed accelerator packs are still optional;
     # if their INPUT_TYPES/FUNCTION contract changes, bypass instead of killing
     # the H3 render.
     args = {}
@@ -100,7 +100,7 @@ def _apply(model, class_name, url, label, **kw):
         out = out[0]
     if out is None:
         return _bypass("empty output")
-    print("[H3SpeedBoosters] %s applied." % label, flush=True)
+    print("[Multishot-Advance] %s applied." % label, flush=True)
     # V3-schema nodes (ComfyUI 0.33.1+) return a NodeOutput carrying the
     # values in .args - passing it through as the MODEL crashes downstream
     a = getattr(out, "args", None)
@@ -111,7 +111,7 @@ def _apply(model, class_name, url, label, **kw):
     return out
 
 
-class H3SpeedBoosters:
+class MultishotAdvanceSpeedBoosters:
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": {
@@ -175,8 +175,8 @@ class H3SpeedBoosters:
             _msg = ("Spectrum + TeaCache stacked was measured no faster than "
                     "Spectrum alone and can visibly damage people. Prefer "
                     "enabling only one.")
-            print("[H3SpeedBoosters] WARNING: " + _msg, flush=True)
-            _h3_warning(_msg, topic="speed_quality", tag="H3SpeedBoosters")
+            print("[Multishot-Advance] WARNING: " + _msg, flush=True)
+            _h3_warning(_msg, topic="speed_quality", tag="MultishotAdvanceSpeedBoosters")
         if easycache:
             model = _apply(model, "EasyCache",
                            "built into ComfyUI - update if missing",
@@ -193,6 +193,9 @@ class H3SpeedBoosters:
         return (model,)
 
 
-NODE_CLASS_MAPPINGS = {"H3SpeedBoosters": H3SpeedBoosters}
+NODE_CLASS_MAPPINGS = {
+    "MultishotAdvanceSpeedBoosters": MultishotAdvanceSpeedBoosters,
+}
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "H3SpeedBoosters": "H3 Speed Boosters (optional packs)"}
+    "MultishotAdvanceSpeedBoosters":
+        "Multishot Advance Speed Boosters (optional packs)"}

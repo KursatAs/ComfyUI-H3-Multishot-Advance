@@ -98,15 +98,15 @@ def h3_motion_context_allow_solattn_layout(mc_cls):
                 globals_dict["_probe_frame_count"] = orig_probe
 
         if ok:
-            print("[H3Memory] context_pin: Motion-Context layout patch "
+            print("[Multishot-Advance] context_pin: Motion-Context layout patch "
                   "stacked over Sol-Attn's H3 layout span wrapper.",
                   flush=True)
         else:
-            print("[H3Memory] context_pin: Motion-Context/Sol-Attn layout "
+            print("[Multishot-Advance] context_pin: Motion-Context/Sol-Attn layout "
                   "compatibility pre-apply returned false; Motion-Context "
                   "will report the exact reason.", flush=True)
     except Exception as err:
-        print("[H3Memory] context_pin: could not pre-apply "
+        print("[Multishot-Advance] context_pin: could not pre-apply "
               "Motion-Context/Sol-Attn layout compatibility (%s); "
               "falling back to Motion-Context's own checks" % err,
               flush=True)
@@ -138,7 +138,7 @@ def _motion_context_class_or_fail():
            if fork else
            " If you installed a fork instead, note that forks may leave that "
            "node id to upstream on purpose."))
-    _h3_error(msg, topic="context_pin", tag="H3Memory")
+    _h3_error(msg, topic="context_pin", tag="MultishotAdvanceSampler")
     raise RuntimeError(msg)
 
 
@@ -150,7 +150,7 @@ def _renorm_context_pin(pin_src, pin_sig0):
     sigma = float(v0.float().std())
     if pin_sig0 is None:
         pin_sig0 = sigma
-        print("[H3Memory] context_pin: pin sigma anchor %.4f (shot 1)"
+        print("[Multishot-Advance] context_pin: pin sigma anchor %.4f (shot 1)"
               % sigma, flush=True)
     elif sigma > 1e-6:
         gain = pin_sig0 / sigma
@@ -163,7 +163,7 @@ def _renorm_context_pin(pin_src, pin_sig0):
                 pin_src["samples"] = nested_tensor.NestedTensor(comps)
             else:
                 pin_src["samples"] = (zr.float() * gain).to(zr.dtype)
-            print("[H3Memory] context_pin: pin renormed sigma %.4f -> %.4f "
+            print("[Multishot-Advance] context_pin: pin renormed sigma %.4f -> %.4f "
                   "(x%.4f)" % (sigma, pin_sig0, gain), flush=True)
     return pin_src, pin_sig0
 
@@ -192,7 +192,7 @@ def _flatten_context_pin(pin_src, pin_hf0, cg_ref, cg_last_raw):
     energy = float(high_tail.pow(2).mean())
     if pin_hf0 is None:
         pin_hf0 = energy
-        print("[H3Memory] context_pin: fine-detail anchor %.5f "
+        print("[Multishot-Advance] context_pin: fine-detail anchor %.5f "
               "(shot 1 tail)" % energy, flush=True)
     elif energy > 1e-12:
         latent_gain = (pin_hf0 / energy) ** 0.5
@@ -203,7 +203,7 @@ def _flatten_context_pin(pin_src, pin_hf0, cg_ref, cg_last_raw):
         except Exception:
             pixel_gain = 1.0
         gain = max(0.5, min(1.0, latent_gain, pixel_gain))
-        print("[H3Memory] context_pin: flatten_pin gains - latent %.3f, "
+        print("[Multishot-Advance] context_pin: flatten_pin gains - latent %.3f, "
               "pixel %.3f -> using %.3f"
               % (latent_gain, pixel_gain, gain), flush=True)
         if gain < 0.999:
@@ -218,11 +218,11 @@ def _flatten_context_pin(pin_src, pin_hf0, cg_ref, cg_last_raw):
                 pin_src["samples"] = nested_tensor.NestedTensor(comps)
             else:
                 pin_src["samples"] = new_video
-            print("[H3Memory] context_pin: flatten_pin - pin fine-detail "
+            print("[Multishot-Advance] context_pin: flatten_pin - pin fine-detail "
                   "energy %.5f vs anchor %.5f -> high-pass x%.3f "
                   "(only softens)" % (energy, pin_hf0, gain), flush=True)
         else:
-            print("[H3Memory] context_pin: flatten_pin - pin already at "
+            print("[Multishot-Advance] context_pin: flatten_pin - pin already at "
                   "anchor (%.5f vs %.5f), untouched"
                   % (energy, pin_hf0), flush=True)
     return pin_src, pin_hf0
@@ -262,7 +262,7 @@ def _noise_context_pin(pin_src, pin_noise, shot_seed):
     else:
         pin_src["samples"] = noise_one(samples)
         what = "pin"
-    print("[H3Memory] context_pin: %s noised %.3f of its own sigma=%.4f "
+    print("[Multishot-Advance] context_pin: %s noised %.3f of its own sigma=%.4f "
           "(anti-ratchet, variance-preserving)"
           % (what, t, sigmas[0] if sigmas else float("nan")),
           flush=True)
@@ -286,7 +286,7 @@ def h3_apply_context_pin(cond, continuity, si, cp_prev, video_vae, latent,
     pin_src = cp_prev
     if two_pass_upscale and cp_prev is not None:
         pin_src = _upscale_av_exact(tp_tr, cp_prev, tp_lat_h1, tp_lat_w1)
-        print("[H3Memory] two-pass: pin resampled to the pass-1 grid "
+        print("[Multishot-Advance] two-pass: pin resampled to the pass-1 grid "
               "(%dx%d latent)" % (tp_lat_h1, tp_lat_w1), flush=True)
 
     picture_frames = (str(pin_frames) if str(pin_frames) in
@@ -306,7 +306,7 @@ def h3_apply_context_pin(cond, continuity, si, cp_prev, video_vae, latent,
 
     audio_frames = int(audio_pin_frames or 0) or int(picture_frames)
     if audio_frames != int(picture_frames):
-        print("[H3Memory] context_pin: audio reference window %d frames "
+        print("[Multishot-Advance] context_pin: audio reference window %d frames "
               "(%.1f s), picture pin %s frames - the head trim follows the "
               "picture pin only."
               % (audio_frames, audio_frames / 24.0, picture_frames),
@@ -316,7 +316,7 @@ def h3_apply_context_pin(cond, continuity, si, cp_prev, video_vae, latent,
         conditioning=cond, vae=video_vae, latent=latent,
         context_length=picture_frames, audio_context_length=audio_frames,
         context_latent=pin_src)
-    print("[H3Memory] context_pin: previous shot's tail pinned as raw latents "
+    print("[Multishot-Advance] context_pin: previous shot's tail pinned as raw latents "
           "(%sf video + %df audio ref / %.1f s, trim %d on decode)"
           % (picture_frames, audio_frames, audio_frames / 24.0, cp_trim),
           flush=True)
@@ -344,7 +344,7 @@ def h3_patch_handoff_guider(guider, model, latent, spine, si, frames_per_shot,
     except Exception:
         audio_scale = 1.0
     if abs(audio_scale - 1.0) > 1e-6:
-        print("[H3Memory] audio injections scaled x%.3f onto the sampler's "
+        print("[Multishot-Advance] audio injections scaled x%.3f onto the sampler's "
               "audio domain (ModelSamplingAV)" % audio_scale, flush=True)
 
     diffusion_model = getattr(getattr(model, "model", None),
@@ -452,15 +452,15 @@ def h3_patch_handoff_guider(guider, model, latent, spine, si, frames_per_shot,
                         step_audio, torch.randn_like(ta), ta)
                 if not _state["logged"]:
                     _state["logged"] = True
-                    print("[H3Memory] handoff injection ACTIVE "
+                    print("[Multishot-Advance] handoff injection ACTIVE "
                           "(packed path, sigma %.3f)" % sig, flush=True)
             except Exception as err:
-                print("[H3Memory] handoff injection FAILED: %r" % (err,),
+                print("[Multishot-Advance] handoff injection FAILED: %r" % (err,),
                       flush=True)
         return _orig(x, timestep, model_options=model_options, seed=seed)
 
     guider.predict_noise = patched_predict_noise
-    print("[H3Memory] latent handoff armed: %d video rows, %d audio cols + "
+    print("[Multishot-Advance] latent handoff armed: %d video rows, %d audio cols + "
           "%d guard cols%s, release below sigma %.2f"
           % (0 if ho_v is None else ho_v.shape[2],
              0 if ho_a is None else ho_a.shape[-1],

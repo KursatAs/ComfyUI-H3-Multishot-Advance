@@ -1,0 +1,927 @@
+# -*- coding: utf-8 -*-
+"""Stable video save/player output node for H3 Multishot Advance."""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+import wave
+import asyncio
+
+# KursatAs 2026-08-20: browser preview may need to serve files outside
+# ComfyUI's /view roots. Keep that access tokenized and process-local; never
+# expose arbitrary filesystem paths as direct query parameters.
+_VIDEO_TOKENS = {}
+
+_CONTAINERS = ["MP4", "MOV", "WebM", "MKV"]
+_VIDEO_CODECS = [
+    "Auto", "H.264", "H.265 (HEVC)", "AV1", "VP9",
+    "ProRes 422", "ProRes 422 HQ",
+]
+_AUDIO_MODES = ["include_if_connected", "no_audio"]
+_AUDIO_CODECS = ["Auto", "AAC", "Opus", "MP3"]
+_AUDIO_BITRATES = ["64k", "96k", "128k", "160k", "192k", "256k", "320k"]
+_DIMENSION_POLICIES = ["pad_to_even", "crop_to_even", "error"]
+_SOURCE_MODES = ["auto", "encode_images", "use_video_path"]
+_PRESETS = ["ultrafast", "veryfast", "faster", "fast", "medium", "slow"]
+
+_EXT = {"MP4": "mp4", "MOV": "mov", "WebM": "webm", "MKV": "mkv"}
+_MIME = {
+    "MP4": "video/mp4",
+    "MOV": "video/quicktime",
+    "WebM": "video/webm",
+    "MKV": "video/x-matroska",
+}
+
+_ENCODERS = {
+    "H.264": ("h264_nvenc", "h264_qsv", "h264_amf", "libx264"),
+    "H.265 (HEVC)": ("hevc_nvenc", "hevc_qsv", "hevc_amf", "libx265"),
+    "AV1": ("av1_nvenc", "libsvtav1", "libaom-av1"),
+    "VP9": ("libvpx-vp9",),
+    "ProRes 422": ("prores_ks",),
+    "ProRes 422 HQ": ("prores_ks",),
+}
+_PRORES_PROFILES = {"ProRes 422": "2", "ProRes 422 HQ": "3"}
+
+_AUDIO_ENCODER = {"AAC": "aac", "Opus": "libopus", "MP3": "libmp3lame"}
+
+
+def _resolve_ffmpeg():
+    # KursatAs 2026-08-20: prefer imageio-ffmpeg because portable
+    # ComfyUI installs often have no system ffmpeg on PATH.
+    try:
+        import imageio_ffmpeg
+
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and os.path.exists(exe):
+            return exe
+    except Exception:
+        pass
+    return shutil.which("ffmpeg")
+
+
+def _register_video_path(path):
+    real = os.path.realpath(str(path or ""))
+    token = uuid.uuid4().hex
+    _VIDEO_TOKENS[token] = real
+    return token
+
+
+def _guess_mime(path, fallback="video/mp4"):
+    guessed = mimetypes.guess_type(str(path or ""))[0]
+    return guessed or fallback
+
+
+def _token_path(token):
+    path = _VIDEO_TOKENS.get(str(token or ""))
+    if not path:
+        return None
+    real = os.path.realpath(path)
+    return real if os.path.isfile(real) else None
+
+
+try:
+    from aiohttp import web
+    from server import PromptServer
+
+    # KursatAs 2026-08-20: /view cannot serve arbitrary external
+    # master_path files. This route serves only registered token paths.
+    @PromptServer.instance.routes.get("/h3_multishot_advance/video_file")
+    async def _h3_video_file(request):
+        path = _token_path(request.rel_url.query.get("token", ""))
+        if not path:
+            return web.Response(status=404, text="Video not found")
+        headers = {"Cache-Control": "no-store"}
+        return web.FileResponse(path=path, headers=headers)
+
+    # KursatAs 2026-08-20: unsupported preview codecs are streamed as
+    # fragmented H.264 MP4 for browser compatibility without creating sidecars.
+    @PromptServer.instance.routes.get("/h3_multishot_advance/video_preview")
+    async def _h3_video_preview(request):
+        path = _token_path(request.rel_url.query.get("token", ""))
+        ffmpeg = _resolve_ffmpeg()
+        if not path:
+            return web.Response(status=404, text="Video not found")
+        if not ffmpeg:
+            return web.Response(status=503, text="FFmpeg unavailable")
+
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            path,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a?",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "24",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "frag_keyframe+empty_moov+default_base_moof",
+            "-f",
+            "mp4",
+            "pipe:1",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        response = web.StreamResponse(
+            headers={
+                "Content-Type": "video/mp4",
+                "Cache-Control": "no-store",
+            }
+        )
+        await response.prepare(request)
+        try:
+            while True:
+                chunk = await proc.stdout.read(256 * 1024)
+                if not chunk:
+                    break
+                await response.write(chunk)
+        except Exception:
+            if proc.returncode is None:
+                proc.kill()
+        finally:
+            await proc.wait()
+        return response
+except Exception:
+    pass
+
+
+def _date_format(fmt):
+    replacements = [
+        ("yyyy", "%Y"),
+        ("YYYY", "%Y"),
+        ("yy", "%y"),
+        ("YY", "%y"),
+        ("MM", "%m"),
+        ("dd", "%d"),
+        ("DD", "%d"),
+        ("HH", "%H"),
+        ("hh", "%H"),
+        ("mm", "%M"),
+        ("ss", "%S"),
+    ]
+    out = str(fmt or "yyyyMMdd")
+    for src, dst in replacements:
+        out = out.replace(src, dst)
+    return time.strftime(out)
+
+
+def _safe_prefix(prefix):
+    # KursatAs 2026-08-20: filename_prefix is user text; keep folders but
+    # strip absolute paths, parent traversals and Windows-invalid characters.
+    raw = str(prefix or "video/multishot_advance").replace("\\", "/")
+    raw = re.sub(r"%date(?::([^%]+))?%", lambda m: _date_format(m.group(1)), raw)
+    raw = raw.lstrip("/").replace(":", "_")
+    parts = []
+    for part in raw.split("/"):
+        if not part or part == "." or part == "..":
+            continue
+        part = re.sub(r'[<>:"|?*\x00-\x1f]', "_", part).strip()
+        if part:
+            parts.append(part)
+    return "/".join(parts) or "video/multishot_advance"
+
+
+def _expand_known_tokens(prefix, width, height, fps, frames):
+    duration = frames / float(fps) if fps else 0.0
+    value = _safe_prefix(prefix)
+    return (
+        value.replace("%width%", str(int(width)))
+        .replace("%height%", str(int(height)))
+        .replace("%fps%", ("%g" % float(fps)))
+        .replace("%frames%", str(int(frames)))
+        .replace("%duration%", ("%.2f" % duration).rstrip("0").rstrip("."))
+    )
+
+
+def _selected_codec(container, codec):
+    # KursatAs 2026-08-20: fail early on combinations that ffmpeg may
+    # technically mux but browsers or common players handle badly.
+    container = str(container or "MP4")
+    codec = str(codec or "Auto")
+    if codec == "Auto":
+        if container == "MOV":
+            return "ProRes 422 HQ"
+        return "VP9" if container == "WebM" else "H.264"
+    if codec.startswith("ProRes") and container != "MOV":
+        raise ValueError("ProRes output is exposed only with MOV container.")
+    if container == "WebM" and codec not in {"VP9", "AV1"}:
+        raise ValueError("WebM output supports VP9 or AV1. Use MP4/MKV for H.264/H.265.")
+    if container == "MP4" and codec == "VP9":
+        raise ValueError("MP4 + VP9 is not a practical browser-safe combination. Use WebM or MKV.")
+    return codec
+
+
+def _selected_audio_encoder(container, audio_codec):
+    codec = str(audio_codec or "Auto")
+    if codec == "Auto":
+        codec = "Opus" if container == "WebM" else "AAC"
+    if container == "WebM" and codec not in {"Opus"}:
+        codec = "Opus"
+    return _AUDIO_ENCODER[codec]
+
+
+def _pixel_format(codec, bit_depth):
+    # KursatAs 2026-08-20: ProRes is a 10-bit 4:2:2 production format;
+    # do not force it through yuv420p browser-delivery pixels.
+    if str(codec or "").startswith("ProRes"):
+        return "yuv422p10le"
+    ten_bit = str(bit_depth or "8-bit") == "10-bit"
+    if codec in {"H.265 (HEVC)", "AV1", "VP9"} and ten_bit:
+        return "yuv420p10le"
+    return "yuv420p"
+
+
+def _encoder_args(encoder, codec, quality, preset, pix_fmt, container):
+    # KursatAs 2026-08-20: one visible quality dial drives CPU/GPU
+    # encoders through their closest CRF/CQ equivalent.
+    q = max(0, min(51, int(quality)))
+    preset = str(preset or "medium")
+    args = ["-c:v", encoder]
+    if codec.startswith("ProRes"):
+        prores_q = max(1, min(31, int(round(1 + q / 51.0 * 30))))
+        return [
+            "-c:v", "prores_ks",
+            "-profile:v", _PRORES_PROFILES[codec],
+            "-qscale:v", str(prores_q),
+            "-pix_fmt", pix_fmt,
+        ]
+    if encoder.endswith("_nvenc"):
+        args += ["-preset", "p5", "-cq", str(q)]
+    elif encoder.endswith("_qsv"):
+        args += ["-global_quality", str(q)]
+    elif encoder.endswith("_amf"):
+        args += ["-quality", "quality", "-qp_i", str(q), "-qp_p", str(q)]
+    elif encoder == "libsvtav1":
+        args += ["-crf", str(q), "-preset", "6"]
+    elif encoder == "libaom-av1":
+        args += ["-crf", str(q), "-b:v", "0", "-cpu-used", "6"]
+    elif encoder == "libvpx-vp9":
+        args += ["-crf", str(q), "-b:v", "0", "-deadline", "good"]
+    else:
+        args += ["-preset", preset, "-crf", str(q)]
+    args += ["-pix_fmt", pix_fmt]
+    if container == "MP4" and codec == "H.265 (HEVC)":
+        args += ["-tag:v", "hvc1"]
+    return args
+
+
+def _metadata_json(prompt, extra_pnginfo):
+    # KursatAs 2026-08-20: ComfyUI drag-back readers expect workflow data
+    # in video metadata. Store the PROMPT plus extra_pnginfo/workflow payload.
+    payload = {}
+    if prompt is not None:
+        try:
+            payload["prompt"] = json.dumps(prompt, ensure_ascii=False, allow_nan=False)
+        except Exception:
+            payload["prompt"] = str(prompt)
+    if isinstance(extra_pnginfo, dict):
+        for key, value in extra_pnginfo.items():
+            payload[str(key)] = value
+    if not payload:
+        return None
+    return json.dumps(payload, ensure_ascii=False, allow_nan=False, default=str)
+
+
+def _escape_ffmetadata(value):
+    return (
+        str(value)
+        .replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace("#", "\\#")
+        .replace("=", "\\=")
+        .replace("\n", "\\\n")
+    )
+
+
+def _write_metadata_file(text):
+    if not text:
+        return None
+    # KursatAs 2026-08-20: ffmpeg's FFMETADATA input keeps quoting rules
+    # explicit and avoids shell escaping problems with large workflow JSON.
+    handle = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", suffix=".ffmetadata", delete=False
+    )
+    try:
+        handle.write(";FFMETADATA1\n")
+        handle.write("comment=" + _escape_ffmetadata(text))
+        return handle.name
+    finally:
+        handle.close()
+
+
+def _audio_to_wav(audio):
+    # KursatAs 2026-08-20: mux audio through a temporary PCM WAV using
+    # stdlib wave; this avoids depending on torchaudio backend availability.
+    if audio is None:
+        return None
+    if not isinstance(audio, dict):
+        return None
+    waveform = audio.get("waveform")
+    sample_rate = int(audio.get("sample_rate") or 0)
+    if waveform is None or sample_rate <= 0:
+        return None
+
+    import numpy as np
+    import torch
+
+    if not torch.is_tensor(waveform) or waveform.numel() <= 0:
+        return None
+    wav = waveform.detach().to(device="cpu", dtype=torch.float32)
+    if wav.ndim == 3:
+        wav = wav[0]
+    elif wav.ndim == 1:
+        wav = wav.unsqueeze(0)
+    if wav.ndim != 2:
+        raise ValueError("AUDIO waveform must be [batch, channels, samples] or [channels, samples].")
+    channels = int(wav.shape[0])
+    if channels <= 0 or int(wav.shape[1]) <= 0:
+        return None
+
+    pcm = (
+        wav.clamp(-1, 1)
+        .transpose(0, 1)
+        .mul(32767.0)
+        .round()
+        .to(torch.int16)
+        .contiguous()
+        .numpy()
+    )
+    path = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
+    with wave.open(path, "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(np.dtype(np.int16).itemsize)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm.tobytes())
+    return path
+
+
+def _shape_and_dims(images, dimension_policy):
+    # KursatAs 2026-08-20: H3 can emit dimensions that are not encoder-safe.
+    # Make the policy explicit instead of letting ffmpeg fail with vague errors.
+    if images is None:
+        raise ValueError("No IMAGE input received. Connect master_frames or use source_mode=use_video_path.")
+
+    import torch
+
+    if not torch.is_tensor(images):
+        raise ValueError("images must be a ComfyUI IMAGE tensor.")
+    if images.ndim != 4:
+        raise ValueError("images must have shape [frames, height, width, channels].")
+    frames, height, width, channels = [int(x) for x in images.shape]
+    if frames <= 0:
+        raise ValueError("images batch is empty.")
+    if channels < 1:
+        raise ValueError("images must have at least one channel.")
+
+    out_w, out_h = width, height
+    if width % 2 or height % 2:
+        if dimension_policy == "error":
+            raise ValueError("Video encoders require even width/height. Use pad_to_even or crop_to_even.")
+        if dimension_policy == "crop_to_even":
+            out_w = width - (width % 2)
+            out_h = height - (height % 2)
+            if out_w <= 0 or out_h <= 0:
+                raise ValueError("Cannot crop this frame size to even dimensions.")
+        else:
+            out_w = width + (width % 2)
+            out_h = height + (height % 2)
+    return frames, width, height, out_w, out_h, channels
+
+
+def _frame_indices(count, pingpong):
+    if not pingpong or count <= 2:
+        return list(range(count))
+    return list(range(count)) + list(range(count - 2, 0, -1))
+
+
+def _frame_bytes(frame, out_w, out_h):
+    import torch
+
+    # KursatAs 2026-08-20: pad_to_even duplicates edge pixels rather than
+    # resizing; the generated image content stays spatially stable.
+    if frame.shape[-1] == 1:
+        frame = frame.repeat(1, 1, 3)
+    elif frame.shape[-1] >= 3:
+        frame = frame[..., :3]
+    else:
+        raise ValueError("IMAGE frame must have 1, 3 or 4 channels.")
+
+    h, w = int(frame.shape[0]), int(frame.shape[1])
+    if h != out_h or w != out_w:
+        out = torch.zeros((out_h, out_w, 3), dtype=frame.dtype, device=frame.device)
+        copy_h = min(h, out_h)
+        copy_w = min(w, out_w)
+        out[:copy_h, :copy_w, :] = frame[:copy_h, :copy_w, :]
+        if copy_w < out_w:
+            out[:copy_h, copy_w:, :] = out[:copy_h, copy_w - 1 : copy_w, :]
+        if copy_h < out_h:
+            out[copy_h:, :, :] = out[copy_h - 1 : copy_h, :, :]
+        frame = out
+
+    arr = (
+        frame.clamp(0, 1)
+        .mul(255.0)
+        .round()
+        .to(torch.uint8)
+        .contiguous()
+        .numpy()
+    )
+    return arr.tobytes()
+
+
+def _pipe_frames(command, images, indices, out_w, out_h):
+    import torch
+
+    # KursatAs 2026-08-20: stream frames one by one to ffmpeg. Do not copy
+    # the whole H3 master video to float32 CPU RAM at once.
+    proc = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    stderr = b""
+    try:
+        for idx in indices:
+            frame = images[idx].detach().to(device="cpu", dtype=torch.float32)
+            proc.stdin.write(_frame_bytes(frame, out_w, out_h))
+        proc.stdin.close()
+        stderr = proc.stderr.read()
+        return_code = proc.wait()
+    except BrokenPipeError:
+        stderr = proc.stderr.read()
+        return_code = proc.wait()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise
+    if return_code != 0:
+        message = stderr.decode("utf-8", "replace")[-4000:]
+        raise RuntimeError(message.strip() or f"ffmpeg failed with exit code {return_code}")
+
+
+def _available_encoders(ffmpeg):
+    try:
+        res = subprocess.run(
+            [ffmpeg, "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode == 0:
+            return res.stdout
+    except Exception:
+        pass
+    return ""
+
+
+def _build_command(
+    ffmpeg,
+    out_path,
+    out_w,
+    out_h,
+    fps,
+    container,
+    codec,
+    quality,
+    preset,
+    bit_depth,
+    audio_path,
+    audio_codec,
+    audio_bitrate,
+    crop_to_audio,
+    metadata_path,
+    encoder,
+):
+    # KursatAs 2026-08-20: keep the ffmpeg command list-based. No shell
+    # invocation, so filename/user tokens cannot become shell syntax.
+    pix_fmt = _pixel_format(codec, bit_depth)
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-v",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        f"{out_w}x{out_h}",
+        "-r",
+        ("%g" % float(fps)),
+        "-i",
+        "-",
+    ]
+    if audio_path:
+        cmd += ["-i", audio_path]
+    if metadata_path:
+        cmd += ["-i", metadata_path]
+
+    cmd += ["-map", "0:v:0"]
+    if audio_path:
+        cmd += ["-map", "1:a:0"]
+    cmd += _encoder_args(encoder, codec, quality, preset, pix_fmt, container)
+
+    if audio_path:
+        cmd += ["-c:a", _selected_audio_encoder(container, audio_codec), "-b:a", str(audio_bitrate)]
+        if crop_to_audio:
+            cmd += ["-shortest"]
+    if metadata_path:
+        meta_index = 1 + (1 if audio_path else 0)
+        cmd += ["-map_metadata", str(meta_index), "-metadata", "creation_time=now"]
+    if container == "MP4":
+        cmd += ["-movflags", "+faststart"]
+    cmd += [out_path]
+    return cmd
+
+
+def _encode_video(
+    images,
+    audio,
+    output_path,
+    fps,
+    container,
+    codec,
+    quality,
+    preset,
+    bit_depth,
+    audio_mode,
+    audio_codec,
+    audio_bitrate,
+    crop_to_audio,
+    save_metadata,
+    prompt,
+    extra_pnginfo,
+    dimension_policy,
+    pingpong,
+):
+    ffmpeg = _resolve_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg was not found. Install FFmpeg or imageio-ffmpeg.")
+
+    frame_count, in_w, in_h, out_w, out_h, _channels = _shape_and_dims(images, dimension_policy)
+    indices = _frame_indices(frame_count, pingpong)
+    selected_codec = _selected_codec(container, codec)
+    audio_path = None
+    metadata_path = None
+    try:
+        if audio_mode != "no_audio":
+            audio_path = _audio_to_wav(audio)
+        metadata_path = _write_metadata_file(
+            _metadata_json(prompt, extra_pnginfo) if save_metadata else None
+        )
+        encoders_text = _available_encoders(ffmpeg)
+        # KursatAs 2026-08-20: try GPU encoders first, then CPU fallback.
+        # A missing encoder should not kill the node when another valid encoder
+        # is installed.
+        candidates = [
+            enc
+            for enc in _ENCODERS[selected_codec]
+            if not encoders_text or enc in encoders_text
+        ]
+        if not candidates:
+            candidates = list(_ENCODERS[selected_codec])
+        errors = []
+        selected_encoder = None
+        for encoder in candidates:
+            command = _build_command(
+                ffmpeg,
+                output_path,
+                out_w,
+                out_h,
+                fps,
+                container,
+                selected_codec,
+                quality,
+                preset,
+                bit_depth,
+                audio_path,
+                audio_codec,
+                audio_bitrate,
+                crop_to_audio,
+                metadata_path,
+                encoder,
+            )
+            try:
+                _pipe_frames(command, images, indices, out_w, out_h)
+                selected_encoder = encoder
+                break
+            except Exception as exc:
+                errors.append(f"{encoder}: {exc}")
+                try:
+                    if os.path.exists(output_path):
+                        os.remove(output_path)
+                except Exception:
+                    pass
+        if not selected_encoder:
+            raise RuntimeError("All encoder attempts failed:\n" + "\n".join(errors[-5:]))
+        return {
+            "width": out_w,
+            "height": out_h,
+            "frames": len(indices),
+            "fps": float(fps),
+            "duration": len(indices) / float(fps),
+            "codec": selected_codec,
+            "encoder": selected_encoder,
+            "has_audio": bool(audio_path),
+        }
+    finally:
+        for temp_path in (audio_path, metadata_path):
+            if temp_path:
+                try:
+                    os.remove(temp_path)
+                except Exception:
+                    pass
+
+
+def _entry_for_path(path, output_type_hint=None, meta=None, mime=None):
+    import folder_paths
+
+    # KursatAs 2026-08-20: produce a normal /view-compatible entry for
+    # ComfyUI roots, but also attach a token for external or transcoded preview.
+    real = os.path.realpath(path)
+    filename = os.path.basename(real)
+    roots = [
+        ("output", folder_paths.get_output_directory()),
+        ("temp", folder_paths.get_temp_directory()),
+    ]
+    get_input = getattr(folder_paths, "get_input_directory", None)
+    if callable(get_input):
+        roots.append(("input", get_input()))
+
+    entry = {
+        "filename": filename,
+        "subfolder": "",
+        "type": output_type_hint or "external",
+        "format": mime or _guess_mime(real),
+        "path": real,
+    }
+    for kind, root in roots:
+        try:
+            root_real = os.path.realpath(root)
+            if os.path.commonpath([root_real, real]) == root_real:
+                rel_dir = os.path.relpath(os.path.dirname(real), root_real)
+                entry["type"] = kind
+                entry["subfolder"] = "" if rel_dir == "." else rel_dir.replace("\\", "/")
+                break
+        except Exception:
+            continue
+
+    token = _register_video_path(real)
+    entry["token"] = token
+    if meta:
+        entry.update(meta)
+    if entry.get("preview_transcode"):
+        entry["preview_token"] = token
+    return entry
+
+
+def _target_path(filename_prefix, output_dir, width, height, fps, frames, container):
+    import folder_paths
+
+    prefix = _expand_known_tokens(filename_prefix, width, height, fps, frames)
+    full_output_folder, filename, counter, _subfolder, _prefix = folder_paths.get_save_image_path(
+        prefix, output_dir, width, height
+    )
+    os.makedirs(full_output_folder, exist_ok=True)
+    ext = _EXT[container]
+    return os.path.join(full_output_folder, f"{filename}_{counter:05}.{ext}")
+
+
+def _needs_preview_transcode(container, codec):
+    # KursatAs 2026-08-20: H.264 MP4 and VP9/AV1 WebM can usually preview
+    # natively; HEVC/MKV often need the local preview transcode route.
+    if container == "MOV" or str(codec or "").startswith("ProRes"):
+        return True
+    if container == "MP4" and codec == "H.264":
+        return False
+    if container == "WebM" and codec in {"VP9", "AV1"}:
+        return False
+    return True
+
+
+class MultishotAdvanceVideoSavePlayer:
+    """Save and preview H3 output without autoplay or aspect-ratio UI growth."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "source_mode": (_SOURCE_MODES, {
+                    "default": "auto",
+                    "tooltip": "auto uses video_path when it points to an existing file; otherwise it encodes images."
+                }),
+                "fps": ("FLOAT", {"default": 24.0, "min": 0.1, "max": 240.0, "step": 0.01}),
+                "filename_prefix": ("STRING", {
+                    "default": "video/multishot_advance_%date:yyyyMMdd_hhmmss%",
+                    "tooltip": "Supports subfolders and tokens: %date:yyyyMMdd_hhmmss%, %width%, %height%, %fps%, %frames%, %duration%."
+                }),
+                "save_output": ("BOOLEAN", {"default": True}),
+                "container": (_CONTAINERS, {"default": "MP4"}),
+                "video_codec": (_VIDEO_CODECS, {"default": "H.264"}),
+                "quality": ("INT", {
+                    "default": 19,
+                    "min": 0,
+                    "max": 51,
+                    "step": 1,
+                    "tooltip": "CRF/CQ style quality. Lower is larger/better; 18-23 is normal for H.264."
+                }),
+                "preset": (_PRESETS, {"default": "medium"}),
+                "bit_depth": (["8-bit", "10-bit"], {"default": "8-bit"}),
+                "audio_mode": (_AUDIO_MODES, {"default": "include_if_connected"}),
+                "audio_codec": (_AUDIO_CODECS, {"default": "Auto"}),
+                "audio_bitrate": (_AUDIO_BITRATES, {"default": "192k"}),
+                "crop_to_audio": ("BOOLEAN", {"default": False}),
+                "pingpong": ("BOOLEAN", {"default": False}),
+                "dimension_policy": (_DIMENSION_POLICIES, {"default": "pad_to_even"}),
+                "save_metadata": ("BOOLEAN", {"default": True}),
+                "preview_height": ("INT", {"default": 320, "min": 160, "max": 900, "step": 10}),
+            },
+            "optional": {
+                "images": ("IMAGE", {"tooltip": "Connect H3 master_frames here."}),
+                "audio": ("AUDIO", {"tooltip": "Connect H3 master_audio here."}),
+                "video_path": ("STRING", {
+                    "forceInput": True,
+                    "default": "",
+                    "tooltip": "Connect H3 master_path here for low_ram_master or existing videos."
+                }),
+            },
+            "hidden": {
+                "prompt": "PROMPT",
+                "extra_pnginfo": "EXTRA_PNGINFO",
+                "unique_id": "UNIQUE_ID",
+            },
+        }
+
+    RETURN_TYPES = ("STRING", "INT", "FLOAT")
+    RETURN_NAMES = ("video_path", "frame_count", "duration")
+    FUNCTION = "save_or_preview"
+    OUTPUT_NODE = True
+    CATEGORY = "image/video"
+
+    def save_or_preview(
+        self,
+        source_mode,
+        fps,
+        filename_prefix,
+        save_output,
+        container,
+        video_codec,
+        quality,
+        preset,
+        bit_depth,
+        audio_mode,
+        audio_codec,
+        audio_bitrate,
+        crop_to_audio,
+        pingpong,
+        dimension_policy,
+        save_metadata,
+        preview_height,
+        images=None,
+        audio=None,
+        video_path="",
+        prompt=None,
+        extra_pnginfo=None,
+        unique_id=None,
+    ):
+        import folder_paths
+
+        fps = max(0.1, float(fps))
+        source_mode = str(source_mode or "auto")
+        existing = os.path.realpath(str(video_path or "").strip().strip('"'))
+
+        # KursatAs 2026-08-20: low_ram_master already saved the master
+        # video; auto mode should display that file instead of re-encoding the
+        # one-frame placeholder from master_frames.
+        if source_mode in {"auto", "use_video_path"} and existing and os.path.isfile(existing):
+            mime = _guess_mime(existing)
+            entry = _entry_for_path(
+                existing,
+                meta={
+                    "source": "video_path",
+                    "preview_height": int(preview_height),
+                    "autoplay": False,
+                    "muted": True,
+                    "volume": 0,
+                    "preview_transcode": not (
+                        mime == "video/mp4" or mime == "video/webm"
+                    ),
+                },
+                mime=mime,
+            )
+            return {
+                # KursatAs 2026-08-20: do not return ui.images here.
+                # The custom player owns preview; ui.images makes ComfyUI add
+                # an unrelated image/video frame under the node.
+                "ui": {"h3_video_save_player": [entry]},
+                "result": (existing, int(entry.get("frames") or 0), float(entry.get("duration") or 0.0)),
+            }
+        if source_mode == "use_video_path":
+            raise ValueError("source_mode=use_video_path but video_path is empty or not found.")
+
+        frame_count, _in_w, _in_h, out_w, out_h, _channels = _shape_and_dims(
+            images, dimension_policy
+        )
+        total_frames = len(_frame_indices(frame_count, pingpong))
+        output_root = (
+            folder_paths.get_output_directory()
+            if bool(save_output)
+            else folder_paths.get_temp_directory()
+        )
+        output_type = "output" if bool(save_output) else "temp"
+        selected_codec = _selected_codec(container, video_codec)
+        target = _target_path(
+            filename_prefix, output_root, out_w, out_h, fps, total_frames, container
+        )
+
+        # KursatAs 2026-08-20: the saved UI payload repeats mute/autoplay
+        # intent so the frontend can restore safe player state after reloads.
+        meta = _encode_video(
+            images,
+            audio,
+            target,
+            fps,
+            container,
+            video_codec,
+            quality,
+            preset,
+            bit_depth,
+            audio_mode,
+            audio_codec,
+            audio_bitrate,
+            crop_to_audio,
+            save_metadata,
+            prompt,
+            extra_pnginfo,
+            dimension_policy,
+            pingpong,
+        )
+        entry = _entry_for_path(
+            target,
+            output_type_hint=output_type,
+            mime=_MIME[container],
+            meta={
+                **meta,
+                "source": "encoded_images",
+                "container": container,
+                "quality": int(quality),
+                "bit_depth": bit_depth,
+                "audio_codec": audio_codec,
+                "audio_bitrate": audio_bitrate,
+                "preview_height": int(preview_height),
+                "autoplay": False,
+                "muted": True,
+                "volume": 0,
+                "preview_transcode": _needs_preview_transcode(container, meta["codec"]),
+            },
+        )
+        print(
+            "[Multishot-Advance] saved %s (%dx%d, %d frames @ %.3gfps, %s/%s%s)"
+            % (
+                target,
+                int(meta["width"]),
+                int(meta["height"]),
+                int(meta["frames"]),
+                fps,
+                str(meta["codec"]),
+                str(meta["encoder"]),
+                ", audio" if meta.get("has_audio") else "",
+            ),
+            flush=True,
+        )
+        return {
+            # KursatAs 2026-08-20: keep the UI payload private to this
+            # node so no default ComfyUI image-frame preview is created.
+            "ui": {"h3_video_save_player": [entry]},
+            "result": (target, int(meta["frames"]), float(meta["duration"])),
+        }
+
+
+NODE_CLASS_MAPPINGS = {
+    "MultishotAdvanceVideoSavePlayer": MultishotAdvanceVideoSavePlayer,
+}
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "MultishotAdvanceVideoSavePlayer": "Multishot Advance Video Save/Player",
+}

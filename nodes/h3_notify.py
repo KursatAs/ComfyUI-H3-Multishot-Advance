@@ -1,26 +1,26 @@
-"""Small ComfyUI browser notification bridge for H3 Advance nodes."""
+"""Small ComfyUI browser notification bridge for Multishot Advance nodes."""
 
 EVENT_NAME = "h3multishotadvance.alert"
-DEFAULT_TITLE = "H3 Multishot Advance"
+DEFAULT_TITLE = "Multishot Advance: Notice"
 
 _TOPIC_TITLES = {
-    "checkpoint": "H3 mode/checkpoint notice",
-    "context_pin": "H3 context_pin missing",
-    "continuity": "H3 continuity risk",
-    "end_anchor": "H3 end_anchor note",
-    "experimental": "H3 experimental setting",
-    "first_frame": "H3 first_frame risk",
-    "fl2va_quality": "H3 fl2va quality path",
-    "incompatible": "H3 incompatible settings",
-    "memory_sampler": "H3 Memory Sampler",
-    "ram": "H3 RAM risk",
-    "seamless_tail": "H3 seamless_tail",
-    "seamless_tail_conflict": "H3 seamless_tail conflict",
-    "seamless_tail_unavailable": "H3 seamless_tail unavailable",
-    "shot_cache": "H3 shot cache",
-    "speed_booster": "H3 optional speed booster",
-    "speed_quality": "H3 speed/quality risk",
-    "start_image": "H3 start_image note",
+    "checkpoint": "Multishot Advance: mode/checkpoint notice",
+    "context_pin": "Multishot Advance: context_pin missing",
+    "continuity": "Multishot Advance: continuity risk",
+    "end_anchor": "Multishot Advance: end_anchor note",
+    "experimental": "Multishot Advance: experimental setting",
+    "first_frame": "Multishot Advance: first_frame risk",
+    "fl2va_quality": "Multishot Advance: fl2va quality path",
+    "incompatible": "Multishot Advance: incompatible settings",
+    "memory_sampler": "Multishot Advance Sampler",
+    "ram": "Multishot Advance: RAM risk",
+    "seamless_tail": "Multishot Advance: seamless_tail",
+    "seamless_tail_conflict": "Multishot Advance: seamless_tail conflict",
+    "seamless_tail_unavailable": "Multishot Advance: seamless_tail unavailable",
+    "shot_cache": "Multishot Advance: shot cache",
+    "speed_booster": "Multishot Advance: optional speed booster",
+    "speed_quality": "Multishot Advance: speed/quality risk",
+    "start_image": "Multishot Advance: start_image note",
 }
 
 
@@ -35,7 +35,7 @@ def h3_notify(message, severity="warning", title=DEFAULT_TITLE,
               tag=None, timeout_ms=None):
     """Send a best-effort toast event to the ComfyUI browser.
 
-    KursatAs 2026-08-17 10:02: console-only warnings are easy to miss during
+    KursatAs 2026-08-17: console-only warnings are easy to miss during
     long H3 renders, so critical warnings/errors also emit a frontend event.
     """
     try:
@@ -64,7 +64,7 @@ def h3_notify(message, severity="warning", title=DEFAULT_TITLE,
 
 def h3_notice(message, severity="info", title=None, topic=None, tag=None,
               timeout_ms=None):
-    """Send a classified H3 toast.
+    """Send a classified Multishot Advance toast.
 
     Keep severity/title policy in one place so call sites choose the intent
     (info/warning/error + topic), not presentation details.

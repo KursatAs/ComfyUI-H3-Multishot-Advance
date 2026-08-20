@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 
 @dataclass
-class H3SamplerState:
+class MultishotAdvanceSamplerState:
     sr: object = None
     cg_ref: object = None
     last_tail: object = None
@@ -55,7 +55,7 @@ def h3_build_sampler_cache_state(bank, frames_parts, audio_parts, lat_v_parts,
 
 def h3_restore_sampler_cache_state(payload, bank):
     bank._entries = list(payload["bank_entries"])
-    state = H3SamplerState(
+    state = MultishotAdvanceSamplerState(
         sr=payload["sr"],
         cg_ref=payload["cg_ref"],
         last_tail=payload["last_tail"],
@@ -120,5 +120,5 @@ def h3_update_post_decode_state(state, imgs, wav, sr, continuity, ov, ov_ho,
         pass
     except Exception as exc:
         state.ho_guard = None
-        print("[H3Memory] onset guard skipped: %r" % (exc,), flush=True)
+        print("[Multishot-Advance] onset guard skipped: %r" % (exc,), flush=True)
     return state

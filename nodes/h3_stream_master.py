@@ -104,7 +104,7 @@ class ShotStreamAssembler:
         self.luma.append(imgs.mean(dim=(1, 2, 3)).float())
         self.std.append(imgs.std(dim=(1, 2, 3)).float())
         self.shots.append({"path": path, "frames": int(t), "w": w, "h": h})
-        print("[H3StreamMaster] shot %d staged lossless (%d frames, %.1f MB) - "
+        print("[Multishot-Advance] shot %d staged lossless (%d frames, %.1f MB) - "
               "host RAM holds statistics only."
               % (len(self.shots), t, os.path.getsize(path) / 2 ** 20),
               flush=True)
@@ -122,7 +122,7 @@ class ShotStreamAssembler:
             except OSError:
                 pass
             if n:
-                print("[H3StreamMaster] run aborted before finalize - discarded "
+                print("[Multishot-Advance] run aborted before finalize - discarded "
                       "%d staged shot temp(s)." % n, flush=True)
         except Exception:  # noqa: BLE001
             pass          # interpreter teardown; never raise from __del__
@@ -211,7 +211,7 @@ class ShotStreamAssembler:
         gains = self._gains(mode)
         if gains is not None:
             lg_all, cg_all, luma_all = gains
-            print("[H3StreamMaster] normalize (%s): global target from %d "
+            print("[Multishot-Advance] normalize (%s): global target from %d "
                   "frames of stats." % (mode, sum(s["frames"] for s in self.shots)),
                   flush=True)
         w, h = self.shots[0]["w"], self.shots[0]["h"]
@@ -283,7 +283,7 @@ class ShotStreamAssembler:
         try:
             self._tag(master_path, prompt, extra_pnginfo)
         except Exception as _te:  # noqa: BLE001
-            print("[H3StreamMaster] WARNING: could not embed workflow "
+            print("[Multishot-Advance] WARNING: could not embed workflow "
                   "metadata (%s) - the master itself is fine." % _te,
                   flush=True)
         for s in self.shots:
@@ -303,7 +303,7 @@ class ShotStreamAssembler:
             os.rmdir(os.path.dirname(self.dir))
         except OSError:
             pass
-        print("[H3StreamMaster] master written: %s (%.1f MB)"
+        print("[Multishot-Advance] master written: %s (%.1f MB)"
               % (master_path, os.path.getsize(master_path) / 2 ** 20),
               flush=True)
         return master_path

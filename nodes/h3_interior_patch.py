@@ -36,8 +36,9 @@ discarded and stock behaviour is left in place.
 """
 
 import inspect
-import logging
 import textwrap
+
+from .h3_console import h3_console_info
 
 _OLD = """                if pixel_index == 0:
                     cond_t = float(text_len)
@@ -81,10 +82,10 @@ def _selftest(module, cls):
 def _motion_context_status():
     """Return Motion-Context registration and active layout-patch status.
 
-    KursatAs 2026-08-17 09:18: avoid folder-name false positives; a disabled
+    KursatAs 2026-08-17: avoid folder-name false positives; a disabled
     or broken pack directory does not mean the runtime patch is active.
 
-    KursatAs 2026-08-17 09:54: separate node registration from active layout
+    KursatAs 2026-08-17: separate node registration from active layout
     ownership. The node can be registered while its runtime patch is not active.
 
     A custom_nodes folder name is not enough: disabled/broken packs can leave a
@@ -134,7 +135,7 @@ def ensure_interior_keyframes(verbose=True):
             f"(its version is a superset). Interior anchors come from that "
             f"runtime; first/last anchors work either way.")
         if verbose:
-            logging.info("[H3InteriorPatch] " + _state["msg"])
+            h3_console_info(_state["msg"])
         return True, _state["msg"]
 
     try:
@@ -199,5 +200,5 @@ def ensure_interior_keyframes(verbose=True):
             f"; Motion-Context node is registered ({_mc_status['registered']}) "
             f"but its layout patch was not active")
     if verbose:
-        logging.info("[H3InteriorPatch] " + _state["msg"])
+        h3_console_info(_state["msg"])
     return True, _state["msg"]

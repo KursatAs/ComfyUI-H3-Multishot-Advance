@@ -11,7 +11,8 @@ except Exception:
             return False
 
 
-def _h3_fail(message, exc_type=RuntimeError, title="H3 Multishot", tag=None):
+def _h3_fail(message, exc_type=RuntimeError,
+             title="Multishot Advance Sampler", tag=None):
     msg = str(message)
     _h3_error(msg, title=title, tag=tag)
     return exc_type(msg)
@@ -51,7 +52,7 @@ def _load_up_model(name):
             "Upscale Model node instead, or set upscale_model_name to "
             "(none)." % name)
         raise _h3_fail(_msg, RuntimeError, "H3 upscale model",
-                       tag="H3Upscale")
+                       tag="MultishotAdvanceSampler")
     return out
 
 
@@ -221,7 +222,7 @@ def _load_upscaler_utils():
         "(github.com/Tr1dae/ComfyUI-MiniMaxH3_LatentUpscaler) installed in "
         "custom_nodes - it provides the NestedTensor upscale/re-noise math.")
     raise _h3_fail(_msg, RuntimeError, "H3 two-pass upscaler",
-                   tag="H3Upscale")
+                   tag="MultishotAdvanceSampler")
 
 
 def _upscale_av_exact(tr, latent_dict, target_h, target_w):

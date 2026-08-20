@@ -28,7 +28,7 @@ def _h3_build_voice_anchor(audio_vae, voice_ref):
         waveform = waveform[..., :limit]
 
     audio_latent = audio_vae.encode(waveform.movedim(1, -1))
-    print(f"[H3Memory] voice anchor: {waveform.shape[-1] / sample_rate:.1f}s "
+    print(f"[Multishot-Advance] voice anchor: {waveform.shape[-1] / sample_rate:.1f}s "
           f"ref audio rides in every shot as <Audio 1>.", flush=True)
     return {"kind": "audio", "ref_audio_t": audio_latent.shape[-1],
             "audio_latent": audio_latent}
@@ -61,6 +61,6 @@ def _h3_build_reference_image_slots(mmh3, video_vae, reference_images,
                        "latent_w": target_w // 16,
                        "latent": video_vae.encode(resized)})
 
-    print(f"[H3Memory] {len(blocks)} reference image(s) ride in every shot "
+    print(f"[Multishot-Advance] {len(blocks)} reference image(s) ride in every shot "
           f"as <Picture 1..{len(blocks)}>.", flush=True)
     return items, blocks

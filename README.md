@@ -10,8 +10,7 @@ under `example_workflows/` for reference. The Advance fork keeps the H3
 long-form workflow focused: a small node surface, a unified loader, centralized
 controls, and a shot cache designed for fast iteration on multi-scene prompts.
 
-<!-- KursatAs 2026-08-19 20:53: surface the project/session resume feature in the README introduction. -->
-A key Advance feature is the H3 Advance Project Node. It gives long multi-shot
+A key Advance feature is the Multishot Advance Project. It gives long multi-shot
 renders a reusable project/session layer: render a sequence, close ComfyUI,
 reopen the same named project later, edit a shot, and continue from the first
 changed shot while safe earlier cached state is reused. This is meant for
@@ -40,17 +39,20 @@ Core nodes:
 
 | Node | Purpose |
 | --- | --- |
-| `H3MultiLoaderAdvance` | Loads the H3 diffusion model, CLIP/text encoder, video VAE and audio VAE from one node. `clip_type` defaults to `minimax`. |
-| `H3ControlsAdvance` | Central render controls: aspect ratio, megapixels, snap multiple, frames per shot, seed, steps, sampler, scheduler and shot count. |
-| `H3MultishotMemorySamplerAdvance` | Main multi-shot sampler with continuity options, prompt splitting and shot cache support. |
-| `H3AdvanceProject` / H3 Advance Project Node | Optional project/session node that lets users save a named multi-shot project, close ComfyUI, reopen it later, edit shots, and resume rendering from the first changed shot. |
+| `MultishotAdvanceMultiModelLoader` / Multishot Advance Multi Model Loader | Loads the H3 diffusion model, CLIP/text encoder, video VAE and audio VAE from one node. `clip_type` defaults to `minimax`. |
+| `MultishotAdvanceControls` / Multishot Advance Controls | Central render controls: aspect ratio, megapixels, snap multiple, frames per shot, seed, steps, sampler, scheduler and shot count. |
+| `MultishotAdvancePromptBuilder` / Multishot Advance Prompt Builder | Builds a project-ready multi-shot script from one reusable subject/retention/global prompt block plus per-shot actions. |
+| `MultishotAdvanceSampler` / Multishot Advance Sampler | Main multi-shot sampler with continuity options, prompt splitting and shot cache support. |
+| `MultishotAdvanceVideoSavePlayer` / Multishot Advance Video Save/Player | Saves and previews H3 video output with codec/audio controls and embedded workflow metadata. |
+| `MultishotAdvanceProject` / Multishot Advance Project | Optional project/session node that lets users save a named multi-shot project, close ComfyUI, reopen it later, edit shots, and resume rendering from the first changed shot. |
 
 Support nodes:
 
 | Node | Purpose |
 | --- | --- |
-| `H3CartridgeLoaderAdvance` | Loads `.riftcast` character/project cartridges when that format is used. |
-| `H3SpeedBoostersAdvance` | Applies optional H3 speed/VRAM helper patches when the matching external packs are installed. |
+| `MultishotAdvanceCartridgeLoader` / Multishot Advance Cartridge Loader (.riftcast) | Loads `.riftcast` character/project cartridges when that format is used. |
+| `MultishotAdvanceMarkdownPreview` / Multishot Advance Markdown Preview | Displays connected STRING/TEXT or markdown in the node UI and passes the same text through from `text_out`. |
+| `MultishotAdvanceSpeedBoosters` / Multishot Advance Speed Boosters (optional packs) | Applies optional H3 speed/VRAM helper patches when the matching external packs are installed. |
 
 ## Prompt format
 
@@ -73,10 +75,79 @@ JSON is also accepted:
 When `shot_count` is higher than the number of prompt blocks, the sampler keeps
 the existing fallback behavior and reuses the previous prompt for missing shots.
 
-<!-- KursatAs 2026-08-19 20:44: document the reusable H3 Advance Project Node workflow. -->
-## H3 Advance Project Node
+## Multishot Advance Prompt Builder
 
-H3 Advance Project Node is an optional project/session node for long multi-shot H3
+Multishot Advance Prompt Builder is an optional authoring node that sits before the
+Project node. Put the reusable character/subject description, retention rules,
+global scene notes and visual style in the builder once, then write only the
+per-shot action beats in `shot_script`.
+
+Basic wiring:
+
+```text
+Multishot Advance Prompt Builder.project_name_out -> Multishot Advance Project.project_name_override
+Multishot Advance Prompt Builder.script_out     -> Multishot Advance Project.script
+Multishot Advance Prompt Builder.shot_count_out -> Multishot Advance Project.shot_count
+Multishot Advance Prompt Builder.prompt_builder_state -> Multishot Advance Project.prompt_builder_state
+Multishot Advance Prompt Builder.reference_subjects_out -> Multishot Advance Sampler.reference_subjects
+Multishot Advance Prompt Builder.compiled_preview -> Multishot Advance Markdown Preview.text
+```
+
+The builder can write MiniMax-H3 `subject_definitions` and
+`retention_analysis` blocks into each effective shot. When the sampler sees
+that manual block, it skips its automatic subject block so the prompt does not
+receive duplicate identity/retention instructions.
+
+When a project is rendered with `prompt_builder_state` connected, `project.json`
+also stores the builder's editable fields. After reopening ComfyUI, add/open the
+same Multishot Advance Prompt Builder node, select the project in `project_picker` or
+enter its `project_name`, and press `Load project prompts` to refill the builder
+fields from the saved project.
+The builder and Project node also expose a `project_picker` combo populated from
+existing folders in `ComfyUI/user/multishot_advance_projects`, so existing
+projects can be selected without retyping their names.
+
+New Prompt Builder authoring helpers are optional and default-safe:
+
+- `style_preset` adds a reusable visual style bank such as cinematic,
+  documentary, anime, product commercial, music video, horror or fashion
+  editorial. `Off` adds nothing.
+- `camera_preset` adds a camera-language bank such as static, slow push-in,
+  handheld follow, tracking, close-up, wide establishing, aerial or arc/orbit.
+  `Off` leaves camera wording fully manual.
+- `reference_image_role` controls how `<Picture 1>` is interpreted beyond the
+  normal reference count. It defaults to `off`. `first_frame_anchor` adds the
+  official first-frame anchor wording to Shot 1; `storyboard_reference` uses the
+  image as composition/storyboard guidance; `identity + first_frame_anchor`
+  combines the identity note with the Shot 1 anchor.
+- `shot_template` can wrap every effective shot as a director card, H3 base
+  sections, or H3 reference sections. `Off` preserves the old manual shot text
+  behavior.
+- `soundscape_prompt` and `music_prompt` feed the H3 section templates when
+  they are enabled. They do not add anything special when the template is
+  `Off`.
+- `report` now includes lint warnings/suggestions, and the extra
+  `compiled_preview` output shows the exact final prompt text as markdown.
+- `Multishot Advance Markdown Preview` displays any connected STRING/TEXT value
+  in its node UI and passes the same text through from `text_out`.
+
+## Multishot Advance Video Save/Player
+
+Use this as the final output node for H3 renders:
+
+```text
+Multishot Advance Sampler.master_frames -> Multishot Advance Video Save/Player.images
+Multishot Advance Sampler.master_audio  -> Multishot Advance Video Save/Player.audio
+Multishot Advance Sampler.master_path   -> Multishot Advance Video Save/Player.video_path
+```
+
+`source_mode=auto` previews `master_path` when `low_ram_master` already wrote a
+file; otherwise it encodes `images` plus optional `audio`. Saved videos can embed
+the ComfyUI prompt/workflow metadata when `save_metadata` is on.
+
+## Multishot Advance Project
+
+Multishot Advance Project is an optional project/session node for long multi-shot H3
 workflows. It lets a user save a named project, close ComfyUI, reopen the same
 project later, edit one shot, and continue rendering from the first changed shot
 instead of starting the whole chain again.
@@ -97,19 +168,18 @@ ComfyUI/user/multishot_advance_projects/<project_name>/
 
 ### Basic wiring
 
-Add H3 Advance Project Node before `H3 Advance Multishot Sampler + Memory`:
+Add Multishot Advance Project before `Multishot Advance Sampler`:
 
 ```text
-H3 Advance Project Node.project        -> sampler.project
-H3 Advance Project Node.script_out     -> sampler.script
-H3 Advance Project Node.shot_count_out -> sampler.shot_count
+Multishot Advance Project.project        -> Multishot Advance Sampler.project
+Multishot Advance Project.script_out     -> Multishot Advance Sampler.script
+Multishot Advance Project.shot_count_out -> Multishot Advance Sampler.shot_count
 ```
 
 Keep the sampler's `shot_cache` set to `use_cache` for normal project reuse.
 
 ### Normal use
 
-<!-- KursatAs 2026-08-19 21:00: repeat the close/reopen resume workflow where users read the node usage steps. -->
 1. Set a stable `project_name`.
 2. Put the shot script into the Project node's `script` input.
 3. Use `mode=load_or_create`.
@@ -134,6 +204,9 @@ so changing shot 2 must invalidate everything after it.
   `project.json` or project cache metadata.
 - `mode=rebuild_project` treats the current project as dirty from shot 1, so the
   next project-aware render starts fresh.
+- `project_picker` lists existing project folders. Leave it on
+  `(manual / new project_name)` when creating a new project; select an existing
+  project to load it without typing the name.
 - `apply_shot_override` replaces one effective shot prompt before cache
   invalidation is calculated. In write mode, that edited effective script becomes
   the saved project script.
@@ -166,7 +239,6 @@ For shots that should not speak, mark them explicitly as silent:
 No dialogue. No speech. Ambient sound only.
 ```
 
-<!-- KursatAs 2026-08-19 21:37: use only the actual MiniMax-H3 fl2va/ref2va checkpoint names in docs. -->
 ### fl2va/ref2va checkpoint warnings are informational
 
 Some continuity/reference modes can print warnings when a workflow uses an
@@ -174,11 +246,13 @@ Some continuity/reference modes can print warnings when a workflow uses an
 warnings do not stop the workflow. They tell the user that certain
 reference-bank or identity-reference slots may be ignored by that model variant.
 
-This is not always a bad result in practice. "see H3-Multishot-Advance_PROJECT_Example.json"  Many users report that `fl2va` can
-produce equal or better visual quality in some scenes, even when the sampler
-prints reference-row warnings. If the render continues and the output looks
-better for the scene, using `fl2va` is a valid choice. Use `ref2va` when the
-workflow specifically depends on reference-row identity behavior.
+This is not always a bad result in practice. See
+`example_workflows/H3-Multishot-Advance_PROJECT_Example.json` for a starter
+project workflow. Many users report that `fl2va` can produce equal or better
+visual quality in some scenes, even when the sampler prints reference-row
+warnings. If the render continues and the output looks better for the scene,
+using `fl2va` is a valid choice. Use `ref2va` when the workflow specifically
+depends on reference-row identity behavior.
 
 ## Shot cache
 
@@ -201,13 +275,13 @@ prompt changes, compatible earlier shots can be loaded from cache and the run
 continues from the first changed shot. The cache does not improve or degrade
 quality by itself; it avoids recomputing matching work.
 
-Without H3 Advance Project Node, standalone shot cache files are stored under:
+Without Multishot Advance Project, standalone shot cache files are stored under:
 
 ```text
 ComfyUI/user/multishot_advance_shot_cache/
 ```
 
-With H3 Advance Project Node, the reusable prefix cache is stored inside the named
+With Multishot Advance Project, the reusable prefix cache is stored inside the named
 project folder instead, so the project owns its editable render state.
 
 ## Installation
@@ -220,17 +294,18 @@ ComfyUI/custom_nodes/ComfyUI-H3-Multishot-Advance/
 
 Restart ComfyUI and look for:
 
-- `H3 Advance Multi Model Loader`
-- `H3 Controls Advance`
-- `H3 Advance Multishot Sampler + Memory`
-- H3 Advance Project Node
+- `Multishot Advance Multi Model Loader`
+- `Multishot Advance Controls`
+- `Multishot Advance Prompt Builder`
+- `Multishot Advance Sampler`
+- `Multishot Advance Project`
+- `Multishot Advance Video Save/Player`
 
 If you use GGUF H3 checkpoints or GGUF text encoders, install
 [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF). This pack includes the
 H3 GGUF architecture hook and the `apply_gguf_arch_patch.py` fallback for
 installs that need an on-disk patch.
 
-<!-- KursatAs 2026-08-19 14:30: document the conditional context_pin custom-node dependency. -->
 ### Conditional dependency: Motion Context
 
 The sampler's default `continuity=context_pin` mode needs
@@ -245,8 +320,7 @@ replacement for the `MiniMaxH3MotionContext` node id expected by `context_pin`.
 
 ## Notes
 
-<!-- KursatAs 2026-08-19 20:51: warn users that project/cache data can grow large on disk. -->
-- Important: H3 Advance Project Node folders and shot cache files can become
+- Important: Multishot Advance Project folders and shot cache files can become
   large over time. They store raw reusable render state, not just small text
   metadata. Users should periodically clean old projects/cache folders manually
   when they no longer need them.

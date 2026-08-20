@@ -11,7 +11,8 @@ except Exception:
             return False
 
 
-def _h3_fail(message, exc_type=RuntimeError, title="H3 Multishot", tag=None):
+def _h3_fail(message, exc_type=RuntimeError,
+             title="Multishot Advance Multi Model Loader", tag=None):
     msg = str(message)
     _h3_error(msg, title=title, tag=tag)
     return exc_type(msg)
@@ -44,7 +45,7 @@ def _mmproj_postprocess(gg_loader, vsd, label):
             f"layout the encoder expects. Set mmproj_name back to (auto) and "
             f"keep the mmproj beside the encoder with a matching name.")
         raise _h3_fail(_msg, RuntimeError, "H3 mmproj incompatible",
-                       tag="H3ClipLoader")
+                       tag="MultishotAdvanceMultiModelLoader")
 
     # 1. 4D patch_embd pair -> 5D
     if "v.patch_embd.weight.1" in vsd:
@@ -79,12 +80,12 @@ def _mmproj_postprocess(gg_loader, vsd, label):
             f"file that belongs to the encoder you selected, or set "
             f"mmproj_name to (auto).")
         raise _h3_fail(_msg, RuntimeError, "H3 mmproj invalid",
-                       tag="H3ClipLoader")
+                       tag="MultishotAdvanceMultiModelLoader")
     return vsd
 
 
-class _H3ClipLoaderSupport:
-    """Internal CLIP-loading support used by H3MultiLoader."""
+class _MultishotAdvanceClipLoaderSupport:
+    """Internal CLIP-loading support used by Multishot Advance loader."""
 
     @classmethod
     def input_types(cls):
@@ -154,7 +155,7 @@ class _H3ClipLoaderSupport:
         if gg_cls is None:
             _msg = "ComfyUI-GGUF not loaded - install/enable it and restart."
             raise _h3_fail(_msg, RuntimeError, "H3 GGUF missing",
-                           tag="H3ClipLoader")
+                           tag="MultishotAdvanceMultiModelLoader")
         gg = sys.modules[gg_cls.__module__]
         # gguf_mmproj_loader lives in their loader module, which nodes.py
         # does not re-export - resolve it from where gguf_clip_loader is
@@ -191,10 +192,10 @@ class _H3ClipLoaderSupport:
                     f"mmproj_name '{mmproj_name}' is not in the "
                     f"text_encoders folder any more.")
                 raise _h3_fail(_msg, RuntimeError, "H3 mmproj missing",
-                               tag="H3ClipLoader")
+                               tag="MultishotAdvanceMultiModelLoader")
             vsd, _ = gg_loader.gguf_sd_loader(mm_path, is_text_model=True)
             vsd = _mmproj_postprocess(gg_loader, vsd, mmproj_name)
-            print(f"[H3ClipLoader] vision sidecar (explicit): {mmproj_name}",
+            print(f"[Multishot-Advance] vision sidecar (explicit): {mmproj_name}",
                   flush=True)
         else:
             vsd = gg_loader.gguf_mmproj_loader(clip_path)
@@ -208,7 +209,7 @@ class _H3ClipLoaderSupport:
                 if len(cands) == 1:
                     vsd, _ = gg_loader.gguf_sd_loader(
                         os.path.join(_dir, cands[0]), is_text_model=True)
-                    print(f"[H3ClipLoader] filename pairing failed, but "
+                    print(f"[Multishot-Advance] filename pairing failed, but "
                           f"'{cands[0]}' is the only mmproj beside the "
                           f"encoder - using it. Set mmproj_name to silence "
                           f"this.", flush=True)
@@ -221,7 +222,7 @@ class _H3ClipLoaderSupport:
                 f"explicitly in this node's mmproj_name widget - with that "
                 f"set, names and folders do not matter.")
             raise _h3_fail(_msg, RuntimeError, "H3 mmproj missing",
-                           tag="H3ClipLoader")
+                           tag="MultishotAdvanceMultiModelLoader")
         # merger mlp indices -> linear_fc1/2 by ascending index
         idxs = sorted({m.group(1) for k in vsd
                        for m in [re.match(r"visual\.merger\.mlp\.(\d+)\.", k)]

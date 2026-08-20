@@ -3,11 +3,13 @@
 
 try:
     from .h3_prompting import (
+        _compose_ref2va,
         _parse_ref_groups,
         _subject_defs,
     )
 except Exception:
     from h3_prompting import (
+        _compose_ref2va,
         _parse_ref_groups,
         _subject_defs,
     )
@@ -48,31 +50,47 @@ def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
     elif ref_items:
         n_img = sum(1 for item in ref_items if item["type"] == "image")
         groups = _parse_ref_groups(reference_subjects, n_img)
-        # KursatAs 2026-08-19 04:45: pass per-shot speech state into automatic
+        # KursatAs 2026-08-19: pass per-shot speech state into automatic
         # subject_definitions so silent shots are not described as speaking.
-        subject_defs = _subject_defs(
+        manual_subject_defs = (
+            "subject_definitions:" in str(prompt or "").casefold())
+        subject_parts = _subject_defs(
             n_img,
             sum(1 for item in ref_items if item["type"] == "audio"),
             sum(1 for item in ref_items if item["type"] == "video"),
-            image_subjects=groups, speaking=speech_active)
-        if subject_defs:
+            image_subjects=groups, speaking=speech_active,
+            return_parts=True)
+        subject_defs = (
+            "\n".join(subject_parts) if isinstance(subject_parts, tuple)
+            else subject_parts)
+        if subject_parts and subject_defs and not manual_subject_defs:
             if si == 1:
-                print("[H3Memory] subject_definitions added for %d reference "
+                print("[Multishot-Advance] subject_definitions added for %d reference "
                       "item(s) - the model is now told what the refs ARE and "
                       "to preserve identity, room, colour and voice timbre"
                       % len(ref_items), flush=True)
+                print("[Multishot-Advance] Ref2VA sections in guide order: "
+                      "subject_definitions, summary, retention_analysis, "
+                      "detailed_description, non_diegetic_music", flush=True)
                 if groups:
-                    print("[H3Memory] reference_subjects %r -> %d distinct "
+                    print("[Multishot-Advance] reference_subjects %r -> %d distinct "
                           "subject(s) across %d picture(s); each is declared "
                           "its own person instead of all being <Subject 1>"
                           % (reference_subjects, max(groups), n_img),
                           flush=True)
                 elif n_img > 1:
-                    print("[H3Memory] %d reference pictures are all declared "
+                    print("[Multishot-Advance] %d reference pictures are all declared "
                           "<Subject 1> (one person). If they show DIFFERENT "
                           "people, set reference_subjects (e.g. '3,3') or "
                           "they will blend." % n_img, flush=True)
-            prompt = prompt.rstrip() + "\n" + subject_defs
+            # KursatAs 2026-08-21: automatic Ref2VA text now establishes
+            # KursatAs 2026-08-21: labels before the shot description.
+            prompt = _compose_ref2va(
+                subject_parts[0], subject_parts[1], subject_parts[2], prompt)
+        elif subject_defs and manual_subject_defs and si == 1:
+            print("[Multishot-Advance] prompt already contains subject_definitions - "
+                  "skipping the automatic subject block to avoid duplicate "
+                  "identity/retention instructions.", flush=True)
         tokens = clip.tokenize(prompt, minimax_ref_items=ref_items)
     else:
         tokens = clip.tokenize(prompt)

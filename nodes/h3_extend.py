@@ -1,4 +1,4 @@
-"""Extend-take planning helper for H3Controls.
+"""Extend-take planning helper for Multishot Advance Controls.
 
 The chain samplers already do the hard part - context_pin carries the
 previous window's tail latents plus an audio reference into the next window,
@@ -10,7 +10,8 @@ accounted.
 Verified 2026-08-16/17: six prompt-driven renders on a 5090 at 141/192/243f
 windows, 17/17 joins continued the speech.
 
-Nothing here samples. Arithmetic plus a summary string for H3Controls.
+Nothing here samples. Arithmetic plus a summary string for Multishot Advance
+Controls.
 """
 
 NODE_CLASS_MAPPINGS = {}
@@ -90,7 +91,7 @@ def _rate_gb_per_mcell(model):
 
 
 def plan_take(take_seconds, window, width, height, fps, pin_frames, model=None):
-    """Used by H3Controls(take_seconds>0)."""
+    """Used by Multishot Advance Controls when take_seconds > 0."""
     want = int(round(float(take_seconds) * int(fps)))
     why = ""
     if window == "auto":
@@ -136,5 +137,5 @@ def plan_take(take_seconds, window, width, height, fps, pin_frames, model=None):
                "(pin %d) = %d delivered frames = %.1f s%s"
                % (float(take_seconds), n, f, int(pin_frames), total_frames,
                   total_frames / float(fps), why))
-    print("[H3ExtendPlan] " + summary, flush=True)
+    print("[Multishot-Advance] " + summary, flush=True)
     return (n, f, total_frames, summary)

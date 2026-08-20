@@ -1,6 +1,6 @@
-// H3 Multishot Advance toast notifications.
+// Multishot Advance toast notifications.
 //
-// KursatAs 2026-08-17 10:02: backend H3 warnings/errors emit a websocket event;
+// KursatAs 2026-08-17: backend H3 warnings/errors emit a websocket event;
 // this frontend listener shows them in the ComfyUI browser instead of leaving
 // them buried in the console.
 
@@ -42,8 +42,8 @@ function ensureStyle() {
             overflow-wrap: anywhere;
             animation: h3ToastIn 140ms ease-out;
         }
-        /* KursatAs 2026-08-18 05:47: make progress toasts visibly blue.
-           KursatAs 2026-08-18: warning-level H3 notices are not hard failures,
+        /* KursatAs 2026-08-18: make progress toasts visibly blue.
+           KursatAs 2026-08-18: warning-level Multishot Advance notices are not hard failures,
            so show them as dark amber/orange; keep real errors red. */
         .h3-toast-info {
             --h3-toast-bg: linear-gradient(135deg, rgba(2, 132, 199, 0.98), rgba(12, 74, 110, 0.98));
@@ -113,7 +113,7 @@ function showToast(detail) {
     if (!message) return;
 
     const severity = normalizeSeverity(detail?.severity);
-    const title = String(detail?.title || "H3 Multishot");
+    const title = String(detail?.title || "Multishot Advance: Notice");
     const key = `${severity}|${message}`;
     const now = Date.now();
     if ((recent.get(key) || 0) > now - 1200) return;
@@ -155,21 +155,25 @@ function isH3ExecutionError(detail) {
     const nodeType = String(detail?.node_type || "");
     const message = String(detail?.exception_message || "");
     const exceptionType = String(detail?.exception_type || "");
-    return nodeType.startsWith("H3")
+    return nodeType.startsWith("MultishotAdvance")
+        || nodeType.startsWith("H3")
+        || message.includes("[Multishot-Advance]")
+        || message.includes("Multishot Advance")
         || message.includes("[H3")
         || message.includes("H3 ")
+        || exceptionType.includes("MultishotAdvance")
         || exceptionType.includes("H3");
 }
 
 function showExecutionError(detail) {
     if (!isH3ExecutionError(detail)) return;
-    const nodeType = String(detail?.node_type || "H3 node");
+    const nodeType = String(detail?.node_type || "node");
     const message = String(detail?.exception_message
         || detail?.exception_type
-        || "Unknown H3 execution error");
+        || "Unknown Multishot Advance execution error");
     showToast({
         severity: "error",
-        title: `${nodeType} failed`,
+        title: `Multishot Advance: ${nodeType} failed`,
         message,
         timeout_ms: 16000,
     });
@@ -180,8 +184,13 @@ app.registerExtension({
 
     setup() {
         api.addEventListener(EVENT, (event) => showToast(event.detail || {}));
-        // KursatAs 2026-08-18 05:47: catch native ComfyUI execution failures
-        // from H3 nodes too, so hard errors still become red browser toasts
+        // KursatAs 2026-08-21: frontend-only actions, such as the blocked
+        // external-prompt import pass, use the same toast renderer without
+        // requiring a second backend websocket event.
+        window.addEventListener(
+            EVENT, (event) => showToast(event.detail || {}));
+        // KursatAs 2026-08-18: catch native ComfyUI execution failures
+        // from Multishot Advance nodes too, so hard errors still become red browser toasts
         // even when a backend path forgot to emit h3multishotadvance.alert first.
         api.addEventListener("execution_error",
             (event) => showExecutionError(event.detail || {}));

@@ -25,7 +25,7 @@ def _h3_cache_root():
         base = folder_paths.get_user_directory()
     except Exception:
         base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    # KursatAs 2026-08-19 20:37: use a package-specific cache root so
+    # KursatAs 2026-08-19: use a package-specific cache root so
     # Multishot Advance cache files do not mix with legacy H3 cache folders.
     return os.path.abspath(os.path.join(base,
                                         "multishot_advance_shot_cache"))
@@ -152,7 +152,7 @@ class _H3ShotCacheSession:
                  write_allowed=True):
         self.mode = _h3_shot_cache_mode(mode)
         if not write_allowed and self.mode == "rebuild_cache":
-            # KursatAs 2026-08-19 19:18: read-only project mode may inspect
+            # KursatAs 2026-08-19: read-only project mode may inspect
             # existing prefixes but must never clear or rewrite project cache.
             self.mode = "use_cache"
         self.shots = list(shots)
@@ -172,14 +172,14 @@ class _H3ShotCacheSession:
     def disable_for_streaming(self):
         self.enabled = False
         self.write_enabled = False
-        print("[H3Memory] shot_cache disabled for this run: "
+        print("[Multishot-Advance] shot_cache disabled for this run: "
               "low_ram_master is using the streaming path.",
               flush=True)
 
     def disable_due_to_error(self, exc):
         self.enabled = False
         self.write_enabled = False
-        print("[H3Memory] shot_cache disabled: %s" % exc, flush=True)
+        print("[Multishot-Advance] shot_cache disabled: %s" % exc, flush=True)
 
     def prefix_key(self, idx):
         return _h3_cache_key({"base": self.base_key,
@@ -191,6 +191,65 @@ class _H3ShotCacheSession:
         return os.path.join(self.cache_dir, "prefix_%02d_%s.pt"
                             % (idx, key[:16]))
 
+    @staticmethod
+    def _prefix_file_index(name):
+        if not (str(name).startswith("prefix_")
+                and (str(name).endswith(".pt")
+                     or str(name).endswith(".pt.tmp"))):
+            return None
+        parts = str(name).split("_", 2)
+        if len(parts) < 3:
+            return None
+        try:
+            return int(parts[1])
+        except Exception:
+            return None
+
+    def prune_stale_prefixes(self, first_idx):
+        """Remove obsolete prefix files from the first re-rendered shot onward."""
+        if not self.write_enabled or not self.cache_dir:
+            return 0
+
+        import os
+        try:
+            first_idx = max(1, int(first_idx))
+        except Exception:
+            first_idx = 1
+        root = os.path.abspath(self.cache_dir)
+        deleted = 0
+        try:
+            entries = list(os.scandir(root))
+        except Exception:
+            return 0
+
+        for entry in entries:
+            idx = self._prefix_file_index(entry.name)
+            if idx is None or idx < first_idx:
+                continue
+            try:
+                if not entry.is_file():
+                    continue
+                path = os.path.abspath(entry.path)
+                if os.path.commonpath([root, path]) != root:
+                    continue
+                os.remove(path)
+                deleted += 1
+            except Exception:
+                # Stale-cache pruning is best-effort; a locked file must not
+                # break the render because restore/save still validate keys.
+                continue
+
+        if deleted:
+            print("[Multishot-Advance] shot_cache: pruned %d stale prefix "
+                  "file(s) from clip %d onward."
+                  % (deleted, first_idx), flush=True)
+            _h3_info(
+                "Shot cache pruned %d stale prefix file(s) from clip %d onward."
+                % (deleted, first_idx),
+                topic="shot_cache", tag="MultishotAdvanceSampler",
+                timeout_ms=4000)
+        return deleted
+
     def configure(self, base_obj):
         import os
         import torch as _torch
@@ -198,7 +257,7 @@ class _H3ShotCacheSession:
         self.base_key = _h3_cache_key(base_obj)
         root = _h3_cache_root()
         if self.override_cache_dir:
-            # KursatAs 2026-08-19 19:14: project cache writes directly under
+            # KursatAs 2026-08-19: project cache writes directly under
             # user/multishot_advance_projects/<project>/cache so the project
             # folder owns the
             # editable render state; completed videos are not archived here.
@@ -209,18 +268,18 @@ class _H3ShotCacheSession:
             delete_root = root
         if self.mode == "rebuild_cache":
             _h3_safe_rmtree(self.cache_dir, delete_root)
-            print("[H3Memory] shot_cache: cleared %s"
+            print("[Multishot-Advance] shot_cache: cleared %s"
                   % self.cache_dir, flush=True)
             _h3_info(
                 "Shot cache: rebuilding cache for this configuration; "
                 "existing compatible prefixes are ignored for this run.",
-                topic="shot_cache", tag="H3Memory", timeout_ms=4000)
+                topic="shot_cache", tag="MultishotAdvanceSampler", timeout_ms=4000)
         os.makedirs(self.cache_dir, exist_ok=True)
         self.write_enabled = self.write_allowed
         if self.override_cache_dir:
             limit = (self.total_shots if self.restore_prefix_limit is None
                      else self.restore_prefix_limit)
-            print("[H3Memory] project cache: %s | safe prefix %d/%d"
+            print("[Multishot-Advance] project cache: %s | safe prefix %d/%d"
                   % (self.cache_dir, limit, self.total_shots), flush=True)
 
     def restore_prefix(self):
@@ -250,24 +309,24 @@ class _H3ShotCacheSession:
                     "no sampling needed; assembling cached clips."
                     if idx >= self.total_shots else
                     "rendering starts at clip %d." % (idx + 1))
-                print("[H3Memory] shot_cache HIT: restored "
+                print("[Multishot-Advance] shot_cache HIT: restored "
                       "%d/%d completed shot(s); %s"
                       % (idx, self.total_shots, resume_msg), flush=True)
                 _h3_info(
                     "Shot cache restored %d/%d clip(s); %s"
                     % (idx, self.total_shots, resume_msg),
-                    topic="memory_sampler", tag="H3Memory",
+                    topic="memory_sampler", tag="MultishotAdvanceSampler",
                     timeout_ms=4000)
                 return int(idx), state
             except Exception as exc:
-                print("[H3Memory] shot_cache: ignored unreadable prefix "
+                print("[Multishot-Advance] shot_cache: ignored unreadable prefix "
                       "%d (%s)" % (idx, exc), flush=True)
 
-        print("[H3Memory] shot_cache: no compatible prefix found; "
+        print("[Multishot-Advance] shot_cache: no compatible prefix found; "
               "rendering from clip 1.", flush=True)
         _h3_info(
             "Shot cache: no compatible prefix found; rendering from clip 1.",
-            topic="shot_cache", tag="H3Memory", timeout_ms=4000)
+            topic="shot_cache", tag="MultishotAdvanceSampler", timeout_ms=4000)
         return 0, None
 
     def save_prefix(self, idx, state):
@@ -289,7 +348,7 @@ class _H3ShotCacheSession:
             os.makedirs(self.cache_dir, exist_ok=True)
             _torch.save(blob, tmp)
             os.replace(tmp, path)
-            print("[H3Memory] shot_cache: stored prefix %d/%d -> %s"
+            print("[Multishot-Advance] shot_cache: stored prefix %d/%d -> %s"
                   % (idx, self.total_shots, os.path.basename(path)),
                   flush=True)
             return path
@@ -300,7 +359,7 @@ class _H3ShotCacheSession:
                     os.remove(tmp)
             except OSError:
                 pass
-            print("[H3Memory] shot_cache disabled: could not write "
+            print("[Multishot-Advance] shot_cache disabled: could not write "
                   "prefix %d (%s)" % (idx, exc), flush=True)
             return None
 

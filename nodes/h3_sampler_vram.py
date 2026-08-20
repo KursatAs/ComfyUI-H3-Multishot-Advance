@@ -19,10 +19,10 @@ def h3_evict_dit_before_text_encoder(si):
             model_management.get_total_memory(device) * 0.9, device)
         model_management.soft_empty_cache()
         after = model_management.get_free_memory(device) / (1024 ** 3)
-        print("[H3Memory] DiT evicted before the text encoder; %.1f -> %.1f "
+        print("[Multishot-Advance] DiT evicted before the text encoder; %.1f -> %.1f "
               "GB free" % (before, after), flush=True)
     except Exception as err:
-        print("[H3Memory] could not evict before the encoder (%s) - if the "
+        print("[Multishot-Advance] could not evict before the encoder (%s) - if the "
               "encoder streams from disk this is why" % err, flush=True)
 
 
@@ -34,7 +34,7 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
     if (te_dev is not None and dit_dev is not None
             and str(te_dev) != str(dit_dev)):
         if si == 0:
-            print(f"[H3Memory] TE on {te_dev}, DiT on {dit_dev} - separate "
+            print(f"[Multishot-Advance] TE on {te_dev}, DiT on {dit_dev} - separate "
                   f"devices, TE stays resident.", flush=True)
         return
 
@@ -68,7 +68,7 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
         try:
             model_management.unload_all_models()
         except Exception as unload_err:
-            print("[H3Memory] unload_all_models failed (%s) - falling back to "
+            print("[Multishot-Advance] unload_all_models failed (%s) - falling back to "
                   "module moves" % unload_err, flush=True)
             try:
                 clip.patcher.model.to(
@@ -95,7 +95,7 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
             free_bytes, total_bytes = torch.cuda.mem_get_info(
                 device.index if hasattr(device, "index") else 0)
             if (total_bytes - free_bytes) > total_bytes * 0.25:
-                print("[H3Memory] post-evict residents: driver %.1f GB held "
+                print("[Multishot-Advance] post-evict residents: driver %.1f GB held "
                       "| torch alloc %.1f reserved %.1f"
                       % ((total_bytes - free_bytes) / 2**30,
                          torch.cuda.memory_allocated(device) / 2**30,
@@ -107,7 +107,7 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
                     try:
                         size = loaded_model.model.loaded_size()
                         if size > 256 * 1024**2:
-                            print("[H3Memory]   resident: %s  %.2f GB"
+                            print("[Multishot-Advance] resident: %s  %.2f GB"
                                   % (loaded_model.model.model.__class__.__name__,
                                      size / 2**30), flush=True)
                     except Exception:
@@ -115,7 +115,7 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
         except Exception:
             pass
 
-        print("[H3Memory] TE%s evicted; %.1f GB free for the DiT"
+        print("[Multishot-Advance] TE%s evicted; %.1f GB free for the DiT"
               % (" + %d VAE(s)" % vaes_freed if vaes_freed else "",
                  model_management.get_free_memory(device) / (1024 ** 3)),
               flush=True)

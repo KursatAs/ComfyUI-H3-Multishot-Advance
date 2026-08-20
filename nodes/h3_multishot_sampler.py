@@ -175,7 +175,7 @@ try:
 except Exception:
     from h3_sampler_conditioning import h3_build_shot_conditioning
 
-# KursatAs 2026-08-19 04:45: speech guard is sampler-level, not writer-level.
+# KursatAs 2026-08-19: speech guard is sampler-level, not writer-level.
 # Silent shots keep visual references but must not receive old voice/audio refs
 # that can make H3 invent random-language dialogue.
 try:
@@ -239,24 +239,25 @@ except Exception:
 
 try:
     from .h3_sampler_state import (
-        H3SamplerState,
+        MultishotAdvanceSamplerState,
         h3_build_sampler_cache_state,
         h3_restore_sampler_cache_state,
         h3_update_post_decode_state,
     )
 except Exception:
     from h3_sampler_state import (
-        H3SamplerState,
+        MultishotAdvanceSamplerState,
         h3_build_sampler_cache_state,
         h3_restore_sampler_cache_state,
         h3_update_post_decode_state,
     )
 
 
-def _h3_fail(message, exc_type=RuntimeError, title="H3 Multishot", tag=None):
+def _h3_fail(message, exc_type=RuntimeError,
+             title="Multishot Advance Sampler", tag=None):
     """Build a hard-fail exception after sending the same text as a red toast.
 
-    KursatAs 2026-08-18 05:47: H3's known operator-fixable failures should
+    KursatAs 2026-08-18: H3's known operator-fixable failures should
     not live only in the console or ComfyUI queue error panel during long runs.
     """
     msg = str(message)
@@ -339,9 +340,9 @@ def _parse_script(text):
                 f"missing comma between prompts. Fix the script or use plain "
                 f"prompts separated by --- lines.")
             raise _h3_fail(_msg, ValueError, "H3 script parse",
-                           tag="H3Script")
+                           tag="MultishotAdvanceSampler")
         if repaired:
-            print(f"[H3Multishot] script JSON was incomplete; auto-repaired "
+            print(f"[Multishot-Advance] script JSON was incomplete; auto-repaired "
                   f"({repaired}). Consider fixing the source.", flush=True)
         if isinstance(data, dict):
             shots = [str(p) for p in data.get("prompts", [])]
@@ -355,7 +356,7 @@ def _parse_script(text):
     return shots
 
 
-class H3MultishotMemorySampler:
+class MultishotAdvanceSampler:
     """Multishot with a MEMORY BANK.
 
     There is no keyframe here. Shots are not continued pixel-wise from their
@@ -510,7 +511,7 @@ class H3MultishotMemorySampler:
         upscale_model = h3_load_upscale_model(
             upscale_model_name, output_scale, width, height, frames_per_shot,
             len(shots))
-        state = H3SamplerState()
+        state = MultishotAdvanceSamplerState()
         _CG_WIN = 24
         _geom = h3_handoff_geometry(handoff_depth, continuity)
         _TAIL_K = _geom["tail_k"]
@@ -524,7 +525,7 @@ class H3MultishotMemorySampler:
         if guide_audio is not None:
             _gw3, _g_sr = _wav_for_vae(audio_vae, guide_audio, "audio spine")
             _spine = audio_vae.encode(_gw3.movedim(1, -1)).detach()
-            print("[H3Memory] audio spine: %d cols (%.1fs) - every shot's "
+            print("[Multishot-Advance] audio spine: %d cols (%.1fs) - every shot's "
                   "audio is locked to a slice of it, so the VOICE cannot "
                   "change between shots (fl2va has no reference rows to "
                   "carry a voice; this is how you keep one performance)."
@@ -543,12 +544,12 @@ class H3MultishotMemorySampler:
                     "is two trajectories. Disconnect guide_audio, or turn "
                     "two_pass_upscale off.")
                 raise _h3_fail(_msg, ValueError, "H3 incompatible settings",
-                               tag="H3Memory")
+                               tag="MultishotAdvanceSampler")
         h3_report_chain_setup(
             chain_gain_control, continuity, n, bank_pinned, cap, _is_fl,
             bank_clip_frames, _jb_grid)
 
-        # KursatAs 2026-08-18 06:24: shot_cache is a CPU/disk prefix cache,
+        # KursatAs 2026-08-18: shot_cache is a CPU/disk prefix cache,
         # not a GPU cache. A cache hit restores the exact sampler state after
         # the last unchanged --- prompt and starts rendering at the first
         # changed shot, so prompt edits near the end do not re-pay shot 1..N.
@@ -559,10 +560,10 @@ class H3MultishotMemorySampler:
         _project_write_allowed = not (
             _project_active and str(project.get("mode") or "") == "read_only")
         if _project_active:
-            # KursatAs 2026-08-19 19:14: safe project editing means the
+            # KursatAs 2026-08-19: safe project editing means the
             # sampler may restore only the unchanged prefix before the first
             # changed shot. Shot K changed => restore at most K-1.
-            print("[H3Memory] project '%s': safe prefix %s/%d"
+            print("[Multishot-Advance] project '%s': safe prefix %s/%d"
                   % (project.get("slug") or project.get("name"),
                      _project_safe_prefix, n), flush=True)
         _cache = _H3ShotCacheSession(
@@ -618,6 +619,13 @@ class H3MultishotMemorySampler:
                         h3_advance_project_record_sampler_config(
                             project, _cache.base_key, _base_obj)
                     _cache_start, _state = _cache.restore_prefix()
+                    if _cache_start < n:
+                        # KursatAs 2026-08-21: prompt edits create new prefix
+                        # keys from the first changed shot onward. The old
+                        # files are no longer reachable but can be huge, so
+                        # prune that stale tail before writing the replacement
+                        # prefixes. Read-only project mode has write disabled.
+                        _cache.prune_stale_prefixes(_cache_start + 1)
                     if _state is not None:
                         (
                             frames_parts,
@@ -632,17 +640,17 @@ class H3MultishotMemorySampler:
 
         for si, prompt in enumerate(shots[_cache_start:], start=_cache_start):
             shot_seed = (seed + si) if seed_per_shot else seed
-            # KursatAs 2026-08-19 04:45: decide per-shot whether foreground
+            # KursatAs 2026-08-19: decide per-shot whether foreground
             # speech is explicitly requested. Defaulting to silent is deliberate
             # because the failure mode is invented speech when the prompt only
             # asked for action/ambience.
             speech_active, speech_reason = h3_detect_foreground_speech(prompt)
             if not speech_active:
                 prompt = h3_apply_no_speech_guard(prompt)
-            # KursatAs 2026-08-17 10:25: short per-clip toast confirms the
+            # KursatAs 2026-08-17: short per-clip toast confirms the
             # browser notification bridge is alive without requiring an error.
             _h3_info(f"Clip {si + 1}/{n} running",
-                     topic="memory_sampler", tag="H3Memory",
+                     topic="memory_sampler", tag="MultishotAdvanceSampler",
                      timeout_ms=3000)
             if two_pass_upscale:
                 latent, frame_count = mmh3._empty_av_latent(
@@ -664,7 +672,7 @@ class H3MultishotMemorySampler:
                 width, height, frame_count, frames_per_shot, _TAIL_K,
                 handoff_depth, end_anchor, state.house_frame, state.dbg_pins)
 
-            print("[H3Memory] shot %d/%d (%df @ %dx%d) | bank %s%s | "
+            print("[Multishot-Advance] shot %d/%d (%df @ %dx%d) | bank %s%s | "
                   "speech %s (%s)"
                   % (si + 1, n, frames_per_shot, width, height, bank.describe(),
                      " + identity ref" if (start_image is not None
@@ -709,7 +717,7 @@ class H3MultishotMemorySampler:
             noise = ncs.RandomNoise().get_noise(shot_seed)[0]
             # payload signature: continuity mode + position + bank/spine
             # decide the conditioning payload, and with it the real pool
-            # KursatAs 2026-08-19 04:45: speech guard changes the number and
+            # KursatAs 2026-08-19: speech guard changes the number and
             # type of audio refs, so reserve/cache payload signatures must not
             # collapse silent and speaking shots into the same bucket.
             _audio_ref_count = sum(
@@ -773,7 +781,7 @@ class H3MultishotMemorySampler:
                 state.dbg_pins, handoff_depth, state.ho_wav_tail)
 
             if self_anchor_voice and voice_block is None and speech_active:
-                # KursatAs 2026-08-19 04:45: self-anchor now starts from the
+                # KursatAs 2026-08-19: self-anchor now starts from the
                 # first speaking shot, not blindly shot 1. A silent shot can
                 # contain ambience, but that must never become the chain voice.
                 # THE self-anchor: the first rendered SPEAKING shot becomes
@@ -791,7 +799,7 @@ class H3MultishotMemorySampler:
                 _avz = audio_vae.encode(_aw.movedim(1, -1))
                 voice_block = {"kind": "audio", "ref_audio_t": _avz.shape[-1],
                                "audio_latent": _avz}
-                print("[H3Memory] self-anchor: shot %d voice (%.1fs) is now "
+                print("[Multishot-Advance] self-anchor: shot %d voice (%.1fs) is now "
                       "<Audio 1> for the remaining %d shot(s)."
                       % (si + 1, _aw.shape[-1] / sr, max(0, n - si - 1)),
                       flush=True)
@@ -819,21 +827,21 @@ class H3MultishotMemorySampler:
             # cannot leave the latent manifold. Frame COUNT is untouched, so
             # every seam-trim index below still means what it meant.
             imgs = _upscale_frames(imgs, output_scale, upscale_model,
-                                   "H3Memory")
+                                   "MultishotAdvanceSampler")
             if si == 0 and preview_first_shot:
                 # shot 1 as early as possible, so a bad take can be cancelled
                 # instead of waited out
                 _write_shot_mp4(imgs, wav, sr,
                                 "video/H3_FIRSTSHOT/firstshot",
-                                "FIRST-SHOT PREVIEW saved", "H3Memory")
+                                "FIRST-SHOT PREVIEW saved", "MultishotAdvanceSampler")
             if save_every_shot:
                 # before the seam trim, so consecutive files overlap ~1s - a
                 # chain that dies at the mux can still be joined by hand
-                # KursatAs 2026-08-19 20:37: align per-shot debug videos with
+                # KursatAs 2026-08-19: align per-shot debug videos with
                 # the Multishot Advance output folder naming convention.
                 _write_shot_mp4(imgs, wav, sr,
                                 "video/multishot_advance_shots/shot",
-                                f"shot {si + 1}/{n} saved", "H3Memory")
+                                f"shot {si + 1}/{n} saved", "MultishotAdvanceSampler")
 
             h3_update_post_decode_state(
                 state, imgs, wav, sr, continuity, _OV, _OV_HO, audio_lock,
@@ -874,6 +882,6 @@ class H3MultishotMemorySampler:
             sr=sr, total_shots=n, cp_trim=state.cp_trim,
             api_prompt=_api_prompt, api_pnginfo=_api_pnginfo)
 
-NODE_CLASS_MAPPINGS = {"H3MultishotMemorySampler": H3MultishotMemorySampler}
+NODE_CLASS_MAPPINGS = {"MultishotAdvanceSampler": MultishotAdvanceSampler}
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "H3MultishotMemorySampler": "H3 Multishot Sampler + Memory (long form)"}
+    "MultishotAdvanceSampler": "Multishot Advance Sampler"}

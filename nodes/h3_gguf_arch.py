@@ -21,8 +21,9 @@ Idempotent and never fatal: if ComfyUI-GGUF is absent or has been restructured,
 this logs and returns False rather than breaking the pack's other nodes.
 """
 
-import logging
 import sys
+
+from .h3_console import h3_console_info, h3_console_warning
 
 ARCH = "minimax_h3"
 _done = False
@@ -50,21 +51,21 @@ def ensure_minimax_arch(quiet=False):
     mod = _find_gguf_loader()
     if mod is None:
         if not quiet:
-            logging.info(
-                "[H3] ComfyUI-GGUF not loaded yet - deferring the minimax_h3 "
+            h3_console_info(
+                "ComfyUI-GGUF not loaded yet - deferring the minimax_h3 "
                 "architecture patch until a GGUF is actually loaded.")
         return False
     try:
         if ARCH not in mod.IMG_ARCH_LIST:
             mod.IMG_ARCH_LIST.add(ARCH)
-            logging.info(
-                "[H3] taught ComfyUI-GGUF the '%s' architecture (in memory; "
+            h3_console_info(
+                "taught ComfyUI-GGUF the '%s' architecture (in memory; "
                 "no files modified)", ARCH)
         _done = True
         return True
     except Exception as e:                                  # never fatal
-        logging.warning(
-            "[H3] could not patch ComfyUI-GGUF's architecture list (%s). "
+        h3_console_warning(
+            "could not patch ComfyUI-GGUF's architecture list (%s). "
             "MiniMax-H3 DiT GGUFs will fail to load with \"Unexpected "
             "architecture type\"; as a fallback run apply_gguf_arch_patch.py "
             "from this pack's folder.", e)

@@ -106,6 +106,6 @@ def h3_apply_join_handling(imgs, wav, *, si, continuity, cp_trim, ov, ov_ho,
         audio_parts[-1] = _vhs_glitch_audio(
             audio_parts[-1], sr, at_start=False, seed=fx_seed)
         wav = _vhs_glitch_audio(wav, sr, at_start=True, seed=fx_seed + 1)
-        print("[H3Memory] join %d dressed as VHS glitch" % si, flush=True)
+        print("[Multishot-Advance] join %d dressed as VHS glitch" % si, flush=True)
 
     return imgs, wav

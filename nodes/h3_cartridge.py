@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""H3 Cartridge Loader - character cartridges for MiniMax-H3.
+"""Multishot Advance Cartridge Loader - character cartridges for MiniMax-H3.
 
 Reads compatible .riftcast cartridge files (spec v1.0:
 manifest.json with name / speaker_tag / voice / refs / dna, optional accent
@@ -64,7 +64,7 @@ def _cache_slug(text):
 def _safe_cache_dir(cache_root, manifest_name):
     """Return a cache path guaranteed to stay below cache_root.
 
-    KursatAs 2026-08-17 09:18: Protect the manifest-level character name before
+    KursatAs 2026-08-17: Protect the manifest-level character name before
     it becomes the extraction directory/delete target.
 
     Archive members already go through _safe_name(); this protects the
@@ -134,7 +134,7 @@ def extract_for_h3(pack_path, cache_root):
             import tempfile
             dst = tempfile.mkdtemp(prefix=name + "_", dir=cache_root)
             stamp = os.path.join(dst, ".pack_mtime")
-            print("[H3Cartridge] cartridge cache for %r could not be cleared "
+            print("[Multishot-Advance] cartridge cache for %r could not be cleared "
                   "(files still held); extracting to a fresh directory %s "
                   "instead of merging with the stale one."
                   % (name, os.path.basename(dst)), flush=True)
@@ -207,7 +207,7 @@ def build_subject_block(name, dna, accent_line):
     return "\n".join(lines)
 
 
-class H3CartridgeLoader:
+class MultishotAdvanceCartridgeLoader:
     @classmethod
     def INPUT_TYPES(cls):
         import folder_paths
@@ -303,12 +303,15 @@ class H3CartridgeLoader:
                   f"{len(c['refs'])} refs, voice {os.path.basename(c['voice'])}"
                   + (f", {c['loras_skipped']} lora entr(y/ies) ignored - H3 "
                      f"identity comes from references" if c["loras_skipped"] else ""))
-        print(f"[H3Cartridge] {report}", flush=True)
+        print(f"[Multishot-Advance] {report}", flush=True)
         out = images + [None] * (MAX_SLOTS - len(images))
         return tuple(out + [voice, subject, c["dna"], c["speaker_tag"],
                             c["accent_line"], c["rooms"], len(images), report])
 
 
-NODE_CLASS_MAPPINGS = {"H3CartridgeLoader": H3CartridgeLoader}
+NODE_CLASS_MAPPINGS = {
+    "MultishotAdvanceCartridgeLoader": MultishotAdvanceCartridgeLoader,
+}
 NODE_DISPLAY_NAME_MAPPINGS = {
-    "H3CartridgeLoader": "H3 Cartridge Loader (.riftcast)"}
+    "MultishotAdvanceCartridgeLoader":
+        "Multishot Advance Cartridge Loader (.riftcast)"}

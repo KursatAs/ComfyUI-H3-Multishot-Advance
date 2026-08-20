@@ -18,7 +18,7 @@ def _parse_ref_groups(spec, n_image):
     try:
         counts = [int(x) for x in re.split(r"[,\s]+", str(spec).strip()) if x]
     except ValueError:
-        print("[H3] reference_subjects %r is not a comma list of counts - "
+        print("[Multishot-Advance] reference_subjects %r is not a comma list of counts - "
               "treating every reference as one subject." % spec, flush=True)
         return None
     counts = [c for c in counts if c > 0]
@@ -32,8 +32,59 @@ def _parse_ref_groups(spec, n_image):
     return out[:n_image]
 
 
+def _ref2va_task_types(n_image, n_audio, n_video):
+    task_types = []
+    if n_image:
+        task_types.append("reference generation")
+    if n_video:
+        task_types.append("video continuation")
+    if n_audio:
+        task_types.append("audio reference")
+    return "[%s]" % " + ".join(task_types or ["reference generation"])
+
+
+def _ref2va_summary(n_image, n_audio, n_video, n_sub, speaking=True):
+    who = ("<Subject 1>" if n_sub <= 1 else
+           ", ".join("<Subject %d>" % i for i in range(1, n_sub + 1)))
+    parts = [
+        _ref2va_task_types(n_image, n_audio, n_video),
+        "The target video is one continuous H3 shot of %s." % who,
+    ]
+    if n_image:
+        refs = ", ".join("<Picture %d>" % k for k in range(1, n_image + 1))
+        parts.append("%s supplies the referenced appearance of %s." %
+                     (refs, who))
+    if n_video:
+        refs = ", ".join("<Video %d>" % k for k in range(1, n_video + 1))
+        parts.append("%s carries the place, framing, light and continuity "
+                     "from an earlier moment." % refs)
+    if n_audio:
+        refs = ", ".join("<Audio %d>" % j for j in range(1, n_audio + 1))
+        if speaking:
+            parts.append("%s supplies <Subject 1>'s voice timbre and scene "
+                         "ambience." % refs)
+        else:
+            parts.append("%s supplies environmental ambience only." % refs)
+    return "summary:\n" + " ".join(parts)
+
+
+def _compose_ref2va(subject_defs, summary, retention, body):
+    clean_body = str(body or "").strip()
+    has_description = bool(re.match(
+        r"(?is)^\s*(?:detailed_description|integrated_multimodal_description)"
+        r"\s*:", clean_body))
+    has_music = bool(re.search(
+        r"(?im)^\s*non_diegetic_music\s*:", clean_body))
+    description = (clean_body if has_description
+                   else "detailed_description:\n" + clean_body)
+    parts = [subject_defs, summary, retention, description]
+    if not has_music:
+        parts.append("non_diegetic_music: N/A")
+    return "\n\n".join(part for part in parts if str(part or "").strip())
+
+
 def _subject_defs(n_image, n_audio, n_video, speaker="the person",
-                  image_subjects=None, speaking=True):
+                  image_subjects=None, speaking=True, return_parts=False):
     """Official H3 ref2va subject_definitions + retention_analysis block.
 
     The tokenizer emits reference items as bare "<Picture k>: ",
@@ -60,7 +111,7 @@ def _subject_defs(n_image, n_audio, n_video, speaker="the person",
         return ""
     subs = list(image_subjects or [])
     n_sub = max(subs) if subs else 1
-    # KursatAs 2026-08-19 04:45: silent shots must not receive a hidden
+    # KursatAs 2026-08-19: silent shots must not receive a hidden
     # "Subject is speaking" instruction from auto subject_definitions.
     if speaking:
         subject_1 = "<Subject 1> is %s speaking in this scene." % speaker
@@ -90,9 +141,12 @@ def _subject_defs(n_image, n_audio, n_video, speaker="the person",
          "stays in the same room under the same lighting and colour "
          "temperature."]
     for s in range(2, n_sub + 1):
+        # KursatAs 2026-08-21: keep retention affirmative on H3's cfg-1 path.
+        # KursatAs 2026-08-21: negated concepts still enter conditioning
+        # KursatAs 2026-08-21: because there is no negative branch.
         r.append("<Subject %d> (appears in [Shot 1]): fully_preserved - "
-                 "<Subject %d> retains their own distinct face, skin and hair "
-                 "and is never blended with <Subject 1>." % (s, s))
+                 "<Subject %d> retains their own distinct face, skin and hair."
+                 % (s, s))
     for k in range(1, n_image + 1):
         s = subs[k - 1] if k <= len(subs) else 1
         d.append("<Picture %d> is a reference photograph of <Subject %d>."
@@ -105,7 +159,7 @@ def _subject_defs(n_image, n_audio, n_video, speaker="the person",
                  "framing, camera distance, room contents and colour "
                  "temperature of <Video %d>." % (k, k))
     for j in range(1, n_audio + 1):
-        # KursatAs 2026-08-19 04:45: audio ref text now follows speech guard.
+        # KursatAs 2026-08-19: audio ref text now follows speech guard.
         # Speaking shots describe voice timbre; silent shots describe ambience
         # only, so the prompt text does not reintroduce dialogue.
         if speaking:
@@ -120,4 +174,8 @@ def _subject_defs(n_image, n_audio, n_video, speaker="the person",
             r.append("<Audio %d>: reference - the target audio may preserve "
                      "ambient sound texture, but <Subject 1> remains "
                      "non-speaking." % j)
+    if return_parts:
+        return ("\n".join(d),
+                _ref2va_summary(n_image, n_audio, n_video, n_sub, speaking),
+                "\n".join(r))
     return "\n".join(d) + "\n" + "\n".join(r)

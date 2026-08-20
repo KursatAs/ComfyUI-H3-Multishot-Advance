@@ -62,10 +62,10 @@ def _wav_for_vae(audio_vae, audio, what):
     if sr != vae_sr:
         import torchaudio
         w3 = torchaudio.functional.resample(w3, sr, vae_sr)
-        print(f"[H3] {what}: resampled {sr} -> {vae_sr} Hz", flush=True)
+        print(f"[Multishot-Advance] {what}: resampled {sr} -> {vae_sr} Hz", flush=True)
     if w3.shape[1] == 1:
         w3 = w3.repeat(1, 2, 1)
-        print(f"[H3] {what}: mono upmixed to stereo", flush=True)
+        print(f"[Multishot-Advance] {what}: mono upmixed to stereo", flush=True)
     return w3[:1], vae_sr
 
 
@@ -100,7 +100,7 @@ def _smart_head_trim(wav, sr, trim, search_s=0.75):
     win_energy = cs[trim:limit + trim] - cs[:limit]
     i = int(win_energy.argmin())
     if i > 0:
-        print(f"[H3Multishot] smart weld: seam cut moved {i / sr * 1000:.0f}ms "
+        print(f"[Multishot-Advance] smart weld: seam cut moved {i / sr * 1000:.0f}ms "
               f"into the head (quietest gap), word onsets preserved",
               flush=True)
     return torch.cat([wav[..., :i], wav[..., i + trim:]], dim=-1)
