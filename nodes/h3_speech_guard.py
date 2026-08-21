@@ -1,34 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Foreground-speech detection and prompt guarding for H3 multishot.
-
-The goal is not language understanding. It is a conservative sampler-level
-switch: only feed voice/audio references into a shot when the shot text clearly
-asks the main subject to speak. Otherwise H3 can reuse a previous voice anchor
-and invent dialogue in a random language.
-"""
+"""Structured foreground-speech detection and positive silent-shot policy."""
 
 import re
 
 
-# KursatAs 2026-08-19: sampler-level speech guard cues. Silent cues
-# intentionally win over speech cues so "no dialogue" cannot be defeated by
-# nearby words like "voice", "talking", or "lip movement" in a guard sentence.
-_SILENT_PATTERNS = [
-    r"\[(?:silent|no[_\s-]?speech|no[_\s-]?dialogue|no[_\s-]?voice)\]",
-    r"\bno\s+(?:foreground\s+)?(?:dialogue|speech|spoken\s+words|voiceover|voice-over|talking)\b",
-    r"\bwithout\s+(?:speaking|talking|dialogue|speech)\b",
-    r"\b(?:does\s+not|do\s+not|don't|doesn't)\s+(?:speak|talk)\b",
-    r"\b(?:lips|mouth)\s+(?:closed|remain\s+closed|stays\s+closed)\b",
-    r"\bno\s+audible\s+(?:speech|dialogue|spoken\s+words)\b",
-    r"\bambient\s+sound\s+only\b",
-    r"\bnatural\s+environmental\s+sound\s+only\b",
-    r"\bkonu[sş]ma\s+yok\b",
-    r"\bdiyalog\s+yok\b",
-    r"\bsessiz\b",
-    r"\bkonu[sş]maz\b",
-    r"\bkonu[sş]madan\b",
-    r"\ba[gğ]z[ıi]\s+kapal[ıi]\b",
-]
+_DIALOGUE_TAG_PATTERN = re.compile(
+    r"<d(?:\s+[^>]*)?>\s*(?:\[[^\]\n]+\]\s*)?\S[\s\S]*?</d\s*>",
+    re.IGNORECASE,
+)
+_SPEAKER_EVENT_PATTERN = re.compile(r"\(\s*S[1-9]\d*\s*\)", re.IGNORECASE)
 
 _SPEECH_PATTERNS = [
     r"\[(?:speech|dialogue|spoken|voiceover|voice-over|narration)\]",
@@ -47,47 +27,75 @@ _SPEECH_PATTERNS = [
     r"\banlat[ıi]r\b",
 ]
 
-_QUOTE_PATTERN = re.compile(r"[\"“”‘’'][^\"“”‘’']{4,}[\"“”‘’']")
+_SILENT_PATTERNS = [
+    r"\[(?:silent|no[_\s-]?speech|no[_\s-]?dialogue|no[_\s-]?voice)\]",
+    r"\bno\s+(?:foreground\s+)?(?:dialogue|speech|spoken\s+words|voiceover|voice-over|talking)\b",
+    r"\bwithout\s+(?:speaking|talking|dialogue|speech)\b",
+    r"\b(?:does\s+not|do\s+not|don't|doesn't)\s+(?:speak|talk)\b",
+    r"\b(?:lips|mouth)\s+(?:closed|remain\s+closed|stays\s+closed)\b",
+    r"\bno\s+audible\s+(?:speech|dialogue|spoken\s+words)\b",
+    r"\bambient\s+sound\s+only\b",
+    r"\bnatural\s+environmental\s+sound\s+only\b",
+    r"\bkonu[sş]ma\s+yok\b",
+    r"\bdiyalog\s+yok\b",
+    r"\bsessiz\b",
+    r"\bkonu[sş]maz\b",
+    r"\bkonu[sş]madan\b",
+    r"\ba[gğ]z[ıi]\s+kapal[ıi]\b",
+]
 
-# KursatAs 2026-08-19: appended only on shots where no explicit
-# foreground-speech cue exists. This keeps ambience available while stopping
-# H3 from reusing an old voice anchor as invented dialogue.
-_NO_SPEECH_GUARD = (
-    "Speech guard: no foreground dialogue, no speech, no voiceover, no "
-    "singing, and no lip-synced words from any visible subject. Keep only "
-    "non-verbal action and ambient environmental sound; any background crowd "
-    "murmur must remain unintelligible and non-linguistic."
+_SILENT_DESCRIPTION_POLICY = (
+    "Every visible subject keeps a relaxed, naturally closed mouth while "
+    "actions, gaze, posture, and facial expression carry the performance."
+)
+_SILENT_SOUNDSCAPE_POLICY = (
+    "The soundtrack consists exclusively of synchronized environmental "
+    "ambience and sounds produced by visible physical actions."
 )
 
 
+def _append_policy(text, policy):
+    source = str(text or "").strip()
+    if policy.casefold() in source.casefold():
+        return source
+    return source + (("\n\n" + policy) if source else policy)
+
+
 def h3_detect_foreground_speech(prompt):
-    """Return ``(has_speech, reason)`` for one shot prompt.
-
-    Silent markers win over speech markers so prompts like "no speech, lips
-    closed" cannot be flipped by nearby words such as "voice" or "talking" in
-    an instruction sentence.
-    """
+    """Return ``(has_speech, reason)`` for one target clip prompt."""
     text = str(prompt or "")
-    low = text.casefold()
-    compact = re.sub(r"\s+", " ", low)
+    compact = re.sub(r"\s+", " ", text.casefold())
 
-    for pattern in _SILENT_PATTERNS:
-        if re.search(pattern, compact):
-            return False, "silent cue"
+    if _DIALOGUE_TAG_PATTERN.search(text):
+        return True, "dialogue tag"
+    if _SPEAKER_EVENT_PATTERN.search(text):
+        return True, "speaker event"
 
     for pattern in _SPEECH_PATTERNS:
         if re.search(pattern, compact):
             return True, "speech cue"
 
-    if _QUOTE_PATTERN.search(text):
-        return True, "quoted line"
+    for pattern in _SILENT_PATTERNS:
+        if re.search(pattern, compact):
+            return False, "silent cue"
 
     return False, "no speech cue"
 
 
-def h3_apply_no_speech_guard(prompt):
-    """Append a hard no-speech instruction once."""
-    text = str(prompt or "")
-    if _NO_SPEECH_GUARD.casefold() in text.casefold():
+def h3_apply_silent_description_policy(description):
+    return _append_policy(description, _SILENT_DESCRIPTION_POLICY)
+
+
+def h3_apply_silent_soundscape_policy(soundscape):
+    text = str(soundscape or "").strip()
+    if text.casefold() == "n/a":
         return text
-    return text.rstrip() + "\n\n" + _NO_SPEECH_GUARD
+    return _append_policy(text, _SILENT_SOUNDSCAPE_POLICY)
+
+
+def h3_silent_soundscape_policy():
+    return _SILENT_SOUNDSCAPE_POLICY
+
+
+def h3_apply_no_speech_guard(prompt):
+    return h3_apply_silent_description_policy(prompt)

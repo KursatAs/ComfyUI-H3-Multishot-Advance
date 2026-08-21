@@ -6,6 +6,11 @@ try:
 except Exception:
     from h3_cache import _H3_SHOT_CACHE_VERSION, _h3_cache_fingerprint
 
+try:
+    from .h3_prompt_contract import H3_PROMPT_CONTRACT_REVISION
+except ImportError:
+    from h3_prompt_contract import H3_PROMPT_CONTRACT_REVISION
+
 
 def h3_build_sampler_cache_base(
         *, width, height, frames_per_shot, seed, steps, seed_per_shot,
@@ -17,8 +22,9 @@ def h3_build_sampler_cache_base(
         preview_first_shot, save_every_shot, output_scale,
         upscale_model_name, master_normalize, pin_frames, pin_noise,
         pin_renorm, reference_subjects, audio_pin_frames, model, clip,
-        video_vae, audio_vae, start_image, keyframe_images, reference_images,
-        guide_audio, voice_ref, reference_video, reference_video_audio,
+        video_vae, audio_vae, start_image, keyframe_images, first_frame,
+         last_frame, reference_images, guide_audio, voice_ref, reference_video,
+         reference_video_audio, reference_video_audio_role="voice_timbre_reference",
         project=None):
     project_mode = (
         isinstance(project, dict)
@@ -26,6 +32,7 @@ def h3_build_sampler_cache_base(
     )
     return {
         "version": _H3_SHOT_CACHE_VERSION,
+        "prompt_contract_revision": H3_PROMPT_CONTRACT_REVISION,
         "node": "MultishotAdvanceSampler",
         # KursatAs 2026-08-19: project cache must survive a ComfyUI
         # restart, so volatile runtime object ids are excluded in project
@@ -34,7 +41,7 @@ def h3_build_sampler_cache_base(
         "project_cache": 1 if project_mode else 0,
         # KursatAs 2026-08-19: speech guard changes conditioning refs;
         # old prefix caches were built with voice/audio always riding along.
-        "speech_guard": 1,
+        "speech_guard": 2,
         # KursatAs 2026-08-18: Keep total shot_count out of the base key
         # so a 2-shot cache can resume when the user extends the same project
         # to 3+ shots. Prefix keys still include the exact prior prompts.
@@ -97,11 +104,14 @@ def h3_build_sampler_cache_base(
         "inputs": {
             "start_image": _h3_cache_fingerprint(start_image),
             "keyframe_images": _h3_cache_fingerprint(keyframe_images),
+            "first_frame": _h3_cache_fingerprint(first_frame),
+            "last_frame": _h3_cache_fingerprint(last_frame),
             "reference_images": _h3_cache_fingerprint(reference_images),
             "guide_audio": _h3_cache_fingerprint(guide_audio),
             "voice_ref": _h3_cache_fingerprint(voice_ref),
             "reference_video": _h3_cache_fingerprint(reference_video),
             "reference_video_audio": _h3_cache_fingerprint(
                 reference_video_audio),
+            "reference_video_audio_role": str(reference_video_audio_role),
         },
     }

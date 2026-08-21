@@ -41,6 +41,7 @@ const PROMPT_BUILDER_NODES = new Set(["MultishotAdvancePromptBuilder"]);
 const MULTILOADER_NODES = new Set(["MultishotAdvanceMultiModelLoader"]);
 const PROJECT_PICKER_MANUAL = "(manual / new project_name)";
 const PROMPT_BUILDER_EXTERNAL_IMPORT_HASH_WIDGET = "external_prompt_import_hash";
+const PROMPT_BUILDER_EXTERNAL_IMPORT_PAYLOAD_WIDGET = "external_prompt_import_payload";
 const MULTISHOT_ADVANCE_ALERT_EVENT = "h3multishotadvance.alert";
 
 const PROMPT_BUILDER_FIELDS = [
@@ -67,6 +68,11 @@ const PROMPT_BUILDER_FIELDS = [
     "soundscape_prompt",
     "music_prompt",
     "shot_script",
+    "prompt_contract",
+    "task_mode",
+    "reference_video_role",
+    "external_prompt_import_payload",
+    "reference_video_audio_role",
 ];
 const PROMPT_BUILDER_PRESET_FIELDS = PROMPT_BUILDER_FIELDS.filter((name) =>
     name !== "project_name" && name !== "project_picker");
@@ -1266,6 +1272,8 @@ function installPromptBuilderTextPanel(node) {
     removeLegacyPromptBuilderLoadButton(node);
     collapseNativePromptTextWidget(
         widgetByName(node, PROMPT_BUILDER_EXTERNAL_IMPORT_HASH_WIDGET));
+    collapseNativePromptTextWidget(
+        widgetByName(node, PROMPT_BUILDER_EXTERNAL_IMPORT_PAYLOAD_WIDGET));
 
     if (node.__h3PromptBuilderPanelWidget) {
         placeWidgetBeforePromptText(node, node.__h3PromptBuilderPanelWidget);
@@ -1522,6 +1530,8 @@ function applyPromptBuilderTextLayout(node) {
     }
     collapseNativePromptTextWidget(
         widgetByName(node, PROMPT_BUILDER_EXTERNAL_IMPORT_HASH_WIDGET));
+    collapseNativePromptTextWidget(
+        widgetByName(node, PROMPT_BUILDER_EXTERNAL_IMPORT_PAYLOAD_WIDGET));
     syncPromptBuilderDomPanelFromWidgets(node);
     applyPromptBuilderDomTextareas();
     requestPromptBuilderPanelResize(node);
@@ -1609,6 +1619,8 @@ function applyPromptBuilderExternalImport(node, payload, sourceLabel = "executio
             node, PROMPT_BUILDER_EXTERNAL_IMPORT_HASH_WIDGET, fingerprint);
         collapseNativePromptTextWidget(hashWidget);
     }
+    collapseNativePromptTextWidget(widgetByName(
+        node, PROMPT_BUILDER_EXTERNAL_IMPORT_PAYLOAD_WIDGET));
     node.__h3ExternalPromptAppliedHash = fingerprint;
     clearPromptBuilderPresetSelection(
         node,

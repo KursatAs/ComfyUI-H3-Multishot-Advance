@@ -16,11 +16,41 @@ try:
     from .h3_prompt_importer import (
         external_prompt_fingerprint as _h3_pb_external_fingerprint,
         import_external_prompt as _h3_pb_import_external_prompt,
+        resolve_imported_prompt as _h3_pb_resolve_imported_prompt,
+    )
+    from .h3_prompt_contract import (
+        BaseTaskMode as _H3BaseTaskMode,
+        PromptContract as _H3PromptContract,
+        ReferenceKind as _H3ReferenceKind,
+        ReferenceRegistry as _H3ReferenceRegistry,
+        ReferenceRole as _H3ReferenceRole,
+        compile_base_prompt as _h3_compile_base_prompt,
+        compile_full_reference_prompt as _h3_compile_full_reference_prompt,
+    )
+    from .h3_speech_guard import (
+        h3_apply_silent_description_policy as _h3_apply_silent_description_policy,
+        h3_apply_silent_soundscape_policy as _h3_apply_silent_soundscape_policy,
+        h3_detect_foreground_speech as _h3_detect_foreground_speech,
     )
 except ImportError:
     from h3_prompt_importer import (
         external_prompt_fingerprint as _h3_pb_external_fingerprint,
         import_external_prompt as _h3_pb_import_external_prompt,
+        resolve_imported_prompt as _h3_pb_resolve_imported_prompt,
+    )
+    from h3_prompt_contract import (
+        BaseTaskMode as _H3BaseTaskMode,
+        PromptContract as _H3PromptContract,
+        ReferenceKind as _H3ReferenceKind,
+        ReferenceRegistry as _H3ReferenceRegistry,
+        ReferenceRole as _H3ReferenceRole,
+        compile_base_prompt as _h3_compile_base_prompt,
+        compile_full_reference_prompt as _h3_compile_full_reference_prompt,
+    )
+    from h3_speech_guard import (
+        h3_apply_silent_description_policy as _h3_apply_silent_description_policy,
+        h3_apply_silent_soundscape_policy as _h3_apply_silent_soundscape_policy,
+        h3_detect_foreground_speech as _h3_detect_foreground_speech,
     )
 
 
@@ -89,7 +119,7 @@ def _h3_pb_project_picker_value(value):
 
 
 _H3_PB_PRESET_SCHEMA = "multishot_advance_prompt_preset"
-_H3_PB_PRESET_VERSION = "1.1.1"
+_H3_PB_PRESET_VERSION = "1.4.0"
 _H3_PB_PRESET_UNCATEGORIZED = "Uncategorized"
 _H3_PB_PRESET_STATE_FIELDS = [
     "subject_name",
@@ -113,6 +143,11 @@ _H3_PB_PRESET_STATE_FIELDS = [
     "soundscape_prompt",
     "music_prompt",
     "shot_script",
+    "prompt_contract",
+    "task_mode",
+    "reference_video_role",
+    "external_prompt_import_payload",
+    "reference_video_audio_role",
 ]
 
 
@@ -168,7 +203,7 @@ def _h3_pb_preset_paths(category, name):
     )
 
 
-def _h3_pb_preset_state(state):
+def _h3_pb_preset_state(state, version=None):
     if not isinstance(state, dict):
         return {}
     out = {}
@@ -180,6 +215,20 @@ def _h3_pb_preset_state(state):
             out[key] = value
         else:
             out[key] = str(value)
+    if "prompt_contract" not in out:
+        legacy_template = (str(out.get("shot_template") or "")
+                           if str(version or "") != _H3_PB_PRESET_VERSION
+                           else "")
+        if legacy_template == "H3 base sections":
+            out["prompt_contract"] = "base"
+        elif legacy_template == "H3 reference sections":
+            out["prompt_contract"] = "full_reference"
+        else:
+            out["prompt_contract"] = "auto"
+    out.setdefault("task_mode", "auto")
+    out.setdefault("reference_video_role", "video_structure_reference")
+    out.setdefault("external_prompt_import_payload", "")
+    out.setdefault("reference_video_audio_role", "voice_timbre_reference")
     return out
 
 
@@ -196,7 +245,8 @@ def _h3_pb_preset_summary(path, category_fallback):
     data = _h3_pb_read_json(path)
     if not data:
         return None
-    state = _h3_pb_preset_state(data.get("builder_state") or {})
+    state = _h3_pb_preset_state(
+        data.get("builder_state") or {}, data.get("version"))
     category = str(data.get("category") or category_fallback
                    or _H3_PB_PRESET_UNCATEGORIZED)
     name = str(data.get("name") or _os.path.splitext(_os.path.basename(path))[0])
@@ -339,6 +389,24 @@ _H3_PB_REFERENCE_IMAGE_ROLES = [
     "first_frame_anchor",
     "storyboard_reference",
     "identity + first_frame_anchor",
+    "last_frame_anchor",
+]
+
+_H3_PB_PROMPT_CONTRACTS = ["auto", "base", "full_reference"]
+_H3_PB_TASK_MODES = ["auto", "T2VA", "I2VA", "FL2VA", "L2VA"]
+_H3_PB_REFERENCE_VIDEO_ROLES = [
+    "video_structure_reference",
+    "appearance_reference",
+    "video_edit_source",
+    "video_continuation_source",
+]
+_H3_PB_REFERENCE_VIDEO_AUDIO_ROLES = [
+    "voice_timbre_reference",
+    "ambience_reference",
+    "rhythm_reference",
+    "audio_full_copy",
+    "audio_partial_copy",
+    "off",
 ]
 
 
@@ -364,6 +432,9 @@ def _h3_pb_join_blocks(*blocks):
 
 
 def _h3_pb_parse_shots(script):
+    text = str(script or "").strip()
+    local_shot_script = bool(_re.match(
+        r"^\[Shot\s+[1-9]\d*]", text, _re.IGNORECASE))
     try:
         from .h3_multishot_sampler import _parse_script
     except Exception:
@@ -372,13 +443,12 @@ def _h3_pb_parse_shots(script):
         except Exception:
             _parse_script = None
 
-    if _parse_script is not None:
+    if _parse_script is not None and not local_shot_script:
         return [str(x) for x in _parse_script(script)]
 
-    text = str(script or "").strip()
     if not text:
         return [""]
-    if text.startswith("{") or text.startswith("["):
+    if (text.startswith("{") or text.startswith("[")) and not local_shot_script:
         data = _json.loads(text)
         if isinstance(data, dict):
             return [str(x) for x in data.get("prompts", [])] or [text]
@@ -452,225 +522,264 @@ def _h3_pb_reference_subjects_out(groups):
     return ",".join(str(x) for x in counts)
 
 
-def _h3_pb_reference_line(kind, index, subject_index, audio_policy):
-    subject = "<Subject %d>" % int(subject_index)
-    if kind == "picture":
-        return "<Picture %d> is a reference image of %s." % (index, subject)
-    if kind == "video":
-        return (
-            "<Video %d> is a reference video of %s from this same visual "
-            "world, used for scene continuity, framing, camera distance, "
-            "room contents and colour temperature."
-        ) % (index, subject)
-    if audio_policy == "force_silent":
-        return (
-            "<Audio %d> is reference environmental audio only, not dialogue "
-            "or voiceover."
-        ) % index
-    if audio_policy == "allow_dialogue":
-        return (
-            "<Audio %d> is a voice-timbre and ambience reference for "
-            "<Subject 1>."
-        ) % index
-    return (
-        "<Audio %d> is a reference audio track for <Subject 1> and scene "
-        "ambience; use voice timbre only when the shot asks for foreground "
-        "speech."
-    ) % index
+_H3_PB_SHOT_LABEL_RE = _re.compile(r"\[Shot\s+[1-9]\d*]", _re.IGNORECASE)
+_H3_PB_FIRST_SHOT_TIME_RE = _re.compile(
+    r"^\s*At\s+\d{2}:\d{2}\.\d{3},?\s*", _re.IGNORECASE)
+_H3_PB_PLAIN_REFERENCE_RE = _re.compile(
+    r"(?<!<)\b(Picture|Video|Audio)\s+([1-9]\d*)\b(?!>)",
+    _re.IGNORECASE,
+)
 
 
-def _h3_pb_retention_line(kind, index, subject_index, audio_policy):
-    if kind == "picture":
-        return (
-            "<Picture %d>: reference - preserve <Subject %d>'s face, skin, "
-            "hair, body proportions, wardrobe identity and distinctive visual "
-            "features as that subject's own distinct identity."
-        ) % (index, subject_index)
-    if kind == "video":
-        return (
-            "<Video %d>: reference - preserve scene continuity, framing, "
-            "camera distance, room contents, lighting and colour temperature "
-            "as reference, while allowing the new shot action to happen."
-        ) % index
-    if audio_policy == "force_silent":
-        return (
-            "<Audio %d>: reference - preserve only ambient sound texture; "
-            "<Subject 1> remains non-speaking."
-        ) % index
-    if audio_policy == "allow_dialogue":
-        return (
-            "<Audio %d>: reference - preserve <Subject 1>'s voice timbre when "
-            "the shot contains dialogue or narration."
-        ) % index
-    return (
-        "<Audio %d>: reference - preserve ambience, and preserve voice timbre "
-        "only on shots with explicit foreground speech."
-    ) % index
+def _h3_pb_angle_reference_labels(text):
+    def replace(match):
+        return "<%s %d>" % (match.group(1).capitalize(), int(match.group(2)))
+
+    return _H3_PB_PLAIN_REFERENCE_RE.sub(replace, str(text or ""))
 
 
-def _h3_pb_ref2va_task_types(reference_images, reference_videos,
-                             reference_audios):
-    task_types = []
-    if reference_images:
-        task_types.append("reference generation")
-    if reference_videos:
-        task_types.append("video continuation")
-    if reference_audios:
-        task_types.append("audio reference")
-    return "[%s]" % " + ".join(task_types or ["reference generation"])
+def _h3_pb_image_role_plan(reference_images, reference_image_role):
+    role = _h3_pb_choice(
+        reference_image_role, _H3_PB_REFERENCE_IMAGE_ROLES, "off")
+    roles = [_H3ReferenceRole.IDENTITY_SOURCE] * int(reference_images)
+    dual_identity = set()
+    if roles and role == "first_frame_anchor":
+        roles[0] = _H3ReferenceRole.CONCRETE_FIRST_FRAME
+    elif roles and role == "last_frame_anchor":
+        roles[0] = _H3ReferenceRole.CONCRETE_LAST_FRAME
+    elif role == "storyboard_reference":
+        roles = [_H3ReferenceRole.STORYBOARD_REFERENCE] * len(roles)
+    elif roles and role == "identity + first_frame_anchor":
+        roles[0] = _H3ReferenceRole.CONCRETE_FIRST_FRAME
+        dual_identity.add(1)
+    return roles, dual_identity
 
 
-def _h3_pb_ref2va_summary_lines(reference_images, reference_videos,
-                                reference_audios, subject_count,
-                                speech_policy):
-    if not (reference_images or reference_videos or reference_audios):
-        return []
-    who = ("<Subject 1>" if subject_count <= 1 else
-           ", ".join("<Subject %d>" % i
-                     for i in range(1, subject_count + 1)))
-    summary = [
-        _h3_pb_ref2va_task_types(reference_images, reference_videos,
-                                 reference_audios),
-        "The target video is one continuous H3 shot of %s." % who,
+def _h3_pb_video_role(reference_video_role):
+    value = _h3_pb_choice(
+        reference_video_role, _H3_PB_REFERENCE_VIDEO_ROLES,
+        "video_structure_reference")
+    return {
+        "video_structure_reference": _H3ReferenceRole.VIDEO_STRUCTURE_REFERENCE,
+        "appearance_reference": _H3ReferenceRole.APPEARANCE_REFERENCE,
+        "video_edit_source": _H3ReferenceRole.VIDEO_EDIT_SOURCE,
+        "video_continuation_source": _H3ReferenceRole.VIDEO_CONTINUATION_SOURCE,
+    }[value]
+
+
+def _h3_pb_audio_role(reference_video_audio_role):
+    value = _h3_pb_choice(
+        reference_video_audio_role, _H3_PB_REFERENCE_VIDEO_AUDIO_ROLES,
+        "voice_timbre_reference")
+    return {
+        "voice_timbre_reference": _H3ReferenceRole.VOICE_TIMBRE_REFERENCE,
+        "ambience_reference": _H3ReferenceRole.AMBIENCE_REFERENCE,
+        "rhythm_reference": _H3ReferenceRole.RHYTHM_REFERENCE,
+        "audio_full_copy": _H3ReferenceRole.AUDIO_FULL_COPY,
+        "audio_partial_copy": _H3ReferenceRole.AUDIO_PARTIAL_COPY,
+    }.get(value)
+
+
+def _h3_pb_reference_registry(reference_images, reference_videos,
+                               reference_audios, reference_image_role,
+                               reference_video_role,
+                               reference_video_audio_role):
+    registry = _H3ReferenceRegistry()
+    picture_roles, dual_identity = _h3_pb_image_role_plan(
+        reference_images, reference_image_role)
+    pictures = [
+        registry.register(_H3ReferenceKind.PICTURE, role, "builder_picture_%d" % idx)
+        for idx, role in enumerate(picture_roles, 1)
     ]
-    if reference_images:
-        refs = ", ".join(
-            "<Picture %d>" % i for i in range(1, reference_images + 1))
-        summary.append("%s supplies the referenced appearance of %s." %
-                       (refs, who))
-    if reference_videos:
-        refs = ", ".join(
-            "<Video %d>" % i for i in range(1, reference_videos + 1))
-        summary.append("%s carries scene continuity, framing, camera "
-                       "distance, room contents and colour temperature." %
-                       refs)
-    if reference_audios:
-        refs = ", ".join(
-            "<Audio %d>" % i for i in range(1, reference_audios + 1))
-        if speech_policy == "force_silent":
-            summary.append("%s supplies environmental ambience only." % refs)
-        else:
-            summary.append("%s supplies voice timbre only when the shot asks "
-                           "for foreground speech, plus scene ambience." %
-                           refs)
-    return ["summary:", " ".join(summary)]
+    video_role = _h3_pb_video_role(reference_video_role)
+    videos = [
+        registry.register(_H3ReferenceKind.VIDEO, video_role,
+                          "builder_video_%d" % idx)
+        for idx in range(1, int(reference_videos) + 1)
+    ]
+    audio_role = _h3_pb_audio_role(reference_video_audio_role)
+    audios = ([] if audio_role is None else [
+        registry.register(_H3ReferenceKind.AUDIO, audio_role,
+                          "builder_audio_%d" % idx)
+        for idx in range(1, int(reference_audios) + 1)
+    ])
+    return registry, pictures, videos, audios, dual_identity
 
 
-def _h3_pb_identity_block(subject_name, subject_description, secondary_subjects,
-                          retention_focus, reference_images, reference_videos,
-                          reference_audios, reference_image_groups,
-                          speech_policy):
-    name = _h3_pb_one_line(subject_name) or "the main subject"
-    desc = _h3_pb_sentence(subject_description)
-    if desc:
-        first_line = "<Subject 1> is %s, %s" % (name, desc[0].lower() + desc[1:])
+def _h3_pb_binding_definition(binding, speech_policy):
+    label = binding.label
+    role = binding.role
+    if role == _H3ReferenceRole.CONCRETE_FIRST_FRAME:
+        return "%s is the concrete first-frame reference for [Shot 1]." % label
+    if role == _H3ReferenceRole.CONCRETE_LAST_FRAME:
+        return "%s is the concrete final-frame reference for the target video." % label
+    if role == _H3ReferenceRole.STORYBOARD_REFERENCE:
+        return "%s is a storyboard and composition reference for the target video." % label
+    if role == _H3ReferenceRole.VIDEO_STRUCTURE_REFERENCE:
+        return (
+            "%s is a visual structure reference for scene continuity, framing, "
+            "lighting, and camera language."
+        ) % label
+    if role == _H3ReferenceRole.VIDEO_EDIT_SOURCE:
+        return "%s is the source video whose content is being edited." % label
+    if role == _H3ReferenceRole.VIDEO_CONTINUATION_SOURCE:
+        return "%s is the source video whose timeline is being continued." % label
+    if role == _H3ReferenceRole.VOICE_TIMBRE_REFERENCE:
+        return "%s is a voice-timbre reference for explicit spoken performance." % label
+    if role == _H3ReferenceRole.AMBIENCE_REFERENCE:
+        return "%s is an environmental ambience reference for the target soundtrack." % label
+    if role == _H3ReferenceRole.RHYTHM_REFERENCE:
+        return "%s is a timing and rhythm reference for the target soundtrack." % label
+    if role == _H3ReferenceRole.AUDIO_FULL_COPY:
+        return "%s is the source audio track to be fully reused." % label
+    if role == _H3ReferenceRole.AUDIO_PARTIAL_COPY:
+        return "%s is the source audio track to be partially reused." % label
+    if binding.kind == _H3ReferenceKind.AUDIO:
+        return "%s is a voice-timbre or environmental audio reference." % label
+    return "%s is reference material for the target video." % label
+
+
+def _h3_pb_binding_retention(binding, speech_policy):
+    label = binding.label
+    marker = binding.retention_marker
+    if binding.role == _H3ReferenceRole.VOICE_TIMBRE_REFERENCE:
+        detail = "its speaker timbre guides explicitly requested spoken performance."
+    elif binding.role == _H3ReferenceRole.AMBIENCE_REFERENCE:
+        detail = "its environmental texture and spatial ambience guide the target audio."
+    elif binding.role == _H3ReferenceRole.RHYTHM_REFERENCE:
+        detail = "its timing and rhythmic character weakly guide the target audio."
+    elif binding.kind == _H3ReferenceKind.AUDIO:
+        detail = "its intended ambience or voice characteristics guide the target audio."
+    elif binding.role in (
+            _H3ReferenceRole.CONCRETE_FIRST_FRAME,
+            _H3ReferenceRole.CONCRETE_LAST_FRAME):
+        detail = "its concrete composition and visible state are preserved at the bound frame."
+    elif binding.role == _H3ReferenceRole.STORYBOARD_REFERENCE:
+        detail = "its composition, pose language, scene layout, and visual mood guide the target video."
+    elif binding.kind == _H3ReferenceKind.VIDEO:
+        detail = "its role-specific scene, camera, or timeline properties guide the target video."
     else:
-        first_line = "<Subject 1> is %s." % name
+        detail = "its role-specific visual properties guide the target video."
+    return "%s: %s - %s" % (label, marker, detail)
 
+
+def _h3_pb_subject_definition(subject_index, text, source_labels):
+    label = "<Subject %d>" % subject_index
+    body = _h3_pb_sentence(_h3_pb_angle_reference_labels(text))
+    line = "%s is %s" % (label, body[0].lower() + body[1:] if body else
+                          "a distinct visible subject.")
+    if source_labels:
+        line += " The identity and appearance of %s are supplied by %s." % (
+            label, ", ".join(source_labels))
+    return line
+
+
+def _h3_pb_full_reference_sections(
+        subject_name, subject_description, secondary_subjects, retention_focus,
+        reference_images, reference_videos, reference_audios,
+        reference_image_groups, reference_image_role, reference_video_role,
+        reference_video_audio_role, speech_policy):
+    registry, pictures, videos, audios, dual_identity = (
+        _h3_pb_reference_registry(
+            reference_images, reference_videos, reference_audios,
+            reference_image_role, reference_video_role,
+            reference_video_audio_role))
+    image_groups = _h3_pb_image_subjects(
+        reference_image_groups, reference_images)
     secondary = _h3_pb_secondary_subjects(secondary_subjects)
-    image_groups = _h3_pb_image_subjects(reference_image_groups, reference_images)
     needed_subjects = max(image_groups or [1])
     while len(secondary) + 1 < needed_subjects:
-        secondary.append("a different individual who also appears in the references.")
+        secondary.append(
+            "a different individual who also appears in the references.")
 
-    subject_lines = ["subject_definitions:", first_line]
-    for idx, line in enumerate(secondary, 2):
-        subject_lines.append("<Subject %d> is %s" % (
-            idx, line[0].lower() + line[1:]))
+    sources = {idx: [] for idx in range(1, len(secondary) + 2)}
+    for binding in pictures:
+        subject_index = image_groups[binding.index - 1] if image_groups else 1
+        if not binding.standalone_definition or binding.index in dual_identity:
+            sources.setdefault(subject_index, []).append(binding.label)
+    for binding in videos:
+        if not binding.standalone_definition:
+            sources[1].append(binding.label)
 
-    for idx in range(1, reference_images + 1):
-        subject_idx = image_groups[idx - 1] if image_groups else 1
+    primary = _h3_pb_join_blocks(
+        _h3_pb_sentence(subject_name), subject_description)
+    subject_lines = [_h3_pb_subject_definition(1, primary, sources.get(1, []))]
+    for index, text in enumerate(secondary, 2):
         subject_lines.append(
-            _h3_pb_reference_line("picture", idx, subject_idx, speech_policy))
-    for idx in range(1, reference_videos + 1):
-        subject_lines.append(_h3_pb_reference_line("video", idx, 1, speech_policy))
-    for idx in range(1, reference_audios + 1):
-        subject_lines.append(_h3_pb_reference_line("audio", idx, 1, speech_policy))
+            _h3_pb_subject_definition(index, text, sources.get(index, [])))
+    for binding in registry.bindings:
+        if binding.standalone_definition:
+            subject_lines.append(
+                _h3_pb_binding_definition(binding, speech_policy))
 
     focus = _h3_pb_sentence(retention_focus) or (
         "the same face, skin, hair, body proportions, wardrobe identity, "
-        "room continuity, lighting and colour temperature."
+        "lighting, and overall visual consistency."
     )
     retention_lines = [
-        "retention_analysis:",
         "<Subject 1> (appears in [Shot 1]): fully_preserved - <Subject 1> "
-        "retains " + focus[0].lower() + focus[1:],
+        "retains " + focus[0].lower() + focus[1:]
     ]
-    for idx in range(2, 2 + len(secondary)):
-        # KursatAs 2026-08-21: use affirmative retention wording on H3's cfg-1.
-        # KursatAs 2026-08-21: negated blend language still enters conditioning.
+    for index in range(2, len(secondary) + 2):
         retention_lines.append(
             "<Subject %d> (appears when named in a shot): fully_preserved - "
             "<Subject %d> remains visually distinct with their own face, skin, "
-            "hair and wardrobe identity." % (idx, idx))
-    for idx in range(1, reference_images + 1):
-        subject_idx = image_groups[idx - 1] if image_groups else 1
-        retention_lines.append(
-            _h3_pb_retention_line("picture", idx, subject_idx, speech_policy))
-    for idx in range(1, reference_videos + 1):
-        retention_lines.append(_h3_pb_retention_line(
-            "video", idx, 1, speech_policy))
-    for idx in range(1, reference_audios + 1):
-        retention_lines.append(_h3_pb_retention_line(
-            "audio", idx, 1, speech_policy))
+            "hair, and wardrobe identity." % (index, index))
+    for binding in registry.bindings:
+        if binding.standalone_definition:
+            retention_lines.append(
+                _h3_pb_binding_retention(binding, speech_policy))
 
-    summary_lines = _h3_pb_ref2va_summary_lines(
-        reference_images, reference_videos, reference_audios,
-        len(secondary) + 1, speech_policy)
-
-    return "\n".join(subject_lines + summary_lines + retention_lines), image_groups
-
-
-def _h3_pb_global_block(identity_mode, subject_name, subject_description,
-                        secondary_subjects, retention_focus, global_prompt,
-                        style_prompt, reference_images, reference_videos,
-                        reference_audios, reference_image_groups,
-                        speech_policy, style_preset=_H3_PB_OFF,
-                        reference_image_role="off"):
-    prompt_blocks = []
-    body_blocks = []
-    image_groups = None
-    if identity_mode == "subject_definitions + retention_analysis":
-        block, image_groups = _h3_pb_identity_block(
-            subject_name, subject_description, secondary_subjects,
-            retention_focus, reference_images, reference_videos,
-            reference_audios, reference_image_groups, speech_policy)
-        prompt_blocks.append(block)
-    elif identity_mode == "plain global prompt":
-        subject = _h3_pb_clean_block(subject_description)
-        if subject:
-            body_blocks.append(subject)
-
-    global_prompt = _h3_pb_clean_block(global_prompt)
-    if global_prompt:
-        body_blocks.append(global_prompt)
-
-    role_global = _h3_pb_reference_role_global(
-        reference_image_role, reference_images)
-    if role_global:
-        body_blocks.append(role_global)
-
-    style_prompt = _h3_pb_join_blocks(
-        style_prompt, _h3_pb_preset_text(_H3_PB_STYLE_PRESETS, style_preset))
-    if style_prompt:
-        body_blocks.append(style_prompt)
-
+    who = ", ".join(
+        "<Subject %d>" % index for index in range(1, len(secondary) + 2))
+    task_prefix = (registry.task_type_prefix() if registry.item_count
+                   else "[reference generation]")
+    summary_parts = [
+        task_prefix,
+        "The target video is one continuous H3 clip featuring %s." % who,
+    ]
+    if pictures:
+        summary_parts.append(
+            "%s supplies the declared identity, keyframe, or storyboard roles."
+            % ", ".join(binding.label for binding in pictures))
+    if videos:
+        summary_parts.append(
+            "%s supplies its explicitly selected video reference role."
+            % ", ".join(binding.label for binding in videos))
+    if audios:
+        summary_parts.append(
+            "%s supplies the declared audio reference role."
+            % ", ".join(binding.label for binding in audios))
     return (
-        "\n\n".join(prompt_blocks).strip(),
-        "\n\n".join(body_blocks).strip(),
+        "\n".join(subject_lines),
+        " ".join(summary_parts),
+        "\n".join(retention_lines),
         image_groups,
+        registry,
     )
+
+
+def _h3_pb_base_preamble(identity_mode, subject_name, subject_description,
+                         secondary_subjects, global_prompt, style_prompt,
+                         style_preset):
+    parts = []
+    if identity_mode != "off":
+        subject = _h3_pb_join_blocks(subject_name, subject_description)
+        if subject:
+            parts.append(_h3_pb_angle_reference_labels(subject))
+        parts.extend(_h3_pb_secondary_subjects(secondary_subjects))
+    parts.append(global_prompt)
+    parts.append(_h3_pb_join_blocks(
+        style_prompt, _h3_pb_preset_text(_H3_PB_STYLE_PRESETS, style_preset)))
+    return _h3_pb_join_blocks(*parts)
 
 
 def _h3_pb_soundscape(soundscape_prompt, speech_policy):
     soundscape = _h3_pb_clean_block(soundscape_prompt)
+    if speech_policy == "force_silent":
+        return _h3_apply_silent_soundscape_policy(soundscape)
     if soundscape:
         return soundscape
-    if speech_policy == "force_silent":
-        return (
-            "Ambient sound and visible physical action sounds only. No speech, "
-            "no voiceover and no lip-synced words."
-        )
     return (
         "Natural ambience and visible physical action sounds match the scene. "
         "Foreground dialogue appears only when explicitly written in the shot."
@@ -681,122 +790,78 @@ def _h3_pb_music(music_prompt):
     return _h3_pb_clean_block(music_prompt) or "N/A"
 
 
-def _h3_pb_picture_range(reference_images):
-    reference_images = max(0, int(reference_images or 0))
-    if reference_images <= 0:
-        return ""
-    if reference_images == 1:
-        return "<Picture 1>"
-    return "<Picture 1> through <Picture %d>" % reference_images
-
-
-def _h3_pb_reference_role_global(reference_image_role, reference_images):
-    role = _h3_pb_choice(
-        reference_image_role, _H3_PB_REFERENCE_IMAGE_ROLES, "off")
-    pics = _h3_pb_picture_range(reference_images)
-    if role == "off" or not pics:
-        return ""
-    if role == "identity_reference":
-        return (
-            "%s is used as identity reference material. Preserve the referenced "
-            "subject identity, face, body proportions, wardrobe identity and "
-            "distinctive visual traits, but do not lock the shot to the exact "
-            "first-frame composition unless a shot explicitly asks for it."
-        ) % pics
-    if role == "storyboard_reference":
-        return (
-            "%s is used as storyboard and composition reference material. Use "
-            "the reference for framing, pose language, scene layout, visual "
-            "mood and lighting direction while the shot_script controls the "
-            "new action."
-        ) % pics
-    if role == "identity + first_frame_anchor":
-        return (
-            "%s is used as identity reference material, and <Picture 1> is "
-            "also used as the first-frame visual anchor for Shot 1."
-        ) % pics
-    return ""
-
-
-def _h3_pb_first_frame_anchor(reference_image_role, reference_images, shot_index):
-    role = _h3_pb_choice(
-        reference_image_role, _H3_PB_REFERENCE_IMAGE_ROLES, "off")
-    if reference_images <= 0 or shot_index != 1:
-        return ""
-    if role not in ("first_frame_anchor", "identity + first_frame_anchor"):
-        return ""
-    return (
-        "For the target video, at 0.00 seconds into the target video, "
-        "<Picture 1> (from [Shot 1]) is fully referenced."
-    )
-
-
-def _h3_pb_description_field(shot_template, identity_mode):
-    if identity_mode == "subject_definitions + retention_analysis":
-        return "detailed_description"
+def _h3_pb_resolve_prompt_contract(prompt_contract, shot_template,
+                                   reference_images, reference_videos,
+                                   reference_audios):
+    intent = _h3_pb_choice(
+        prompt_contract, _H3_PB_PROMPT_CONTRACTS, "auto")
+    if intent == "base":
+        return _H3PromptContract.BASE
+    if intent == "full_reference":
+        return _H3PromptContract.FULL_REFERENCE
+    if shot_template == "H3 base sections":
+        return _H3PromptContract.BASE
     if shot_template == "H3 reference sections":
-        return "detailed_description"
-    return "integrated_multimodal_description"
+        return _H3PromptContract.FULL_REFERENCE
+    if reference_images or reference_videos or reference_audios:
+        return _H3PromptContract.FULL_REFERENCE
+    return _H3PromptContract.BASE
 
 
-def _h3_pb_render_shot_body(shot, shot_index, shot_template, camera_preset,
-                            soundscape_prompt, music_prompt, speech_policy,
-                            identity_mode="off", description_preamble="",
-                            force_sections=False):
-    shot = _h3_pb_clean_block(shot)
+def _h3_pb_local_shot_body(shot, camera_preset, shot_template,
+                           description_preamble, base_contract):
+    text = _h3_pb_clean_block(shot) or "N/A"
+    counter = [0]
+
+    def replace_shot(_match):
+        counter[0] += 1
+        return "[Shot %d]" % counter[0]
+
+    text = _H3_PB_SHOT_LABEL_RE.sub(replace_shot, text)
+    if not counter[0]:
+        text = "[Shot 1] " + text
+    first = _H3_PB_SHOT_LABEL_RE.search(text)
+    if first is None:
+        raise RuntimeError("Prompt Builder failed to establish [Shot 1].")
+    before = text[:first.start()].strip()
+    after = _H3_PB_FIRST_SHOT_TIME_RE.sub(
+        "", text[first.end():], count=1).strip()
     camera = _h3_pb_sentence(
         _h3_pb_preset_text(_H3_PB_CAMERA_PRESETS, camera_preset))
-    shot_template = _h3_pb_choice(
-        shot_template, _H3_PB_SHOT_TEMPLATES, _H3_PB_OFF)
+    if shot_template == "Director card" and camera:
+        camera = "Camera: " + camera
+    inside = _h3_pb_join_blocks(
+        description_preamble if base_contract else "",
+        before if base_contract else "", camera, after)
+    local = "[Shot 1]" + ((" " + inside) if inside else "")
+    if not base_contract:
+        opening = _h3_pb_join_blocks(description_preamble, before)
+        return _h3_pb_join_blocks(opening, local)
+    return local
 
-    if shot_template == _H3_PB_OFF and not force_sections:
-        return _h3_pb_join_blocks(camera, shot)
 
+def _h3_pb_compile_clip(shot, clip_index, contract, subject_sections,
+                        description_preamble, global_placement, shot_template,
+                        camera_preset, soundscape_prompt, music_prompt,
+                        speech_policy):
+    global_applies = global_placement == "every_shot" or clip_index == 1
+    preamble = description_preamble if global_applies else ""
+    description = _h3_pb_local_shot_body(
+        shot, camera_preset, shot_template, preamble,
+        contract == _H3PromptContract.BASE)
+    if speech_policy == "force_silent":
+        description = _h3_apply_silent_description_policy(description)
     soundscape = _h3_pb_soundscape(soundscape_prompt, speech_policy)
     music = _h3_pb_music(music_prompt)
-    description_field = _h3_pb_description_field(shot_template, identity_mode)
-    shot_line = "[Shot %d] %s" % (shot_index, shot)
-    if camera:
-        shot_line = "[Shot %d] %s %s" % (shot_index, camera, shot)
-
-    if shot_template == "Director card":
-        card_parts = []
-        if camera:
-            card_parts.append("Camera: " + camera)
-        card_parts.append("Action: " + (shot or "N/A"))
-        shot_line = "[Shot %d] %s" % (shot_index, " ".join(card_parts))
-
-    description = _h3_pb_join_blocks(description_preamble, shot_line) or "N/A"
-
-    return "\n\n".join([
-        description_field + ":\n" + description,
-        "overall_soundscape:\n" + soundscape,
-        "non_diegetic_music:\n" + music,
-    ]).strip()
-
-
-def _h3_pb_shot_text(shot, prompt_prefix, body_preamble, global_placement,
-                     shot_index, identity_mode,
-                     speech_policy, shot_template=_H3_PB_OFF,
-                     camera_preset=_H3_PB_OFF, soundscape_prompt="",
-                     music_prompt="", reference_image_role="off",
-                     reference_images=0):
-    parts = []
-    global_applies = global_placement == "every_shot" or shot_index == 1
-    if prompt_prefix and global_applies:
-        parts.append(prompt_prefix)
-    anchor = _h3_pb_first_frame_anchor(
-        reference_image_role, reference_images, shot_index)
-    if anchor:
-        parts.append(anchor)
-    description_preamble = body_preamble if global_applies else ""
-    force_sections = bool(
-        parts or description_preamble or speech_policy == "force_silent")
-    parts.append(_h3_pb_render_shot_body(
-        shot, shot_index, shot_template, camera_preset, soundscape_prompt,
-        music_prompt, speech_policy, identity_mode, description_preamble,
-        force_sections))
-    return "\n\n".join(part for part in parts if part.strip()).strip()
+    complete_silence = soundscape.casefold() == "n/a"
+    if contract == _H3PromptContract.BASE:
+        return _h3_compile_base_prompt(
+            _H3BaseTaskMode.T2VA, description, soundscape, music,
+            complete_silence=complete_silence)
+    subject_definitions, summary, retention_analysis = subject_sections
+    return _h3_compile_full_reference_prompt(
+        subject_definitions, summary, retention_analysis, description,
+        soundscape, music, complete_silence=complete_silence)
 
 
 _H3_PB_CAMERA_RE = _re.compile(
@@ -817,7 +882,10 @@ def _h3_pb_lint(raw_shots, effective, requested, subject_description,
                 camera_preset, shot_template, soundscape_prompt, music_prompt,
                 reference_images, reference_videos, reference_audios,
                 reference_image_groups, image_groups,
-                reference_image_role="off"):
+                reference_image_role="off", prompt_contract="auto",
+                task_mode="auto",
+                reference_video_role="video_structure_reference",
+                resolved_contract="base"):
     warnings = []
     suggestions = []
 
@@ -840,39 +908,39 @@ def _h3_pb_lint(raw_shots, effective, requested, subject_description,
     if requested and len(raw_shots) != requested:
         if len(raw_shots) < requested:
             suggestions.append(
-                "shot_count is higher than parsed shots; the last shot will be "
+                "shot_count is higher than parsed clips; the last clip will be "
                 "repeated")
         else:
             warnings.append(
-                "shot_count is lower than parsed shots; extra shots will be "
+                "shot_count is lower than parsed clips; extra clips will be "
                 "truncated")
 
     for idx, shot in enumerate(raw_shots, 1):
         clean = _h3_pb_clean_block(shot)
         if not clean:
-            warnings.append("Shot %d is empty" % idx)
+            warnings.append("Clip %d is empty" % idx)
         elif len(clean) < 24:
             suggestions.append(
-                "Shot %d is very short; add subject, action, scene and camera "
+                "Clip %d is very short; add subject, action, scene and camera "
                 "intent for better control" % idx)
         elif len(clean) > 2500:
             suggestions.append(
-                "Shot %d is very long; consider splitting it into multiple "
-                "shots" % idx)
+                "Clip %d is very long; consider splitting it into multiple "
+                "target clips" % idx)
         if camera_preset == _H3_PB_OFF and not _H3_PB_CAMERA_RE.search(clean):
             suggestions.append(
-                "Shot %d has no obvious camera instruction and camera_preset "
+                "Clip %d has no obvious camera instruction and camera_preset "
                 "is Off" % idx)
         if (shot_template in ("H3 base sections", "H3 reference sections")
                 and not soundscape_prompt and not _H3_PB_AUDIO_RE.search(clean)):
             suggestions.append(
-                "Shot %d has no obvious sound/audio instruction; template will "
+                "Clip %d has no obvious sound/audio instruction; template will "
                 "use the default soundscape" % idx)
 
     for idx, shot in enumerate(effective, 1):
         if len(shot) > 7000:
             warnings.append(
-                "Compiled Shot %d is %d characters; MiniMax H3 docs list a "
+                "Compiled clip %d is %d characters; MiniMax H3 docs list a "
                 "7000-character prompt limit" % (idx, len(shot)))
 
     if (identity_mode == "subject_definitions + retention_analysis"
@@ -897,9 +965,38 @@ def _h3_pb_lint(raw_shots, effective, requested, subject_description,
 
     if shot_template == _H3_PB_OFF:
         suggestions.append(
-            "shot_template is Off; builder preserves manual shot wording unless "
-            "global, identity, silent or anchor guidance requires official H3 "
-            "description sections")
+            "shot_template is Off; canonical section output is still selected "
+            "from prompt_contract and declared reference intent")
+
+    if (prompt_contract == "base"
+            and (reference_images or reference_videos or reference_audios)):
+        suggestions.append(
+            "prompt_contract=base conflicts with declared full-reference items; "
+            "the Sampler will resolve the final contract from actual runtime refs")
+    if (prompt_contract == "full_reference"
+            and not (reference_images or reference_videos or reference_audios)):
+        warnings.append(
+            "prompt_contract=full_reference declares no reference items; runtime "
+            "must supply at least one item or the Sampler will reject the clip")
+    if resolved_contract == "full_reference" and task_mode != "auto":
+        suggestions.append(
+            "task_mode is base-only intent and is ignored by the Builder's "
+            "full-reference template")
+    if (shot_template == "H3 base sections"
+            and prompt_contract == "full_reference"):
+        suggestions.append(
+            "prompt_contract=full_reference overrides the legacy H3 base "
+            "shot_template selection")
+    if (shot_template == "H3 reference sections"
+            and prompt_contract == "base"):
+        suggestions.append(
+            "prompt_contract=base overrides the legacy H3 reference "
+            "shot_template selection")
+    if (reference_videos and reference_video_role
+            == "video_continuation_source"):
+        suggestions.append(
+            "video continuation is explicit; ensure the runtime video is the "
+            "actual source timeline being continued")
 
     return warnings, suggestions
 
@@ -919,7 +1016,7 @@ def _h3_pb_compiled_preview(effective, warnings, suggestions):
         "",
         "| Field | Value |",
         "| --- | --- |",
-        "| shots | `%d` |" % len(effective),
+        "| clips | `%d` |" % len(effective),
         "| warnings | `%d` |" % len(warnings or []),
         "| suggestions | `%d` |" % len(suggestions or []),
     ]
@@ -937,7 +1034,7 @@ def _h3_pb_compiled_preview(effective, warnings, suggestions):
     for idx, shot in enumerate(effective, 1):
         lines.extend([
             "",
-            "## Shot %02d" % idx,
+            "## Clip %02d" % idx,
             "",
             "**Characters:** `%d`" % len(shot),
             "",
@@ -996,11 +1093,11 @@ class MultishotAdvancePromptBuilder:
             }),
             "reference_image_role": (_H3_PB_REFERENCE_IMAGE_ROLES, {
                 "default": "off",
-                "tooltip": "Optional interpretation for <Picture 1>. off adds "
-                           "no extra role text. first_frame_anchor adds "
-                           "official 0.00-second alignment wording for Shot 1. "
-                           "The Sampler continuity mode still controls actual "
-                           "keyframe conditioning."
+                "tooltip": "Declared role for <Picture N> items. Identity-only "
+                            "pictures stay inside their <Subject N> source; "
+                            "concrete first/last frame and storyboard roles get "
+                            "standalone definitions. The Sampler validates the "
+                            "actual runtime role and tensor binding."
             }),
             "reference_videos": ("INT", {
                 "default": 0, "min": 0, "max": 4, "step": 1,
@@ -1038,14 +1135,16 @@ class MultishotAdvancePromptBuilder:
             }),
             "shot_count": ("INT", {
                 "default": 0, "min": 0, "max": 100, "step": 1,
-                "tooltip": "0 = use parsed shot count. If higher, repeat the "
-                           "last shot exactly like the Project/Sampler nodes."
+                "tooltip": "0 = use the parsed independent clip count. If "
+                            "higher, repeat the last clip exactly like the "
+                            "Project/Sampler nodes."
             }),
             "speech_policy": (["auto", "force_silent", "allow_dialogue"], {
                 "default": "auto",
                 "tooltip": "auto lets shot text decide speech. force_silent "
-                           "adds no-dialogue guards. allow_dialogue lets audio "
-                           "refs be described as voice-timbre refs."
+                            "adds positive closed-mouth performance and "
+                            "environmental soundscape wording. allow_dialogue "
+                            "keeps explicit dialogue cues active."
             }),
             "subject_description": ("STRING", {
                 "multiline": True,
@@ -1103,13 +1202,49 @@ class MultishotAdvancePromptBuilder:
             "shot_script": ("STRING", {
                 "multiline": True,
                 "default": "",
-                "tooltip": "Only the per-shot action/story beats. Separate "
-                           "shots with --- lines or pass JSON prompts."
+                "tooltip": "Write one target video clip per --- block. Inside "
+                            "a clip, keep real camera cuts as [Shot 1], "
+                            "[Shot 2], [Shot 3] with official cut timestamps."
             }),
             "external_prompt_import_hash": ("STRING", {
                 "default": "",
                 "tooltip": "Internal one-shot import marker. The frontend "
-                           "keeps this hidden."
+                            "keeps this hidden."
+            }),
+            "prompt_contract": (_H3_PB_PROMPT_CONTRACTS, {
+                "default": "auto",
+                "tooltip": "Builder intent only. auto selects full_reference "
+                            "when declared refs exist, otherwise base. The "
+                            "Sampler validates the final contract from actual "
+                            "runtime tensors and references."
+            }),
+            "task_mode": (_H3_PB_TASK_MODES, {
+                "default": "auto",
+                "tooltip": "Base task intent stored in builder/project state. "
+                            "The Sampler resolves T2VA/I2VA/FL2VA/L2VA from "
+                            "actual first/last-frame tensors."
+            }),
+            "reference_video_role": (_H3_PB_REFERENCE_VIDEO_ROLES, {
+                "default": "video_structure_reference",
+                "tooltip": "Explicit role for declared <Video N> items. "
+                            "Only video_continuation_source produces the "
+                            "video continuation task type."
+            }),
+            "external_prompt_import_payload": ("STRING", {
+                "default": "",
+                "multiline": True,
+                "tooltip": "Internal lossless External Importer state. The "
+                            "frontend keeps this field hidden; editing any "
+                            "imported Builder field safely disables its stale "
+                             "override."
+            }),
+            "reference_video_audio_role": (_H3_PB_REFERENCE_VIDEO_AUDIO_ROLES, {
+                "default": "voice_timbre_reference",
+                "tooltip": "Audio role independent from reference_video_role. "
+                           "Voice timbre enters only clips with structured or "
+                           "explicit foreground speech; ambience, rhythm and "
+                           "copy roles can condition silent clips. off ignores "
+                           "the paired reference_video_audio signal."
             }),
         }, "optional": {
             "external_prompt_input": ("STRING", {
@@ -1155,7 +1290,11 @@ class MultishotAdvancePromptBuilder:
               global_placement="every_shot", speech_policy="auto",
               project_picker="(manual / new project_name)",
               reference_image_role="off", external_prompt_import_hash="",
-              external_prompt_input=None):
+              external_prompt_input=None, prompt_contract="auto",
+               task_mode="auto",
+               reference_video_role="video_structure_reference",
+               external_prompt_import_payload="",
+               reference_video_audio_role="voice_timbre_reference"):
         external_text = _h3_pb_clean_block(external_prompt_input)
         external_fingerprint = _h3_pb_external_fingerprint(external_text)
         if (external_text and external_fingerprint
@@ -1176,8 +1315,11 @@ class MultishotAdvancePromptBuilder:
                     "external_prompt_import_state": [imported_state],
                     "external_prompt_import_hash": [external_fingerprint],
                     "external_prompt_import_message": [
-                        "External prompt imported into editable fields. "
-                        "Review the fields, then Run again to render."
+                        str(imported_state.get(
+                            "external_prompt_import_message") or (
+                                "External prompt imported into editable "
+                                "fields. Review the fields, then Run again "
+                                "to render."))
                     ],
                 },
                 "result": tuple(
@@ -1200,6 +1342,15 @@ class MultishotAdvancePromptBuilder:
             shot_template, _H3_PB_SHOT_TEMPLATES, _H3_PB_OFF)
         reference_image_role = _h3_pb_choice(
             reference_image_role, _H3_PB_REFERENCE_IMAGE_ROLES, "off")
+        prompt_contract = _h3_pb_choice(
+            prompt_contract, _H3_PB_PROMPT_CONTRACTS, "auto")
+        task_mode = _h3_pb_choice(task_mode, _H3_PB_TASK_MODES, "auto")
+        reference_video_role = _h3_pb_choice(
+            reference_video_role, _H3_PB_REFERENCE_VIDEO_ROLES,
+            "video_structure_reference")
+        reference_video_audio_role = _h3_pb_choice(
+            reference_video_audio_role, _H3_PB_REFERENCE_VIDEO_AUDIO_ROLES,
+            "voice_timbre_reference")
 
         project_name = (_h3_pb_one_line(project_name)
                         or "My_MultiShot_Advance_Project")
@@ -1210,38 +1361,134 @@ class MultishotAdvancePromptBuilder:
         reference_images = _h3_pb_clamp_int(reference_images, 0, 16, 1)
         reference_videos = _h3_pb_clamp_int(reference_videos, 0, 4, 0)
         reference_audios = _h3_pb_clamp_int(reference_audios, 0, 4, 0)
-
-        raw_shots = _h3_pb_parse_shots(shot_script)
-        shots = _h3_pb_prepare_shots(shot_script, requested)
-        prompt_prefix, body_preamble, image_groups = _h3_pb_global_block(
-            identity_mode, subject_name, subject_description,
-            secondary_subjects, retention_focus, global_prompt, style_prompt,
-            reference_images, reference_videos, reference_audios,
-            reference_image_groups, speech_policy, style_preset,
-            reference_image_role)
-        effective = [
-            _h3_pb_shot_text(shot, prompt_prefix, body_preamble,
-                             global_placement, idx, identity_mode,
-                             speech_policy, shot_template, camera_preset,
-                             soundscape_prompt, music_prompt,
-                             reference_image_role, reference_images)
-            for idx, shot in enumerate(shots, 1)
-        ]
-        global_text_out = _h3_pb_join_blocks(prompt_prefix, body_preamble)
-        script_out = _h3_pb_script_from_shots(effective)
-        effective_count = len(effective)
-        reference_subjects_out = _h3_pb_reference_subjects_out(image_groups)
-        warnings, suggestions = _h3_pb_lint(
-            raw_shots, effective, requested, subject_description, shot_script,
-            identity_mode, global_placement, style_preset, camera_preset,
-            shot_template, soundscape_prompt, music_prompt, reference_images,
-            reference_videos, reference_audios, reference_image_groups,
-            image_groups, reference_image_role)
+        import_editable_state = {
+            "subject_name": str(subject_name or ""),
+            "identity_mode": identity_mode,
+            "reference_images": int(reference_images),
+            "reference_image_groups": str(reference_image_groups or ""),
+            "reference_image_role": reference_image_role,
+            "reference_videos": int(reference_videos),
+            "reference_audios": int(reference_audios),
+            "global_placement": global_placement,
+            "style_preset": style_preset,
+            "shot_template": shot_template,
+            "camera_preset": camera_preset,
+            "shot_count": int(requested),
+            "speech_policy": speech_policy,
+            "subject_description": str(subject_description or ""),
+            "retention_focus": str(retention_focus or ""),
+            "secondary_subjects": str(secondary_subjects or ""),
+            "global_prompt": str(global_prompt or ""),
+            "style_prompt": str(style_prompt or ""),
+            "soundscape_prompt": str(soundscape_prompt or ""),
+            "music_prompt": str(music_prompt or ""),
+            "shot_script": str(shot_script or ""),
+            "prompt_contract": prompt_contract,
+            "task_mode": task_mode,
+            "reference_video_role": reference_video_role,
+            "reference_video_audio_role": reference_video_audio_role,
+        }
+        imported_payload = _h3_pb_resolve_imported_prompt(
+            external_prompt_import_payload, import_editable_state)
+        if imported_payload is not None:
+            records = imported_payload.get("clips") or []
+            effective = [
+                str(record.get("canonical_text") or record.get("raw_text") or "")
+                for record in records
+            ]
+            raw_shots = [
+                str(record.get("description") or record.get("raw_text") or "")
+                for record in records
+            ]
+            script_out = str(imported_payload.get("script") or "")
+            effective_count = len(effective)
+            imported_contract = str(
+                imported_payload.get("contract") or "unknown")
+            resolved_contract_label = imported_contract
+            image_groups = _h3_pb_image_subjects(
+                reference_image_groups, reference_images)
+            global_text_out = str(
+                imported_payload.get("global_text") or "")
+            warnings = [
+                str(item) for item in imported_payload.get("warnings") or []
+                if str(item).strip()
+            ]
+            suggestions = [
+                "The lossless imported payload remains active while its "
+                "editable Builder fields are unchanged. Editing a field "
+                "switches safely to normal Builder compilation."
+            ]
+        else:
+            raw_shots = _h3_pb_parse_shots(shot_script)
+            shots = _h3_pb_prepare_shots(shot_script, requested)
+            resolved_contract = _h3_pb_resolve_prompt_contract(
+                prompt_contract, shot_template, reference_images,
+                reference_videos, reference_audios)
+            resolved_contract_label = str(resolved_contract.value)
+            style_block = _h3_pb_join_blocks(
+                style_prompt,
+                _h3_pb_preset_text(_H3_PB_STYLE_PRESETS, style_preset))
+            if resolved_contract == _H3PromptContract.FULL_REFERENCE:
+                audio_role = _h3_pb_audio_role(reference_video_audio_role)
+                subject_sections_by_clip = []
+                image_groups = []
+                for shot in shots:
+                    clip_reference_audios = reference_audios
+                    if audio_role == _H3ReferenceRole.VOICE_TIMBRE_REFERENCE:
+                        speech_active = (
+                            False if speech_policy == "force_silent"
+                            else _h3_detect_foreground_speech(shot)[0]
+                        )
+                        clip_reference_audios = (
+                            reference_audios if speech_active else 0)
+                    sections = _h3_pb_full_reference_sections(
+                        subject_name, subject_description, secondary_subjects,
+                        retention_focus, reference_images, reference_videos,
+                        clip_reference_audios, reference_image_groups,
+                        reference_image_role, reference_video_role,
+                        reference_video_audio_role, speech_policy)
+                    subject_sections_by_clip.append(sections[:3])
+                    if not image_groups:
+                        image_groups = sections[3]
+                subject_definitions, summary, retention_analysis = (
+                    subject_sections_by_clip[0])
+                description_preamble = _h3_pb_join_blocks(
+                    global_prompt, style_block)
+                global_text_out = _h3_pb_join_blocks(
+                    subject_definitions, summary, retention_analysis,
+                    description_preamble)
+            else:
+                subject_sections_by_clip = [()] * len(shots)
+                image_groups = _h3_pb_image_subjects(
+                    reference_image_groups, reference_images)
+                description_preamble = _h3_pb_base_preamble(
+                    identity_mode, subject_name, subject_description,
+                    secondary_subjects, global_prompt, style_prompt, style_preset)
+                global_text_out = description_preamble
+            effective = [
+                _h3_pb_compile_clip(
+                    shot, idx, resolved_contract,
+                    subject_sections_by_clip[idx - 1],
+                    description_preamble, global_placement, shot_template,
+                    camera_preset, soundscape_prompt, music_prompt, speech_policy)
+                for idx, shot in enumerate(shots, 1)
+            ]
+            script_out = _h3_pb_script_from_shots(effective)
+            effective_count = len(effective)
+            warnings, suggestions = _h3_pb_lint(
+                raw_shots, effective, requested, subject_description, shot_script,
+                identity_mode, global_placement, style_preset, camera_preset,
+                shot_template, soundscape_prompt, music_prompt, reference_images,
+                reference_videos, reference_audios, reference_image_groups,
+                image_groups, reference_image_role, prompt_contract, task_mode,
+                reference_video_role, resolved_contract_label)
+        reference_subjects_out = _h3_pb_reference_subjects_out(
+            image_groups or [])
         compiled_preview = _h3_pb_compiled_preview(
             effective, warnings, suggestions)
         state = {
             "type": "MULTISHOT_ADVANCE_PROMPT_BUILDER_STATE",
-            "version": 3,
+            "version": 6,
             "project_name": project_name,
             "subject_name": str(subject_name or ""),
             "subject_description": str(subject_description or ""),
@@ -1261,9 +1508,17 @@ class MultishotAdvancePromptBuilder:
             "reference_audios": int(reference_audios),
             "reference_image_groups": str(reference_image_groups or ""),
             "reference_image_role": reference_image_role,
+            "reference_video_role": reference_video_role,
+            "reference_video_audio_role": reference_video_audio_role,
+            "external_prompt_import_payload": (
+                str(external_prompt_import_payload or "")
+                if imported_payload is not None else ""),
             "identity_mode": identity_mode,
             "global_placement": global_placement,
             "speech_policy": speech_policy,
+            "prompt_contract": prompt_contract,
+            "resolved_prompt_contract": resolved_contract_label,
+            "task_mode": task_mode,
             "project_picker": picked_project or "(manual / new project_name)",
             "script_text": script_out,
             "effective_shot_count": int(effective_count),
@@ -1280,18 +1535,27 @@ class MultishotAdvancePromptBuilder:
             "identity mode: %s" % identity_mode,
             "global placement: %s" % global_placement,
             "speech policy: %s" % speech_policy,
+            "prompt contract intent: %s" % prompt_contract,
+            "resolved builder contract: %s" % resolved_contract_label,
+            "base task intent: %s" % task_mode,
             "reference image role: %s" % reference_image_role,
+            "reference video role: %s" % reference_video_role,
+            "reference video audio role: %s" % reference_video_audio_role,
             "style preset: %s" % style_preset,
             "camera preset: %s" % camera_preset,
             "shot template: %s" % shot_template,
-            "shots: %d parsed -> %d effective" % (
+            "clips: %d parsed -> %d effective" % (
                 len(raw_shots), effective_count),
         ]
+        if imported_payload is not None:
+            report_lines.append(
+                "external import format: %s (lossless payload active)"
+                % str(imported_payload.get("format") or "unknown"))
         if repeated:
-            report_lines.append("shot_count repeated last shot %d time(s)"
+            report_lines.append("shot_count repeated last clip %d time(s)"
                                 % repeated)
         if truncated:
-            report_lines.append("shot_count truncated %d shot(s)" % truncated)
+            report_lines.append("shot_count truncated %d clip(s)" % truncated)
         if reference_images or reference_videos or reference_audios:
             report_lines.append(
                 "references named: %d picture(s), %d video(s), %d audio"
@@ -1376,7 +1640,8 @@ try:
                 "error": "missing preset name",
             }, status=400)
 
-        state = _h3_pb_preset_state(body.get("builder_state") or {})
+        state = _h3_pb_preset_state(
+            body.get("builder_state") or {}, _H3_PB_PRESET_VERSION)
         if not state:
             return _h3_web.json_response({
                 "ok": False,
@@ -1445,7 +1710,7 @@ try:
                 "name": data.get("name") or name,
                 "category": data.get("category") or category,
                 "builder_state": _h3_pb_preset_state(
-                    data.get("builder_state") or {}),
+                    data.get("builder_state") or {}, data.get("version")),
             },
         })
 

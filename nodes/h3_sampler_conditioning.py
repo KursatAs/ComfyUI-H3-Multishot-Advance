@@ -2,16 +2,28 @@
 """Conditioning payload construction for the H3 Multishot sampler."""
 
 try:
-    from .h3_prompting import (
-        _compose_ref2va,
-        _parse_ref_groups,
-        _subject_defs,
+    from .h3_prompt_contract import (
+        H3PromptContractError,
+        PromptContract,
+        ReferenceKind,
+        resolve_base_task_mode,
+        validate_reference_transport,
     )
-except Exception:
-    from h3_prompting import (
-        _compose_ref2va,
-        _parse_ref_groups,
-        _subject_defs,
+    from .h3_sampler_prompt_runtime import (
+        h3_compile_effective_prompt,
+        h3_validate_builder_intent,
+    )
+except ImportError:
+    from h3_prompt_contract import (
+        H3PromptContractError,
+        PromptContract,
+        ReferenceKind,
+        resolve_base_task_mode,
+        validate_reference_transport,
+    )
+    from h3_sampler_prompt_runtime import (
+        h3_compile_effective_prompt,
+        h3_validate_builder_intent,
     )
 
 
@@ -41,57 +53,85 @@ def _h3_encode_keyframes(mmh3, video_vae, keyframes, target_width,
 
 def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
                                si, ref_items, ref_blocks, kf_vision,
-                               keyframes, reference_subjects,
+                               keyframes, reference_registry,
+                               reference_subjects,
                                two_pass_upscale, width, height, frame_count,
                                join_anchor_noise, shot_seed, pass1_width=None,
-                               pass1_height=None, speech_active=True):
-    if kf_vision:
-        tokens = clip.tokenize(prompt, images=kf_vision)
-    elif ref_items:
-        n_img = sum(1 for item in ref_items if item["type"] == "image")
-        groups = _parse_ref_groups(reference_subjects, n_img)
-        # KursatAs 2026-08-19: pass per-shot speech state into automatic
-        # subject_definitions so silent shots are not described as speaking.
-        manual_subject_defs = (
-            "subject_definitions:" in str(prompt or "").casefold())
-        subject_parts = _subject_defs(
-            n_img,
-            sum(1 for item in ref_items if item["type"] == "audio"),
-            sum(1 for item in ref_items if item["type"] == "video"),
-            image_subjects=groups, speaking=speech_active,
-            return_parts=True)
-        subject_defs = (
-            "\n".join(subject_parts) if isinstance(subject_parts, tuple)
-            else subject_parts)
-        if subject_parts and subject_defs and not manual_subject_defs:
-            if si == 1:
-                print("[Multishot-Advance] subject_definitions added for %d reference "
-                      "item(s) - the model is now told what the refs ARE and "
-                      "to preserve identity, room, colour and voice timbre"
-                      % len(ref_items), flush=True)
-                print("[Multishot-Advance] Ref2VA sections in guide order: "
-                      "subject_definitions, summary, retention_analysis, "
-                      "detailed_description, non_diegetic_music", flush=True)
-                if groups:
-                    print("[Multishot-Advance] reference_subjects %r -> %d distinct "
-                          "subject(s) across %d picture(s); each is declared "
-                          "its own person instead of all being <Subject 1>"
-                          % (reference_subjects, max(groups), n_img),
-                          flush=True)
-                elif n_img > 1:
-                    print("[Multishot-Advance] %d reference pictures are all declared "
-                          "<Subject 1> (one person). If they show DIFFERENT "
-                          "people, set reference_subjects (e.g. '3,3') or "
-                          "they will blend." % n_img, flush=True)
-            # KursatAs 2026-08-21: automatic Ref2VA text now establishes
-            # KursatAs 2026-08-21: labels before the shot description.
-            prompt = _compose_ref2va(
-                subject_parts[0], subject_parts[1], subject_parts[2], prompt)
-        elif subject_defs and manual_subject_defs and si == 1:
-            print("[Multishot-Advance] prompt already contains subject_definitions - "
-                  "skipping the automatic subject block to avoid duplicate "
-                  "identity/retention instructions.", flush=True)
+                               pass1_height=None, speech_active=True,
+                               prompt_builder_state=None):
+    if len(ref_items) != reference_registry.item_count:
+        raise H3PromptContractError(
+            "runtime_registry_count_mismatch",
+            "Tokenizer reference items and registry bindings must have the same count.",
+        )
+    contract_keyframes = [
+        item for item in keyframes if item.get("reference_role")
+    ]
+    has_first = any(
+        item.get("reference_role") == "concrete_first_frame"
+        for item in contract_keyframes
+    )
+    has_last = any(
+        item.get("reference_role") == "concrete_last_frame"
+        for item in contract_keyframes
+    )
+    base_mode = resolve_base_task_mode(has_first, has_last)
+    effective = h3_compile_effective_prompt(
+        prompt,
+        reference_registry,
+        base_mode=base_mode,
+        duration_seconds=frame_count / 24.0,
+        reference_subjects=reference_subjects,
+        speech_active=speech_active,
+    )
+    h3_validate_builder_intent(
+        effective, prompt_builder_state, reference_registry)
+    prompt = effective.text
+    full_keyframe_count = sum(
+        1 for item in contract_keyframes if item.get("reference_label")
+    )
+    validate_reference_transport(
+        effective.contract,
+        base_image_count=len(kf_vision),
+        full_reference_item_count=len(ref_items),
+        full_reference_picture_count=reference_registry.count(
+            ReferenceKind.PICTURE),
+        keyframe_latent_count=(
+            full_keyframe_count
+            if effective.contract == PromptContract.FULL_REFERENCE
+            else len(kf_vision)
+        ),
+        task_mode=(
+            effective.task_mode
+            if effective.contract == PromptContract.BASE else None
+        ),
+    )
+    mode_text = (
+        effective.task_mode.value if effective.task_mode is not None
+        else " + ".join(reference_registry.task_types())
+    )
+    print(
+        "[Multishot-Advance] effective prompt | clip %d | contract=%s | "
+        "task=%s | registry=%s"
+        % (si + 1, effective.contract.value, mode_text or "none",
+           ", ".join(effective.registry_labels) or "none"),
+        flush=True,
+    )
+    for warning in effective.warnings:
+        print(
+            "[Multishot-Advance] prompt warning %s: %s"
+            % (warning.code, warning.message),
+            flush=True,
+        )
+    print(
+        "[Multishot-Advance] effective prompt text:\n" + prompt,
+        flush=True,
+    )
+
+    if effective.contract == PromptContract.FULL_REFERENCE:
         tokens = clip.tokenize(prompt, minimax_ref_items=ref_items)
+    elif kf_vision:
+        tokens = clip.tokenize(prompt, images=kf_vision)
     else:
         tokens = clip.tokenize(prompt)
 
@@ -102,8 +142,7 @@ def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
         # two-pass pins the SAME pixels on both grids - encoding twice is
         # cheap and exact, where resampling a latent is neither.
         keyframes_hi = (
-            [{"resolved_frame_index": item["resolved_frame_index"],
-              "image": item["image"]} for item in keyframes]
+            [dict(item) for item in keyframes]
             if two_pass_upscale else None)
         cond = node_helpers.conditioning_set_values(cond, {
             "minimax_keyframes": _h3_encode_keyframes(
@@ -120,6 +159,22 @@ def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
                     join_anchor_noise, shot_seed),
                 "minimax_frame_count": frame_count,
             })
+
+    for keyframe in keyframes:
+        if not keyframe.get("reference_label"):
+            continue
+        latent = keyframe.get("latent")
+        if latent is None:
+            raise H3PromptContractError(
+                "missing_full_reference_keyframe_latent",
+                f"{keyframe['reference_label']} has no encoded keyframe latent.",
+            )
+        ref_blocks.append({
+            "kind": "image",
+            "latent_h": int(latent.shape[-2]),
+            "latent_w": int(latent.shape[-1]),
+            "latent": latent,
+        })
 
     if ref_blocks:
         cond = node_helpers.conditioning_set_values(

@@ -513,11 +513,11 @@ def h3_memory_sampler_input_types():
                        "is ~50 reference frames riding every sampling "
                        "step after the model's 2 fps subsample."}),
         "reference_video_audio": ("AUDIO", {
-            "tooltip": "Optional soundtrack for reference_video. H3 pairs "
-                       "video references with an audio reference, so if you "
-                       "leave this empty silence is generated to match. "
-                       "Supply the clip's real audio when you want its "
-                       "voice timbre referenced too."}),
+            "tooltip": "Optional real soundtrack signal for reference_video. "
+                       "No <Audio N> marker is created when this socket is "
+                       "empty. Its audio role is independent from the visual "
+                       "video role and is selected in Prompt Builder; voice "
+                       "timbre enters only speech-active clips."}),
         # APPENDED LAST (saved-graph widget order).
         "low_ram_master": ("BOOLEAN", {
             "default": False,
@@ -555,6 +555,18 @@ def h3_memory_sampler_input_types():
                        "When connected, shot-cache prefixes are read/written "
                        "under the project folder and only the safe unchanged "
                        "prefix reported by the project can be restored."}),
+        "first_frame": ("IMAGE", {
+            "tooltip": "Concrete first frame for the FIRST target clip. "
+                       "This is a real I2VA/FL2VA keyframe: it enters both "
+                       "the vision-token path and frame-0 latent conditioning. "
+                       "Unlike start_image, it fixes the opening composition. "
+                       "In continuity=first_frame, later clips use the previous "
+                       "generated tail as their concrete first frame."}),
+        "last_frame": ("IMAGE", {
+            "tooltip": "Concrete final frame for the LAST target clip. "
+                       "This is a real L2VA/FL2VA keyframe and fixes the final "
+                       "composition. For every per-clip boundary, use "
+                       "continuity=flf_chain with exactly N+1 keyframe_images."}),
     },
         # hidden inputs are not widgets, so saved workflows are unaffected
         "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"}}

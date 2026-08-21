@@ -161,14 +161,23 @@ except Exception:
 
 try:
     from .h3_sampler_refs import (
+        h3_bind_full_reference_keyframes,
         h3_build_shot_keyframes,
         h3_build_shot_refs,
+        h3_validate_keyframe_inputs,
     )
-except Exception:
+except ImportError:
     from h3_sampler_refs import (
+        h3_bind_full_reference_keyframes,
         h3_build_shot_keyframes,
         h3_build_shot_refs,
+        h3_validate_keyframe_inputs,
     )
+
+try:
+    from .h3_prompt_contract import PromptContract, parse_prompt
+except ImportError:
+    from h3_prompt_contract import PromptContract, parse_prompt
 
 try:
     from .h3_sampler_conditioning import h3_build_shot_conditioning
@@ -179,15 +188,9 @@ except Exception:
 # Silent shots keep visual references but must not receive old voice/audio refs
 # that can make H3 invent random-language dialogue.
 try:
-    from .h3_speech_guard import (
-        h3_apply_no_speech_guard,
-        h3_detect_foreground_speech,
-    )
+    from .h3_speech_guard import h3_detect_foreground_speech
 except Exception:
-    from h3_speech_guard import (
-        h3_apply_no_speech_guard,
-        h3_detect_foreground_speech,
-    )
+    from h3_speech_guard import h3_detect_foreground_speech
 
 try:
     from .h3_sampler_runtime import (
@@ -445,7 +448,8 @@ class MultishotAdvanceSampler:
             pin_renorm=False, reference_subjects="",
             reference_video=None, reference_video_audio=None,
             low_ram_master=False, audio_pin_frames=0, shot_cache="use_cache",
-            project=None, prompt=None, extra_pnginfo=None):
+            project=None, first_frame=None, last_frame=None,
+            prompt=None, extra_pnginfo=None):
         # Keep the hidden PROMPT before anything can shadow it: the shot loop
         # rebinds `prompt` to this shot's conditioning TEXT, so by finalize()
         # the API graph is gone and the streamed master was tagged with the
@@ -475,6 +479,8 @@ class MultishotAdvanceSampler:
         import comfy.model_management as _mm
 
         shots, n = h3_prepare_shots(script, shot_count, _parse_script)
+        h3_validate_keyframe_inputs(
+            continuity, n, keyframe_images, first_frame, last_frame)
         steps, sigmas, sampler = h3_prepare_sigmas_and_sampler(
             model, scheduler, steps, sigmas, sampler_name, ncs)
 
@@ -498,7 +504,11 @@ class MultishotAdvanceSampler:
 
         _ref_rows_expected = h3_reference_rows_expected(
             n, cap, reference_images, reference_video, voice_ref, start_image,
-            self_anchor_voice)
+            self_anchor_voice,
+            full_reference_prompt=any(
+                parse_prompt(item).contract == PromptContract.FULL_REFERENCE
+                for item in shots),
+        )
         _, _is_fl, _ = h3_report_checkpoint_setup(
             model, continuity, _ref_rows_expected, start_image)
 
@@ -554,6 +564,17 @@ class MultishotAdvanceSampler:
         # the last unchanged --- prompt and starts rendering at the first
         # changed shot, so prompt edits near the end do not re-pay shot 1..N.
         _project_active = h3_advance_project_active(project)
+        _prompt_builder_state = (
+            project.get("prompt_builder_state")
+            if _project_active and isinstance(
+                project.get("prompt_builder_state"), dict)
+            else None
+        )
+        _reference_video_audio_role = (
+            _prompt_builder_state.get(
+                "reference_video_audio_role", "voice_timbre_reference")
+            if _prompt_builder_state else "voice_timbre_reference"
+        )
         _project_cache_dir = project.get("cache_dir") if _project_active else None
         _project_safe_prefix = (
             project.get("safe_prefix_shots") if _project_active else None)
@@ -609,10 +630,12 @@ class MultishotAdvanceSampler:
                         model=model, clip=clip, video_vae=video_vae,
                         audio_vae=audio_vae, start_image=start_image,
                         keyframe_images=keyframe_images,
+                        first_frame=first_frame, last_frame=last_frame,
                         reference_images=reference_images,
                         guide_audio=guide_audio, voice_ref=voice_ref,
                         reference_video=reference_video,
                         reference_video_audio=reference_video_audio,
+                        reference_video_audio_role=_reference_video_audio_role,
                         project=project if _project_active else None)
                     _cache.configure(_base_obj)
                     if _project_active:
@@ -644,9 +667,11 @@ class MultishotAdvanceSampler:
             # speech is explicitly requested. Defaulting to silent is deliberate
             # because the failure mode is invented speech when the prompt only
             # asked for action/ambience.
-            speech_active, speech_reason = h3_detect_foreground_speech(prompt)
-            if not speech_active:
-                prompt = h3_apply_no_speech_guard(prompt)
+            if (_prompt_builder_state
+                    and _prompt_builder_state.get("speech_policy") == "force_silent"):
+                speech_active, speech_reason = False, "builder force_silent"
+            else:
+                speech_active, speech_reason = h3_detect_foreground_speech(prompt)
             # KursatAs 2026-08-17: short per-clip toast confirms the
             # browser notification bridge is alive without requiring an error.
             _h3_info(f"Clip {si + 1}/{n} running",
@@ -661,16 +686,29 @@ class MultishotAdvanceSampler:
             else:
                 latent, frame_count = mmh3._empty_av_latent(width, height,
                                                             frames_per_shot)
-            ref_items, ref_blocks = h3_build_shot_refs(
+            ref_items, ref_blocks, reference_registry = h3_build_shot_refs(
                 mmh3, video_vae, audio_vae, si, width, height,
                 anchor_frames, start_image, ref_image_items, ref_image_blocks,
                 voice_block, reference_video, reference_video_audio,
-                continuity, bank, speech_active=speech_active)
-            prompt, kf_vision, keyframes = h3_build_shot_keyframes(
-                mmh3, si, prompt, continuity, keyframe_images,
-                state.last_tail,
+                continuity, bank, speech_active=speech_active,
+                reference_image_role=(
+                    _prompt_builder_state.get("reference_image_role", "off")
+                    if _prompt_builder_state else "off"),
+                reference_video_role=(
+                    _prompt_builder_state.get(
+                        "reference_video_role", "video_structure_reference")
+                    if _prompt_builder_state else "video_structure_reference"),
+                reference_video_audio_role=_reference_video_audio_role)
+            kf_vision, keyframes = h3_build_shot_keyframes(
+                mmh3, si, continuity, keyframe_images,
+                first_frame, last_frame, n, state.last_tail,
                 width, height, frame_count, frames_per_shot, _TAIL_K,
                 handoff_depth, end_anchor, state.house_frame, state.dbg_pins)
+            source_contract = parse_prompt(prompt).contract
+            if ref_items or source_contract == PromptContract.FULL_REFERENCE:
+                h3_bind_full_reference_keyframes(
+                    ref_items, reference_registry, keyframes)
+                kf_vision = []
 
             print("[Multishot-Advance] shot %d/%d (%df @ %dx%d) | bank %s%s | "
                   "speech %s (%s)"
@@ -685,10 +723,12 @@ class MultishotAdvanceSampler:
             prompt, cond, cond_hi = h3_build_shot_conditioning(
                 clip, node_helpers, mmh3, video_vae, prompt, si,
                 ref_items, ref_blocks, kf_vision, keyframes,
-                reference_subjects, two_pass_upscale, width, height,
+                reference_registry, reference_subjects,
+                two_pass_upscale, width, height,
                 frame_count, join_anchor_noise, shot_seed,
                 pass1_width=_tp_w1, pass1_height=_tp_h1,
-                speech_active=speech_active)
+                speech_active=speech_active,
+                prompt_builder_state=_prompt_builder_state)
 
             # context_pin: reuse the Motion-Context node as a library via
             # the registry - OUR features (bank, colour levels, join fx)

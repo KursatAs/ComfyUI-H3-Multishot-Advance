@@ -5,6 +5,31 @@ import hashlib as _hashlib
 import json as _json
 import re as _re
 
+try:
+    from .h3_prompt_contract import (
+        BASE_SECTION_ORDER as _H3_BASE_SECTION_ORDER,
+        FULL_REFERENCE_SECTION_ORDER as _H3_FULL_SECTION_ORDER,
+        BaseTaskMode as _H3BaseTaskMode,
+        H3PromptContractError as _H3PromptContractError,
+        PromptContract as _H3PromptContract,
+        PromptIssueLevel as _H3PromptIssueLevel,
+        compile_base_prompt as _h3_compile_base_prompt,
+        compile_full_reference_prompt as _h3_compile_full_reference_prompt,
+        parse_prompt as _h3_parse_prompt,
+    )
+except ImportError:
+    from h3_prompt_contract import (
+        BASE_SECTION_ORDER as _H3_BASE_SECTION_ORDER,
+        FULL_REFERENCE_SECTION_ORDER as _H3_FULL_SECTION_ORDER,
+        BaseTaskMode as _H3BaseTaskMode,
+        H3PromptContractError as _H3PromptContractError,
+        PromptContract as _H3PromptContract,
+        PromptIssueLevel as _H3PromptIssueLevel,
+        compile_base_prompt as _h3_compile_base_prompt,
+        compile_full_reference_prompt as _h3_compile_full_reference_prompt,
+        parse_prompt as _h3_parse_prompt,
+    )
+
 
 _H3_PB_OFF = "Off"
 
@@ -77,7 +102,35 @@ def _h3_pb_script_from_shots(shots):
         _h3_pb_clean_block(shot) for shot in shots)
 
 
-_H3_PB_EXTERNAL_IMPORT_REVISION = "4"
+_H3_PB_EXTERNAL_IMPORT_REVISION = "6"
+_H3_PB_EXTERNAL_PAYLOAD_SCHEMA = "h3_prompt_import_payload"
+_H3_PB_EXTERNAL_SNAPSHOT_FIELDS = (
+    "subject_name",
+    "identity_mode",
+    "reference_images",
+    "reference_image_groups",
+    "reference_image_role",
+    "reference_videos",
+    "reference_audios",
+    "global_placement",
+    "style_preset",
+    "shot_template",
+    "camera_preset",
+    "shot_count",
+    "speech_policy",
+    "subject_description",
+    "retention_focus",
+    "secondary_subjects",
+    "global_prompt",
+    "style_prompt",
+    "soundscape_prompt",
+    "music_prompt",
+    "shot_script",
+    "prompt_contract",
+    "task_mode",
+    "reference_video_role",
+    "reference_video_audio_role",
+)
 _H3_PB_EXTERNAL_PICTURE_RE = _re.compile(
     r"<\s*Picture\s+(\d+)\s*>", _re.IGNORECASE)
 _H3_PB_EXTERNAL_VIDEO_RE = _re.compile(
@@ -478,11 +531,15 @@ def _h3_pb_external_reference_role(text, reference_images):
         return "off"
     lowered = str(text or "").lower()
     first_frame = bool(_re.search(r"\bfirst[- ]frame\b", lowered))
+    last_frame = bool(_re.search(
+        r"\b(?:last|final)[- ]frame\b", lowered))
     identity = bool(_H3_PB_EXTERNAL_REFERENCE_RE.search(lowered))
     if first_frame and identity:
         return "identity + first_frame_anchor"
     if first_frame:
         return "first_frame_anchor"
+    if last_frame:
+        return "last_frame_anchor"
     if _re.search(r"\b(storyboard|composition\s+reference)\b", lowered):
         return "storyboard_reference"
     if identity:
@@ -490,11 +547,244 @@ def _h3_pb_external_reference_role(text, reference_images):
     return "off"
 
 
-def _h3_pb_import_external_prompt(text):
-    # KursatAs 2026-08-21: external prompts are decomposed into editable
-    # Prompt Builder fields. This is formatting/classification only; source
-    # content is neither filtered nor silently rewritten for policy reasons.
+def _h3_pb_external_video_role(text, reference_videos):
+    if reference_videos <= 0:
+        return "video_structure_reference"
+    lowered = str(text or "").lower()
+    if _re.search(
+            r"\bvideo\s+continuation\b|\b(?:timeline|video)\s+is\s+being\s+"
+            r"continued\b|\bsource\s+video\b[^.\n]{0,120}\bcontinu",
+            lowered):
+        return "video_continuation_source"
+    if _re.search(
+            r"\bvideo\s+editing\b|\bsource\s+video\b[^.\n]{0,120}\bedit",
+            lowered):
+        return "video_edit_source"
+    if _re.search(
+            r"\bappearance\s+reference\b|\bvisual\s+appearance\b",
+            lowered):
+        return "appearance_reference"
+    return "video_structure_reference"
+
+
+def _h3_pb_external_audio_role(text, reference_audios):
+    if reference_audios <= 0:
+        return "voice_timbre_reference"
+    lowered = str(text or "").lower()
+    if _re.search(r"\bfully_copy\b|\bfully\s+reused\b", lowered):
+        return "audio_full_copy"
+    if _re.search(r"\bpartially_copy\b|\bpartially\s+reused\b", lowered):
+        return "audio_partial_copy"
+    if _re.search(r"\b(?:timing|rhythm|rhythmic)\b", lowered):
+        return "rhythm_reference"
+    if _re.search(r"\b(?:environmental|spatial)\s+ambience\b", lowered):
+        return "ambience_reference"
+    return "voice_timbre_reference"
+
+
+def _h3_pb_external_split_clips(text):
     source = _h3_pb_clean_block(text)
+    if not source:
+        return []
+    if source.startswith("{") or source.startswith("["):
+        try:
+            data = _json.loads(source)
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            prompts = data.get("prompts")
+            if isinstance(prompts, list):
+                clips = [_h3_pb_clean_block(item) for item in prompts]
+                return [item for item in clips if item]
+        elif isinstance(data, list):
+            clips = [_h3_pb_clean_block(item) for item in data]
+            return [item for item in clips if item]
+    clips = [
+        _h3_pb_clean_block(item)
+        for item in _re.split(r"(?m)^---\s*$", source)
+    ]
+    return [item for item in clips if item] or [source]
+
+
+def _h3_pb_external_snapshot(state):
+    values = {
+        key: state.get(key)
+        for key in _H3_PB_EXTERNAL_SNAPSHOT_FIELDS
+    }
+    encoded = _json.dumps(
+        values, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), default=str).encode(
+            "utf-8", errors="replace")
+    return _hashlib.sha256(encoded).hexdigest()
+
+
+def _h3_pb_external_parser_errors(parsed):
+    allowed = {
+        "legacy_section_in_final_prompt",
+        "text_outside_sections",
+    }
+    if (parsed.contract == _H3PromptContract.UNKNOWN
+            and parsed.legacy_sections and not parsed.sections):
+        allowed.add("unknown_prompt_contract")
+    return [
+        issue for issue in parsed.issues
+        if issue.level == _H3PromptIssueLevel.ERROR
+        and issue.code not in allowed
+    ]
+
+
+def _h3_pb_external_base_description(description, imported_context):
+    body = _h3_pb_clean_block(description)
+    context = _h3_pb_clean_block(imported_context)
+    shot_match = _re.search(r"\[\s*Shot\s*1\s*]", body, _re.IGNORECASE)
+    if shot_match:
+        tail = body[shot_match.end():].strip()
+        merged = _h3_pb_join_blocks(context, tail)
+        return body[:shot_match.end()] + ((" " + merged) if merged else "")
+    merged = _h3_pb_join_blocks(context, body) or "N/A"
+    return "[Shot 1] " + merged
+
+
+def _h3_pb_external_parsed_clip(raw_text):
+    parsed = _h3_parse_prompt(raw_text)
+    parser_errors = _h3_pb_external_parser_errors(parsed)
+    legacy_text = _h3_pb_join_blocks(
+        parsed.preamble, *parsed.legacy_sections.values())
+    try:
+        if parsed.contract == _H3PromptContract.BASE and not parser_errors:
+            sections = parsed.sections
+            if tuple(sections) != _H3_BASE_SECTION_ORDER:
+                return None
+            description = _h3_pb_external_base_description(
+                sections.get("integrated_multimodal_description", ""),
+                legacy_text)
+            soundscape = sections.get("overall_soundscape", "")
+            music = sections.get("non_diegetic_music", "")
+            task_mode = parsed.task_mode or _H3BaseTaskMode.T2VA
+            duration = (parsed.alignment.duration_seconds
+                        if parsed.alignment else None)
+            canonical = _h3_compile_base_prompt(
+                task_mode, description, soundscape, music,
+                duration_seconds=duration,
+                complete_silence=soundscape.strip().casefold() == "n/a")
+            alignment = None
+            if parsed.alignment is not None:
+                alignment = {
+                    "mode": parsed.alignment.mode.value,
+                    "text": parsed.alignment.text,
+                    "duration_seconds": parsed.alignment.duration_seconds,
+                    "final_shot": parsed.alignment.final_shot,
+                }
+            return {
+                "raw_text": raw_text,
+                "canonical_text": canonical,
+                "contract": parsed.contract.value,
+                "task_mode": task_mode.value,
+                "alignment": alignment,
+                "sections": dict(sections),
+                "legacy_sections": dict(parsed.legacy_sections),
+                "preamble": parsed.preamble,
+                "description": description,
+                "soundscape": soundscape,
+                "music": music,
+                "warnings": ([
+                    "legacy global_context content was moved into the base "
+                    "description without preserving the legacy header."
+                ] if parsed.legacy_sections else []),
+            }
+        if (parsed.contract == _H3PromptContract.FULL_REFERENCE
+                and not parser_errors):
+            sections = parsed.sections
+            if tuple(sections) != _H3_FULL_SECTION_ORDER:
+                return None
+            description = _h3_pb_join_blocks(
+                legacy_text, sections.get("detailed_description", ""))
+            soundscape = sections.get("overall_soundscape", "")
+            music = sections.get("non_diegetic_music", "")
+            canonical = _h3_compile_full_reference_prompt(
+                sections.get("subject_definitions", ""),
+                sections.get("summary", ""),
+                sections.get("retention_analysis", ""),
+                description,
+                soundscape,
+                music,
+                complete_silence=soundscape.strip().casefold() == "n/a")
+            return {
+                "raw_text": raw_text,
+                "canonical_text": canonical,
+                "contract": parsed.contract.value,
+                "task_mode": None,
+                "alignment": None,
+                "sections": dict(sections),
+                "legacy_sections": dict(parsed.legacy_sections),
+                "preamble": parsed.preamble,
+                "description": description,
+                "soundscape": soundscape,
+                "music": music,
+                "warnings": ([
+                    "legacy global_context content was moved into "
+                    "detailed_description without preserving the legacy header."
+                ] if parsed.legacy_sections else []),
+            }
+        if (parsed.contract == _H3PromptContract.UNKNOWN
+                and parsed.legacy_sections and not parsed.sections
+                and not parser_errors):
+            description = _h3_pb_external_base_description("", legacy_text)
+            canonical = _h3_compile_base_prompt(
+                _H3BaseTaskMode.T2VA, description, "N/A", "N/A",
+                complete_silence=True)
+            return {
+                "raw_text": raw_text,
+                "canonical_text": canonical,
+                "contract": _H3PromptContract.BASE.value,
+                "task_mode": _H3BaseTaskMode.T2VA.value,
+                "alignment": None,
+                "sections": {
+                    "integrated_multimodal_description": description,
+                    "overall_soundscape": "N/A",
+                    "non_diegetic_music": "N/A",
+                },
+                "legacy_sections": dict(parsed.legacy_sections),
+                "preamble": parsed.preamble,
+                "description": description,
+                "soundscape": "N/A",
+                "music": "N/A",
+                "warnings": [
+                    "legacy global_context content was migrated into a base "
+                    "description; the legacy header was removed."
+                ],
+            }
+    except _H3PromptContractError:
+        return None
+    return None
+
+
+def _h3_pb_external_common_value(records, key, fallback=""):
+    values = [record.get(key, fallback) for record in records]
+    if values and all(value == values[0] for value in values):
+        return values[0]
+    return values[0] if values else fallback
+
+
+def _h3_pb_import_external_prompt(text):
+    raw_source = str(text or "")
+    source = _h3_pb_clean_block(raw_source)
+    source_clips = _h3_pb_external_split_clips(source)
+    parsed_records = [
+        _h3_pb_external_parsed_clip(clip)
+        for clip in source_clips
+    ]
+    known_records = [record for record in parsed_records if record is not None]
+    contracts = {
+        str(record.get("contract") or "")
+        for record in known_records
+    }
+    known_format = (
+        bool(source_clips)
+        and len(known_records) == len(source_clips)
+        and len(contracts) == 1
+    )
+
     reference_images = _h3_pb_external_max_reference(
         _H3_PB_EXTERNAL_PICTURE_RE, source)
     reference_videos = _h3_pb_external_max_reference(
@@ -504,116 +794,173 @@ def _h3_pb_import_external_prompt(text):
     subject_count = _h3_pb_external_subject_count(source)
     picture_map = _h3_pb_external_picture_subject_map(source)
     subject_noun = _h3_pb_external_subject_noun(source)
-
-    global_parts = []
-    style_parts = []
-    sound_parts = []
-    music_parts = []
-    shot_blocks = []
-
-    structured = _h3_pb_external_structured_sections(source)
-    if structured and structured["shots"]:
-        # The leading integrated description is shared sequence context. Each
-        # explicit [Shot N] body remains intact instead of being reclassified
-        # sentence by sentence, so shot-local lighting/action cannot migrate
-        # into another Prompt Builder field.
-        overview = _h3_pb_external_tag_section(
-            structured["description"], subject_count, drop_references=True)
-        if overview:
-            global_parts.append(overview)
-        for _shot_number, shot_text in structured["shots"]:
-            tagged_shot = _h3_pb_external_tag_section(
-                shot_text, subject_count, drop_references=True)
-            if tagged_shot:
-                shot_blocks.append(tagged_shot)
-        soundscape = _h3_pb_external_tag_section(
-            structured["soundscape"], subject_count)
-        music = _h3_pb_external_tag_section(
-            structured["music"], subject_count)
-        if soundscape:
-            sound_parts.append(soundscape)
-        if music:
-            music_parts.append(music)
-    else:
-        natural_source = (structured["description"]
-                          if structured else source)
-        for source_shot in _h3_pb_external_source_shots(natural_source):
-            current_shot = []
-            fallback_parts = []
-            for sentence in _h3_pb_external_sentences(source_shot):
-                kind = _h3_pb_external_sentence_kind(sentence)
-                if kind == "reference":
-                    continue
-                tagged = _h3_pb_external_subject_tags(
-                    sentence, subject_count)
-                _h3_pb_external_append_unique(fallback_parts, tagged)
-                if kind == "global":
-                    _h3_pb_external_append_unique(global_parts, tagged)
-                elif kind == "style":
-                    _h3_pb_external_append_unique(style_parts, tagged)
-                elif kind == "sound":
-                    _h3_pb_external_append_unique(sound_parts, tagged)
-                elif kind == "music":
-                    _h3_pb_external_append_unique(music_parts, tagged)
-                elif kind == "shot":
-                    _h3_pb_external_append_unique(current_shot, tagged)
-            if not current_shot:
-                current_shot = fallback_parts
-            shot_text = _h3_pb_clean_block(" ".join(current_shot))
-            if shot_text:
-                shot_blocks.append(shot_text)
-
-        if structured:
-            soundscape = _h3_pb_external_tag_section(
-                structured["soundscape"], subject_count)
-            music = _h3_pb_external_tag_section(
-                structured["music"], subject_count)
-            if soundscape:
-                sound_parts = [soundscape]
-            if music:
-                music_parts = [music]
-
-    if not shot_blocks:
-        fallback = (structured["description"] if structured else source)
-        shot_blocks = [_h3_pb_external_tag_section(fallback, subject_count)]
-
+    subject_description, retention_focus = _h3_pb_external_identity_defaults(
+        subject_noun, reference_images)
     if reference_images:
         subject_name = "the %s in Picture 1" % subject_noun
     elif subject_noun != "subject":
         subject_name = "the main %s" % subject_noun
     else:
         subject_name = "the main subject"
-    subject_description, retention_focus = _h3_pb_external_identity_defaults(
-        subject_noun, reference_images)
 
+    warnings = []
+    if known_format:
+        contract = next(iter(contracts))
+        records = known_records
+        canonical_clips = [record["canonical_text"] for record in records]
+        script = _h3_pb_script_from_shots(canonical_clips)
+        shot_script = _h3_pb_script_from_shots(
+            [record["description"] for record in records])
+        soundscape = _h3_pb_external_common_value(
+            records, "soundscape", "")
+        music = _h3_pb_external_common_value(records, "music", "")
+        if any(record.get("soundscape", "") != soundscape
+               for record in records[1:]):
+            warnings.append(
+                "Per-clip soundscape values differ and remain losslessly "
+                "preserved in the structured import payload.")
+        if any(record.get("music", "") != music
+               for record in records[1:]):
+            warnings.append(
+                "Per-clip music values differ and remain losslessly preserved "
+                "in the structured import payload.")
+        for record in records:
+            warnings.extend(record.get("warnings") or [])
+        if contract == _H3PromptContract.BASE.value:
+            task_modes = [record.get("task_mode") for record in records]
+            task_mode = (task_modes[0]
+                         if task_modes and all(
+                             item == task_modes[0] for item in task_modes)
+                         else "auto")
+            identity_mode = "off"
+            shot_template = "H3 base sections"
+            global_text = ""
+        else:
+            task_mode = "auto"
+            identity_mode = "subject_definitions + retention_analysis"
+            shot_template = "H3 reference sections"
+            first_sections_value = records[0].get("sections")
+            first_sections = (
+                first_sections_value
+                if isinstance(first_sections_value, dict) else {})
+            global_text = _h3_pb_join_blocks(
+                first_sections.get("subject_definitions", ""),
+                first_sections.get("summary", ""),
+                first_sections.get("retention_analysis", ""))
+    else:
+        contract = _H3PromptContract.UNKNOWN.value
+        records = [
+            {
+                "raw_text": clip,
+                "canonical_text": clip,
+                "contract": _H3PromptContract.UNKNOWN.value,
+                "task_mode": None,
+                "alignment": None,
+                "sections": {},
+                "legacy_sections": {},
+                "preamble": clip,
+                "description": clip,
+                "soundscape": "",
+                "music": "",
+                "warnings": [],
+            }
+            for clip in source_clips
+        ]
+        script = raw_source
+        shot_script = raw_source
+        soundscape = ""
+        music = ""
+        task_mode = "auto"
+        identity_mode = "off"
+        shot_template = _H3_PB_OFF
+        global_text = ""
+        warnings.append(
+            "Unknown or structurally invalid prompt format was preserved "
+            "verbatim. No destructive field rewrite was applied.")
+
+    reference_image_role = _h3_pb_external_reference_role(
+        source, reference_images)
+    if (known_format and contract == _H3PromptContract.FULL_REFERENCE.value
+            and reference_images > 0 and reference_image_role == "off"):
+        reference_image_role = "identity_reference"
     state = {
         "subject_name": subject_name,
         "subject_description": subject_description,
         "retention_focus": retention_focus,
-        "identity_mode": "subject_definitions + retention_analysis",
+        "identity_mode": identity_mode,
         "reference_images": reference_images,
         "reference_image_groups": _h3_pb_external_reference_groups(
             picture_map, reference_images),
-        "reference_image_role": _h3_pb_external_reference_role(
-            source, reference_images),
+        "reference_image_role": reference_image_role,
         "reference_videos": reference_videos,
         "reference_audios": reference_audios,
         "global_placement": "every_shot",
         "style_preset": _H3_PB_OFF,
-        "shot_template": ("H3 base sections"
-                          if structured else _H3_PB_OFF),
+        "shot_template": shot_template,
         "camera_preset": _H3_PB_OFF,
-        "shot_count": len(shot_blocks),
+        "shot_count": len(source_clips),
         "speech_policy": "auto",
         "secondary_subjects": _h3_pb_external_secondary_subjects(
             source, subject_count, picture_map),
-        "global_prompt": "\n\n".join(global_parts),
-        "style_prompt": "\n\n".join(style_parts),
-        "soundscape_prompt": "\n\n".join(sound_parts),
-        "music_prompt": "\n\n".join(music_parts),
-        "shot_script": _h3_pb_script_from_shots(shot_blocks),
+        "global_prompt": "",
+        "style_prompt": "",
+        "soundscape_prompt": soundscape,
+        "music_prompt": music,
+        "shot_script": shot_script,
+        "prompt_contract": (contract if known_format else "auto"),
+        "task_mode": task_mode,
+        "reference_video_role": _h3_pb_external_video_role(
+            source, reference_videos),
+        "reference_video_audio_role": _h3_pb_external_audio_role(
+            source, reference_audios),
     }
+    deduplicated_warnings = []
+    for warning in warnings:
+        if warning and warning not in deduplicated_warnings:
+            deduplicated_warnings.append(warning)
+    payload = {
+        "schema": _H3_PB_EXTERNAL_PAYLOAD_SCHEMA,
+        "revision": _H3_PB_EXTERNAL_IMPORT_REVISION,
+        "format": (contract if known_format else "unknown_raw"),
+        "contract": contract,
+        "clips": records,
+        "script": script,
+        "global_text": global_text,
+        "warnings": deduplicated_warnings,
+        "editable_snapshot": _h3_pb_external_snapshot(state),
+    }
+    state["external_prompt_import_payload"] = _json.dumps(
+        payload, ensure_ascii=False,
+        separators=(",", ":"), default=str)
+    state["external_prompt_import_message"] = (
+        " ".join(deduplicated_warnings)
+        if deduplicated_warnings
+        else "External prompt parsed into a lossless structured Builder state."
+    )
     return state
+
+
+def _h3_pb_resolve_external_prompt_payload(payload_text, current_state):
+    try:
+        payload = _json.loads(str(payload_text or ""))
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("schema") != _H3_PB_EXTERNAL_PAYLOAD_SCHEMA:
+        return None
+    if str(payload.get("revision") or "") != _H3_PB_EXTERNAL_IMPORT_REVISION:
+        return None
+    if payload.get("editable_snapshot") != _h3_pb_external_snapshot(
+            current_state if isinstance(current_state, dict) else {}):
+        return None
+    clips = payload.get("clips")
+    script = payload.get("script")
+    if not isinstance(clips, list) or not isinstance(script, str):
+        return None
+    if not all(isinstance(item, dict) for item in clips):
+        return None
+    return payload
 
 
 def external_prompt_fingerprint(text):
@@ -626,4 +973,13 @@ def import_external_prompt(text):
     return _h3_pb_import_external_prompt(text)
 
 
-__all__ = ["external_prompt_fingerprint", "import_external_prompt"]
+def resolve_imported_prompt(payload_text, current_state):
+    """Restore a lossless import while its editable Builder fields match."""
+    return _h3_pb_resolve_external_prompt_payload(payload_text, current_state)
+
+
+__all__ = [
+    "external_prompt_fingerprint",
+    "import_external_prompt",
+    "resolve_imported_prompt",
+]

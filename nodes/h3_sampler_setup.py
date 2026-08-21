@@ -131,7 +131,8 @@ def _has_batch(x):
 
 
 def h3_reference_rows_expected(n, cap, reference_images, reference_video,
-                               voice_ref, start_image, self_anchor_voice):
+                               voice_ref, start_image, self_anchor_voice,
+                               full_reference_prompt=False):
     # KursatAs 2026-08-17: checkpoint warnings must follow real ref-row
     # sources, not only the memory_frames widget.
     return (
@@ -141,6 +142,7 @@ def h3_reference_rows_expected(n, cap, reference_images, reference_video,
         or voice_ref is not None
         or start_image is not None
         or (self_anchor_voice and n > 1)
+        or bool(full_reference_prompt)
     )
 
 
