@@ -56,6 +56,9 @@ class ShotStreamAssembler:
         # mkdtemp, not a pid-named dir: two runs in one comfy process share a
         # pid, and the second overwrote the first's temps (measured).
         import tempfile
+        # Resolve the optional streaming dependency before any shot renders so
+        # callers can fall back to the normal RAM assembly path safely.
+        self.ffmpeg = _ffmpeg()
         os.makedirs(out_dir, exist_ok=True)
         out_dir = tempfile.mkdtemp(prefix="stage_", dir=out_dir)
         self.dir = out_dir
@@ -87,7 +90,7 @@ class ShotStreamAssembler:
         import torch
         t, h, w, _ = imgs.shape
         path = os.path.join(self.dir, "shot_%03d.mkv" % len(self.shots))
-        cmd = [_ffmpeg(), "-y", "-v", "error",
+        cmd = [self.ffmpeg, "-y", "-v", "error",
                "-f", "rawvideo", "-pix_fmt", "rgb24",
                "-s", "%dx%d" % (w, h), "-r", "%.6f" % self.fps,
                "-i", "-",

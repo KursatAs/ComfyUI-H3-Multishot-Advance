@@ -11,6 +11,7 @@ from nodes.h3_prompt_contract import (
     ReferenceRegistry,
     ReferenceRole,
     parse_prompt,
+    shot_declarations,
 )
 from nodes.h3_sampler_prompt_runtime import (
     h3_compile_effective_prompt,
@@ -29,6 +30,42 @@ def identity_registry():
 
 
 class RuntimeBasePromptTests(unittest.TestCase):
+    def test_seconds_and_short_timecodes_become_canonical_at_runtime(self):
+        source = (
+            "[Shot 1] At 0s, She is walking. "
+            "[Shot 2] At 0:05.5, Cut to a wide view."
+        )
+        effective = h3_compile_effective_prompt(
+            source,
+            ReferenceRegistry(),
+            base_mode=BaseTaskMode.T2VA,
+            duration_seconds=10.0,
+            speech_active=True,
+        )
+        description = parse_prompt(effective.text).sections[
+            "integrated_multimodal_description"]
+        self.assertTrue(description.startswith("[Shot 1] She is walking."))
+        self.assertIn("[Shot 2] At 00:05.500,", description)
+
+    def test_range_headers_become_canonical_runtime_shots(self):
+        source = (
+            "[Shot 1 – 00:00.000 to 00:05.000] She is walking. "
+            "[Shot 2 – 00:05.000 to 00:10.000] Cut to a wide view."
+        )
+        effective = h3_compile_effective_prompt(
+            source,
+            ReferenceRegistry(),
+            base_mode=BaseTaskMode.T2VA,
+            duration_seconds=10.0,
+            speech_active=True,
+        )
+        description = parse_prompt(effective.text).sections[
+            "integrated_multimodal_description"]
+        self.assertIn("[Shot 1] She is walking.", description)
+        self.assertIn("[Shot 2] At 00:05.000,", description)
+        self.assertNotIn("00:00.000 to 00:05.000", description)
+        self.assertNotIn("00:05.000 to 00:10.000", description)
+
     def test_unstructured_prompt_becomes_canonical_t2va(self):
         effective = h3_compile_effective_prompt(
             "A woman walks through a foggy factory.",
@@ -73,7 +110,28 @@ class RuntimeBasePromptTests(unittest.TestCase):
         self.assertIn("[Shot 1]", effective.text)
         self.assertNotIn("[Shot 3]", effective.text)
 
-    def test_explicit_builder_task_must_match_runtime_tensors(self):
+    def test_runtime_ignores_inline_shot_cross_references(self):
+        source = (
+            "[Shot 1] A woman enters a workshop. "
+            "[Shot 2] At 00:03.000, Cut to her hand. "
+            "Maintain continuity across [Shot 1] and [Shot 2]."
+        )
+        effective = h3_compile_effective_prompt(
+            source,
+            ReferenceRegistry(),
+            base_mode=BaseTaskMode.T2VA,
+            duration_seconds=8.0,
+            speech_active=True,
+        )
+        description = parse_prompt(effective.text).sections[
+            "integrated_multimodal_description"]
+        self.assertEqual(
+            [int(match.group("number"))
+             for match in shot_declarations(description)],
+            [1, 2],
+        )
+
+    def test_explicit_builder_task_is_autocorrected_to_runtime_tensors(self):
         effective = h3_compile_effective_prompt(
             "A woman walks through a workshop.",
             ReferenceRegistry(),
@@ -81,12 +139,15 @@ class RuntimeBasePromptTests(unittest.TestCase):
             duration_seconds=8.0,
             speech_active=True,
         )
-        with self.assertRaisesRegex(
-                H3PromptContractError, "requested FL2VA.*resolved T2VA"):
-            h3_validate_builder_intent(effective, {
-                "prompt_contract": "base",
-                "task_mode": "FL2VA",
-            })
+        warnings = h3_validate_builder_intent(effective, {
+            "prompt_contract": "base",
+            "task_mode": "FL2VA",
+        })
+        self.assertEqual(
+            [warning.code for warning in warnings],
+            ["builder_task_runtime_autocorrected"],
+        )
+        self.assertIn("runtime task was used", warnings[0].message)
 
 
 class RuntimeFullReferencePromptTests(unittest.TestCase):
@@ -109,7 +170,7 @@ class RuntimeFullReferencePromptTests(unittest.TestCase):
         ]
         self.assertEqual(picture_lines, [])
 
-    def test_explicit_builder_contract_must_match_runtime_refs(self):
+    def test_explicit_builder_contract_is_autocorrected_to_runtime_refs(self):
         effective = h3_compile_effective_prompt(
             "A woman walks through a workshop.",
             identity_registry(),
@@ -117,16 +178,23 @@ class RuntimeFullReferencePromptTests(unittest.TestCase):
             duration_seconds=8.0,
             speech_active=True,
         )
-        with self.assertRaisesRegex(
-                H3PromptContractError, "requested base.*full_reference"):
-            h3_validate_builder_intent(effective, {
-                "prompt_contract": "base",
-                "task_mode": "auto",
-            })
-        h3_validate_builder_intent(effective, {
+        warnings = h3_validate_builder_intent(effective, {
+            "prompt_contract": "base",
+            "task_mode": "FL2VA",
+        })
+        self.assertEqual(
+            [warning.code for warning in warnings],
+            [
+                "builder_contract_runtime_autocorrected",
+                "builder_task_runtime_autocorrected",
+            ],
+        )
+        self.assertIn("runtime contract was used", warnings[0].message)
+        self.assertIn("stale task intent was ignored", warnings[1].message)
+        self.assertEqual(h3_validate_builder_intent(effective, {
             "prompt_contract": "auto",
             "task_mode": "auto",
-        })
+        }), ())
 
     def test_explicit_builder_video_role_must_match_runtime_registry(self):
         registry = ReferenceRegistry()
@@ -148,14 +216,16 @@ class RuntimeFullReferencePromptTests(unittest.TestCase):
             "reference_videos": 1,
             "reference_video_role": "video_continuation_source",
         }, registry)
-        with self.assertRaisesRegex(
-                H3PromptContractError, "video roles.*do not match"):
-            h3_validate_builder_intent(effective, {
-                "prompt_contract": "full_reference",
-                "task_mode": "auto",
-                "reference_videos": 1,
-                "reference_video_role": "video_structure_reference",
-            }, registry)
+        warnings = h3_validate_builder_intent(effective, {
+            "prompt_contract": "full_reference",
+            "task_mode": "auto",
+            "reference_videos": 1,
+            "reference_video_role": "video_structure_reference",
+        }, registry)
+        self.assertEqual(
+            [warning.code for warning in warnings],
+            ["builder_video_role_runtime_autocorrected"],
+        )
 
     def test_explicit_builder_picture_roles_must_match_runtime_registry(self):
         cases = (
@@ -184,14 +254,37 @@ class RuntimeFullReferencePromptTests(unittest.TestCase):
                     "reference_images": 1,
                     "reference_image_role": image_role,
                 }, registry)
-                with self.assertRaisesRegex(
-                        H3PromptContractError, "picture roles.*do not match"):
-                    h3_validate_builder_intent(effective, {
-                        "prompt_contract": "full_reference",
-                        "task_mode": "auto",
-                        "reference_images": 1,
-                        "reference_image_role": "identity_reference",
-                    }, registry)
+                warnings = h3_validate_builder_intent(effective, {
+                    "prompt_contract": "full_reference",
+                    "task_mode": "auto",
+                    "reference_images": 1,
+                    "reference_image_role": "identity_reference",
+                }, registry)
+                self.assertEqual(
+                    [warning.code for warning in warnings],
+                    ["builder_picture_role_runtime_autocorrected"],
+                )
+
+    def test_invalid_builder_metadata_is_ignored_with_warnings(self):
+        effective = h3_compile_effective_prompt(
+            "A woman walks through a workshop.",
+            identity_registry(),
+            base_mode=None,
+            duration_seconds=8.0,
+            speech_active=True,
+        )
+        warnings = h3_validate_builder_intent(effective, {
+            "prompt_contract": "full_reference",
+            "task_mode": "NOT_A_REAL_MODE",
+            "reference_images": "not-an-integer",
+        }, identity_registry())
+        self.assertEqual(
+            [warning.code for warning in warnings],
+            [
+                "builder_task_runtime_autocorrected",
+                "invalid_builder_reference_count_ignored",
+            ],
+        )
 
     def test_existing_identity_picture_entry_is_folded_into_subject_source(self):
         source = (
@@ -309,14 +402,83 @@ class RuntimeFullReferencePromptTests(unittest.TestCase):
             )
 
     def test_base_alignment_is_not_silently_kept_in_full_reference(self):
-        with self.assertRaisesRegex(H3PromptContractError, "cannot use"):
-            h3_compile_effective_prompt(
-                I2VA_ALIGNMENT + "\n\n[Shot 1] A woman walks.",
-                identity_registry(),
-                base_mode=None,
-                duration_seconds=8.0,
-                speech_active=True,
-            )
+        effective = h3_compile_effective_prompt(
+            I2VA_ALIGNMENT + "\n\n[Shot 1] A woman walks.",
+            identity_registry(),
+            base_mode=None,
+            duration_seconds=8.0,
+            speech_active=True,
+        )
+        self.assertEqual(effective.contract, PromptContract.FULL_REFERENCE)
+        self.assertFalse(effective.text.startswith(I2VA_ALIGNMENT))
+        self.assertIn(
+            "base_alignment_in_full_reference_runtime_ignored",
+            [warning.code for warning in effective.warnings],
+        )
+
+    def test_noncanonical_alignment_is_rebuilt_from_runtime_mode(self):
+        source = (
+            "For the target video, at zero seconds use Picture 1.\n\n"
+            "integrated_multimodal_description:\n"
+            "[Shot 1] A woman walks.\n\n"
+            "overall_soundscape:\nFootsteps.\n\n"
+            "non_diegetic_music:\nN/A"
+        )
+        effective = h3_compile_effective_prompt(
+            source,
+            ReferenceRegistry(),
+            base_mode=BaseTaskMode.I2VA,
+            duration_seconds=8.0,
+            speech_active=True,
+        )
+        self.assertTrue(effective.text.startswith(I2VA_ALIGNMENT))
+        self.assertIn(
+            "noncanonical_alignment_runtime_autocorrected",
+            [warning.code for warning in effective.warnings],
+        )
+
+    def test_mixed_contract_uses_runtime_reference_contract(self):
+        source = (
+            "integrated_multimodal_description:\n[Shot 1] Base wording.\n\n"
+            "detailed_description:\n[Shot 1] Reference wording.\n\n"
+            "overall_soundscape:\nRoom tone.\n\n"
+            "non_diegetic_music:\nN/A"
+        )
+        effective = h3_compile_effective_prompt(
+            source,
+            identity_registry(),
+            base_mode=None,
+            duration_seconds=8.0,
+            speech_active=True,
+        )
+        self.assertEqual(effective.contract, PromptContract.FULL_REFERENCE)
+        self.assertIn("Reference wording", effective.text)
+        self.assertNotIn("Base wording", effective.text)
+        self.assertIn(
+            "mixed_prompt_contract_runtime_autocorrected",
+            [warning.code for warning in effective.warnings],
+        )
+
+    def test_duplicate_section_keeps_first_body_with_warning(self):
+        source = (
+            "integrated_multimodal_description:\n[Shot 1] First body.\n\n"
+            "integrated_multimodal_description:\n[Shot 1] Second body.\n\n"
+            "overall_soundscape:\nRoom tone.\n\n"
+            "non_diegetic_music:\nN/A"
+        )
+        effective = h3_compile_effective_prompt(
+            source,
+            ReferenceRegistry(),
+            base_mode=BaseTaskMode.T2VA,
+            duration_seconds=8.0,
+            speech_active=True,
+        )
+        self.assertIn("First body", effective.text)
+        self.assertNotIn("Second body", effective.text)
+        self.assertIn(
+            "duplicate_section_runtime_autocorrected",
+            [warning.code for warning in effective.warnings],
+        )
 
     def test_legacy_global_context_content_is_migrated_without_header(self):
         source = (

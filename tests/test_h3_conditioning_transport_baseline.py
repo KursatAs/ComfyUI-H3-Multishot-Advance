@@ -3,6 +3,7 @@
 import contextlib
 import io
 import unittest
+from unittest import mock
 
 from nodes.h3_prompt_contract import (
     H3PromptContractError,
@@ -50,9 +51,11 @@ class RecordingClip:
 
 
 def build_conditioning(clip, ref_items, kf_vision, keyframes, registry,
-                       ref_blocks=None):
-    with contextlib.redirect_stdout(io.StringIO()):
-        return h3_build_shot_conditioning(
+                       ref_blocks=None, capture_console=False,
+                       prompt_builder_state=None):
+    console = io.StringIO()
+    with contextlib.redirect_stdout(console):
+        result = h3_build_shot_conditioning(
             clip=clip,
             node_helpers=FakeNodeHelpers(),
             mmh3=FakeMiniMax(),
@@ -72,7 +75,11 @@ def build_conditioning(clip, ref_items, kf_vision, keyframes, registry,
             join_anchor_noise=0.0,
             shot_seed=0,
             speech_active=True,
+            prompt_builder_state=prompt_builder_state,
         )
+    if capture_console:
+        return result, console.getvalue()
+    return result
 
 
 def first_keyframe(image="first-frame"):
@@ -85,6 +92,21 @@ def first_keyframe(image="first-frame"):
 
 
 class ConditioningTransportTests(unittest.TestCase):
+    def test_console_reports_metadata_without_full_prompt_text(self):
+        clip = RecordingClip()
+        _result, console = build_conditioning(
+            clip,
+            [],
+            [],
+            [],
+            ReferenceRegistry(),
+            capture_console=True,
+        )
+
+        self.assertIn("effective prompt | clip 1", console)
+        self.assertNotIn("A subject crosses the room", console)
+        self.assertNotIn("effective prompt text", console)
+
     def test_base_keyframe_uses_images_transport(self):
         clip = RecordingClip()
         keyframe = first_keyframe()
@@ -125,6 +147,40 @@ class ConditioningTransportTests(unittest.TestCase):
         self.assertEqual(len(clip.calls), 1)
         self.assertEqual(
             clip.calls[0][1], {"minimax_ref_items": references})
+
+    def test_stale_builder_contract_warns_without_stopping_conditioning(self):
+        clip = RecordingClip()
+        registry = ReferenceRegistry()
+        registry.register(
+            ReferenceKind.PICTURE,
+            ReferenceRole.IDENTITY_SOURCE,
+            "identity",
+        )
+        references = [{"type": "image", "data": "identity-reference"}]
+        with mock.patch(
+                "nodes.h3_sampler_conditioning._h3_warning") as notify:
+            _result, console = build_conditioning(
+                clip,
+                references,
+                [],
+                [],
+                registry,
+                capture_console=True,
+                prompt_builder_state={
+                    "prompt_contract": "base",
+                    "task_mode": "auto",
+                    "reference_images": 1,
+                    "reference_image_role": "identity_reference",
+                },
+            )
+
+        self.assertEqual(
+            clip.calls[0][1], {"minimax_ref_items": references})
+        self.assertIn(
+            "builder_contract_runtime_autocorrected", console)
+        notify.assert_called_once()
+        self.assertEqual(
+            notify.call_args.kwargs["topic"], "prompt_builder")
 
     def test_full_reference_keyframe_uses_one_registry_transport(self):
         clip = RecordingClip()

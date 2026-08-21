@@ -15,6 +15,15 @@ import uuid
 import wave
 import asyncio
 
+try:
+    from .h3_notify import h3_warning as _h3_warning
+except Exception:
+    try:
+        from h3_notify import h3_warning as _h3_warning
+    except Exception:
+        def _h3_warning(*_args, **_kwargs):
+            return False
+
 # KursatAs 2026-08-20: browser preview may need to serve files outside
 # ComfyUI's /view roots. Keep that access tokenized and process-local; never
 # expose arbitrary filesystem paths as direct query parameters.
@@ -221,12 +230,23 @@ def _selected_codec(container, codec):
         if container == "MOV":
             return "ProRes 422 HQ"
         return "VP9" if container == "WebM" else "H.264"
+    fallback = None
     if codec.startswith("ProRes") and container != "MOV":
-        raise ValueError("ProRes output is exposed only with MOV container.")
-    if container == "WebM" and codec not in {"VP9", "AV1"}:
-        raise ValueError("WebM output supports VP9 or AV1. Use MP4/MKV for H.264/H.265.")
-    if container == "MP4" and codec == "VP9":
-        raise ValueError("MP4 + VP9 is not a practical browser-safe combination. Use WebM or MKV.")
+        fallback = "VP9" if container == "WebM" else "H.264"
+    elif container == "WebM" and codec not in {"VP9", "AV1"}:
+        fallback = "VP9"
+    elif container == "MP4" and codec == "VP9":
+        fallback = "H.264"
+    if fallback is not None:
+        msg = (
+            "%s + %s is not a browser-safe container/codec combination; "
+            "%s was selected automatically for this run."
+            % (container, codec, fallback)
+        )
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, title="H3 video codec auto-correction",
+                    tag="H3VideoSavePlayer:codec-fallback")
+        codec = fallback
     return codec
 
 
@@ -284,21 +304,21 @@ def _encoder_args(encoder, codec, quality, preset, pix_fmt, container):
     return args
 
 
-def _metadata_json(prompt, extra_pnginfo):
-    # KursatAs 2026-08-20: ComfyUI drag-back readers expect workflow data
-    # in video metadata. Store the PROMPT plus extra_pnginfo/workflow payload.
+def _metadata_entries(prompt, extra_pnginfo):
+    # KursatAs 2026-08-22: ComfyUI's video readers do not unpack a JSON object
+    # stored in the generic comment tag. They read dedicated prompt/workflow
+    # container tags, so serialize every metadata value under its own key.
     payload = {}
-    if prompt is not None:
-        try:
-            payload["prompt"] = json.dumps(prompt, ensure_ascii=False, allow_nan=False)
-        except Exception:
-            payload["prompt"] = str(prompt)
     if isinstance(extra_pnginfo, dict):
         for key, value in extra_pnginfo.items():
-            payload[str(key)] = value
-    if not payload:
-        return None
-    return json.dumps(payload, ensure_ascii=False, allow_nan=False, default=str)
+            payload[str(key)] = json.dumps(
+                value, ensure_ascii=False, allow_nan=True, default=str
+            )
+    if prompt is not None:
+        payload["prompt"] = json.dumps(
+            prompt, ensure_ascii=False, allow_nan=True, default=str
+        )
+    return payload
 
 
 def _escape_ffmetadata(value):
@@ -312,8 +332,8 @@ def _escape_ffmetadata(value):
     )
 
 
-def _write_metadata_file(text):
-    if not text:
+def _write_metadata_file(entries):
+    if not entries:
         return None
     # KursatAs 2026-08-20: ffmpeg's FFMETADATA input keeps quoting rules
     # explicit and avoids shell escaping problems with large workflow JSON.
@@ -322,7 +342,13 @@ def _write_metadata_file(text):
     )
     try:
         handle.write(";FFMETADATA1\n")
-        handle.write("comment=" + _escape_ffmetadata(text))
+        for key, value in entries.items():
+            handle.write(
+                _escape_ffmetadata(key)
+                + "="
+                + _escape_ffmetadata(value)
+                + "\n"
+            )
         return handle.name
     finally:
         handle.close()
@@ -334,16 +360,39 @@ def _audio_to_wav(audio):
     if audio is None:
         return None
     if not isinstance(audio, dict):
+        _h3_warning(
+            "The optional AUDIO input is not a ComfyUI audio payload and was "
+            "ignored; the video will be saved without audio.",
+            title="H3 video audio fallback",
+            tag="H3VideoSavePlayer:audio-fallback",
+        )
         return None
     waveform = audio.get("waveform")
-    sample_rate = int(audio.get("sample_rate") or 0)
-    if waveform is None or sample_rate <= 0:
+    try:
+        sample_rate = int(audio.get("sample_rate") or 0)
+    except (TypeError, ValueError):
+        sample_rate = 0
+    if waveform is None:
+        return None
+    if sample_rate <= 0:
+        _h3_warning(
+            "The optional AUDIO input has no valid sample rate and was "
+            "ignored; the video will be saved without audio.",
+            title="H3 video audio fallback",
+            tag="H3VideoSavePlayer:audio-fallback",
+        )
         return None
 
     import numpy as np
     import torch
 
     if not torch.is_tensor(waveform) or waveform.numel() <= 0:
+        _h3_warning(
+            "The optional AUDIO waveform is empty or invalid and was ignored; "
+            "the video will be saved without audio.",
+            title="H3 video audio fallback",
+            tag="H3VideoSavePlayer:audio-fallback",
+        )
         return None
     wav = waveform.detach().to(device="cpu", dtype=torch.float32)
     if wav.ndim == 3:
@@ -351,7 +400,13 @@ def _audio_to_wav(audio):
     elif wav.ndim == 1:
         wav = wav.unsqueeze(0)
     if wav.ndim != 2:
-        raise ValueError("AUDIO waveform must be [batch, channels, samples] or [channels, samples].")
+        _h3_warning(
+            "The optional AUDIO waveform has an unsupported shape and was "
+            "ignored; the video will be saved without audio.",
+            title="H3 video audio fallback",
+            tag="H3VideoSavePlayer:audio-fallback",
+        )
+        return None
     channels = int(wav.shape[0])
     if channels <= 0 or int(wav.shape[1]) <= 0:
         return None
@@ -551,7 +606,12 @@ def _build_command(
         meta_index = 1 + (1 if audio_path else 0)
         cmd += ["-map_metadata", str(meta_index), "-metadata", "creation_time=now"]
     if container == "MP4":
-        cmd += ["-movflags", "+faststart"]
+        # ComfyUI's ISOBMFF drag-drop parser reads custom mdta keys from
+        # udta.meta.keys/ilst. use_metadata_tags is what makes FFmpeg emit
+        # prompt/workflow there instead of collapsing them into comment.
+        cmd += ["-movflags", "use_metadata_tags+faststart"]
+    elif container == "MOV":
+        cmd += ["-movflags", "use_metadata_tags"]
     cmd += [out_path]
     return cmd
 
@@ -588,9 +648,18 @@ def _encode_video(
     try:
         if audio_mode != "no_audio":
             audio_path = _audio_to_wav(audio)
-        metadata_path = _write_metadata_file(
-            _metadata_json(prompt, extra_pnginfo) if save_metadata else None
-        )
+        try:
+            metadata_path = _write_metadata_file(
+                _metadata_entries(prompt, extra_pnginfo)
+                if save_metadata else None
+            )
+        except Exception as exc:
+            msg = ("Workflow metadata could not be prepared (%s); the video "
+                   "will still be encoded without embedded metadata." % exc)
+            print("[Multishot-Advance] WARNING: " + msg, flush=True)
+            _h3_warning(msg, title="H3 video metadata fallback",
+                        tag="H3VideoSavePlayer:metadata-fallback")
+            metadata_path = None
         encoders_text = _available_encoders(ffmpeg)
         # KursatAs 2026-08-20: try GPU encoders first, then CPU fallback.
         # A missing encoder should not kill the node when another valid encoder
@@ -604,36 +673,50 @@ def _encode_video(
             candidates = list(_ENCODERS[selected_codec])
         errors = []
         selected_encoder = None
-        for encoder in candidates:
-            command = _build_command(
-                ffmpeg,
-                output_path,
-                out_w,
-                out_h,
-                fps,
-                container,
-                selected_codec,
-                quality,
-                preset,
-                bit_depth,
-                audio_path,
-                audio_codec,
-                audio_bitrate,
-                crop_to_audio,
-                metadata_path,
-                encoder,
-            )
-            try:
-                _pipe_frames(command, images, indices, out_w, out_h)
-                selected_encoder = encoder
-                break
-            except Exception as exc:
-                errors.append(f"{encoder}: {exc}")
+        metadata_attempts = (
+            (metadata_path, None) if metadata_path is not None else (None,)
+        )
+        for attempt_index, active_metadata in enumerate(metadata_attempts):
+            if attempt_index:
+                msg = (
+                    "Encoding with workflow metadata failed for every codec "
+                    "candidate; retrying without metadata so the video is not lost."
+                )
+                print("[Multishot-Advance] WARNING: " + msg, flush=True)
+                _h3_warning(msg, title="H3 video metadata fallback",
+                            tag="H3VideoSavePlayer:metadata-encode-fallback")
+            for encoder in candidates:
+                command = _build_command(
+                    ffmpeg,
+                    output_path,
+                    out_w,
+                    out_h,
+                    fps,
+                    container,
+                    selected_codec,
+                    quality,
+                    preset,
+                    bit_depth,
+                    audio_path,
+                    audio_codec,
+                    audio_bitrate,
+                    crop_to_audio,
+                    active_metadata,
+                    encoder,
+                )
                 try:
-                    if os.path.exists(output_path):
-                        os.remove(output_path)
-                except Exception:
-                    pass
+                    _pipe_frames(command, images, indices, out_w, out_h)
+                    selected_encoder = encoder
+                    break
+                except Exception as exc:
+                    errors.append(f"{encoder}: {exc}")
+                    try:
+                        if os.path.exists(output_path):
+                            os.remove(output_path)
+                    except Exception:
+                        pass
+            if selected_encoder:
+                break
         if not selected_encoder:
             raise RuntimeError("All encoder attempts failed:\n" + "\n".join(errors[-5:]))
         return {
@@ -755,7 +838,14 @@ class MultishotAdvanceVideoSavePlayer:
                 "crop_to_audio": ("BOOLEAN", {"default": False}),
                 "pingpong": ("BOOLEAN", {"default": False}),
                 "dimension_policy": (_DIMENSION_POLICIES, {"default": "pad_to_even"}),
-                "save_metadata": ("BOOLEAN", {"default": True}),
+                "save_metadata": ("BOOLEAN", {
+                    "default": True,
+                    "tooltip": (
+                        "Embed prompt/workflow tags for ComfyUI drag-and-drop "
+                        "in MP4, MOV, and WebM outputs. Current ComfyUI "
+                        "frontends do not import workflow metadata from MKV."
+                    ),
+                }),
                 "preview_height": ("INT", {"default": 320, "min": 160, "max": 900, "step": 10}),
             },
             "optional": {
@@ -839,7 +929,17 @@ class MultishotAdvanceVideoSavePlayer:
                 "result": (existing, int(entry.get("frames") or 0), float(entry.get("duration") or 0.0)),
             }
         if source_mode == "use_video_path":
-            raise ValueError("source_mode=use_video_path but video_path is empty or not found.")
+            if images is None:
+                raise ValueError(
+                    "source_mode=use_video_path but video_path is empty or not "
+                    "found, and no IMAGE fallback is connected.")
+            msg = (
+                "source_mode=use_video_path could not resolve video_path; the "
+                "connected IMAGE frames will be encoded instead."
+            )
+            print("[Multishot-Advance] WARNING: " + msg, flush=True)
+            _h3_warning(msg, title="H3 video source fallback",
+                        tag="H3VideoSavePlayer:source-fallback")
 
         frame_count, _in_w, _in_h, out_w, out_h, _channels = _shape_and_dims(
             images, dimension_policy
@@ -864,7 +964,7 @@ class MultishotAdvanceVideoSavePlayer:
             target,
             fps,
             container,
-            video_codec,
+            selected_codec,
             quality,
             preset,
             bit_depth,

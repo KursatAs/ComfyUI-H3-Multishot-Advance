@@ -27,6 +27,7 @@
 
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
+import { H3_FLAT_THEME } from "./h3_flat_theme.js";
 
 const PROP = "h3_advance_widget_values";
 const PERSISTED_NODES = new Set([
@@ -38,13 +39,45 @@ const PERSISTED_NODES = new Set([
 const SAMPLER_NODES = new Set(["MultishotAdvanceSampler"]);
 const H3_CONTROL_NODES = new Set(["MultishotAdvanceControls"]);
 const PROMPT_BUILDER_NODES = new Set(["MultishotAdvancePromptBuilder"]);
+const PROJECT_NODES = new Set(["MultishotAdvanceProject"]);
 const MULTILOADER_NODES = new Set(["MultishotAdvanceMultiModelLoader"]);
 const PROJECT_PICKER_MANUAL = "(manual / new project_name)";
 const PROMPT_BUILDER_EXTERNAL_IMPORT_HASH_WIDGET = "external_prompt_import_hash";
 const PROMPT_BUILDER_EXTERNAL_IMPORT_PAYLOAD_WIDGET = "external_prompt_import_payload";
 const MULTISHOT_ADVANCE_ALERT_EVENT = "h3multishotadvance.alert";
 
-const PROMPT_BUILDER_FIELDS = [
+const PROMPT_BUILDER_WIDGET_ORDER = [
+    "project_name",
+    "project_picker",
+    "subject_name",
+    "identity_mode",
+    "prompt_contract",
+    "task_mode",
+    "reference_images",
+    "reference_image_groups",
+    "reference_image_role",
+    "reference_videos",
+    "reference_video_role",
+    "reference_video_audio_role",
+    "reference_audios",
+    "global_placement",
+    "style_preset",
+    "shot_template",
+    "camera_preset",
+    "shot_count",
+    "speech_policy",
+    "subject_description",
+    "retention_focus",
+    "secondary_subjects",
+    "global_prompt",
+    "style_prompt",
+    "soundscape_prompt",
+    "music_prompt",
+    "shot_script",
+    "external_prompt_import_hash",
+    "external_prompt_import_payload",
+];
+const PROMPT_BUILDER_LEGACY_WIDGET_ORDER = [
     "project_name",
     "project_picker",
     "subject_name",
@@ -68,16 +101,69 @@ const PROMPT_BUILDER_FIELDS = [
     "soundscape_prompt",
     "music_prompt",
     "shot_script",
+    "external_prompt_import_hash",
     "prompt_contract",
     "task_mode",
     "reference_video_role",
     "external_prompt_import_payload",
     "reference_video_audio_role",
 ];
+const PROMPT_BUILDER_PRE_COMPLIANCE_WIDGET_ORDER =
+    PROMPT_BUILDER_LEGACY_WIDGET_ORDER.slice(0, 24);
+const PROMPT_BUILDER_KNOWN_WIDGETS = new Set([
+    ...PROMPT_BUILDER_WIDGET_ORDER,
+    ...PROMPT_BUILDER_LEGACY_WIDGET_ORDER,
+]);
+const PROMPT_BUILDER_WIDGET_DEFAULTS = {
+    prompt_contract: "auto",
+    task_mode: "auto",
+    reference_video_role: "video_structure_reference",
+    reference_video_audio_role: "voice_timbre_reference",
+    external_prompt_import_hash: "",
+    external_prompt_import_payload: "",
+};
+const PROMPT_BUILDER_PANEL_SERIAL_SLOT = "__h3_prompt_builder_text_panel__";
+const PROMPT_BUILDER_FIELDS = PROMPT_BUILDER_WIDGET_ORDER.filter((name) =>
+    name !== PROMPT_BUILDER_EXTERNAL_IMPORT_HASH_WIDGET);
 const PROMPT_BUILDER_PRESET_FIELDS = PROMPT_BUILDER_FIELDS.filter((name) =>
     name !== "project_name" && name !== "project_picker");
 const PROMPT_BUILDER_PRESET_UI_PROP = "h3_prompt_preset_ui";
 const PROMPT_BUILDER_PRESET_UNCATEGORIZED = "Uncategorized";
+
+const PROJECT_WIDGET_ORDER = [
+    "project_name",
+    "project_picker",
+    "mode",
+    "shot_count",
+    "apply_shot_override",
+    "override_shot_index",
+    "script",
+    "override_prompt",
+];
+const PROJECT_LEGACY_WIDGET_ORDER = [
+    "project_name",
+    "script",
+    "mode",
+    "shot_count",
+    "apply_shot_override",
+    "override_shot_index",
+    "override_prompt",
+    "project_picker",
+];
+const PROJECT_KNOWN_WIDGETS = new Set([
+    ...PROJECT_WIDGET_ORDER,
+    ...PROJECT_LEGACY_WIDGET_ORDER,
+]);
+const PROJECT_WIDGET_DEFAULTS = {
+    project_name: "My_MultiShot_Advance_Project",
+    project_picker: PROJECT_PICKER_MANUAL,
+    mode: "load_or_create",
+    shot_count: 0,
+    apply_shot_override: false,
+    override_shot_index: 0,
+    script: "",
+    override_prompt: "",
+};
 
 const PROMPT_BUILDER_DEFAULT_SIZE = [700, 420];
 const PROMPT_BUILDER_TEXT_FIELD_ORDER = [
@@ -99,6 +185,19 @@ const PROMPT_BUILDER_TEXT_LAYOUT = {
     music_prompt: { minRows: 3 },
     retention_focus: { minRows: 3 },
     secondary_subjects: { minRows: 3 },
+};
+const PROMPT_BUILDER_STATUS_WIDGETS = [
+    ["contract", "prompt_contract"],
+    ["task", "task_mode"],
+    ["img", "reference_images"],
+    ["vid", "reference_videos"],
+    ["aud", "reference_audios"],
+    ["clips", "shot_count"],
+];
+const PROMPT_BUILDER_SECTION_FIELDS = {
+    identity: ["subject_description", "retention_focus", "secondary_subjects"],
+    scene: ["global_prompt", "style_prompt", "soundscape_prompt", "music_prompt"],
+    shot: ["shot_script"],
 };
 const PROMPT_BUILDER_STYLE_ID = "h3-prompt-builder-textarea-style";
 const PROMPT_BUILDER_PANEL_WIDGET_NAME = "h3_prompt_builder_text_panel";
@@ -227,6 +326,289 @@ function isPromptBuilderNodeData(nodeData) {
         || values.some((v) => /h3.*prompt.*builder/i.test(v));
 }
 
+function promptBuilderWidgetInputName(input) {
+    const name = String(input?.widget?.name ?? input?.name ?? "");
+    return PROMPT_BUILDER_KNOWN_WIDGETS.has(name) ? name : "";
+}
+
+function promptBuilderSourceWidgetOrder(node, values) {
+    const fromInputs = (node?.inputs ?? [])
+        .map(promptBuilderWidgetInputName)
+        .filter(Boolean);
+    if (fromInputs.length) return fromInputs;
+
+    const nativeSaved = node?.widgets_values_named;
+    if (nativeSaved && typeof nativeSaved === "object") {
+        const fromNames = Object.keys(nativeSaved).filter((name) =>
+            PROMPT_BUILDER_KNOWN_WIDGETS.has(name));
+        if (fromNames.length) return fromNames;
+    }
+    const saved = node?.properties?.[PROP];
+    if (saved && typeof saved === "object") {
+        const fromNames = Object.keys(saved).filter((name) =>
+            PROMPT_BUILDER_KNOWN_WIDGETS.has(name));
+        if (fromNames.length) return fromNames;
+    }
+
+    if ((values?.length ?? 0) >= PROMPT_BUILDER_LEGACY_WIDGET_ORDER.length) {
+        return [...PROMPT_BUILDER_LEGACY_WIDGET_ORDER];
+    }
+    return PROMPT_BUILDER_PRE_COMPLIANCE_WIDGET_ORDER.slice(
+        0, Math.min(values?.length ?? 0,
+            PROMPT_BUILDER_PRE_COMPLIANCE_WIDGET_ORDER.length));
+}
+
+function promptBuilderSerializedOrder(widgetOrder, includePanel) {
+    const result = [...widgetOrder];
+    if (!includePanel) return result;
+    const textIndex = result.indexOf("subject_description");
+    if (textIndex >= 0) {
+        result.splice(textIndex, 0, PROMPT_BUILDER_PANEL_SERIAL_SLOT);
+    }
+    return result;
+}
+
+function promptBuilderValueFor(name, valuesByName) {
+    if (valuesByName.has(name)) return valuesByName.get(name);
+    if (Object.prototype.hasOwnProperty.call(
+        PROMPT_BUILDER_WIDGET_DEFAULTS, name)) {
+        return PROMPT_BUILDER_WIDGET_DEFAULTS[name];
+    }
+    return null;
+}
+
+function remapTargetSlots(links, nodeId, oldInputs, newInputs) {
+    if (!oldInputs.length || oldInputs.every((input, index) =>
+        input === newInputs[index])) return false;
+    const newSlots = new Map(newInputs.map((input, index) => [input, index]));
+    const oldToNew = new Map(oldInputs.map((input, index) =>
+        [index, newSlots.get(input)]));
+    let changed = false;
+    const items = Array.isArray(links) ? links : Object.values(links ?? {});
+    for (const link of items) {
+        if (Array.isArray(link)) {
+            if (String(link[3]) !== String(nodeId)) continue;
+            const targetSlot = oldToNew.get(Number(link[4]));
+            if (targetSlot === undefined || targetSlot === link[4]) continue;
+            link[4] = targetSlot;
+            changed = true;
+            continue;
+        }
+        if (!link || typeof link !== "object") continue;
+        const targetIdKey = "target_id" in link ? "target_id" : "targetId";
+        const targetSlotKey = "target_slot" in link ? "target_slot" : "targetSlot";
+        if (!(targetIdKey in link) || !(targetSlotKey in link)
+                || String(link[targetIdKey]) !== String(nodeId)) continue;
+        const targetSlot = oldToNew.get(Number(link[targetSlotKey]));
+        if (targetSlot === undefined || targetSlot === link[targetSlotKey]) continue;
+        link[targetSlotKey] = targetSlot;
+        changed = true;
+    }
+    return changed;
+}
+
+function repairPromptBuilderLayout(node, links) {
+    const oldInputs = Array.isArray(node?.inputs) ? [...node.inputs] : [];
+    const values = Array.isArray(node?.widgets_values)
+        ? node.widgets_values : null;
+    const sourceOrder = promptBuilderSourceWidgetOrder(node, values);
+    const sourceSerializedOrder = promptBuilderSerializedOrder(
+        sourceOrder, Boolean(values && values.length > sourceOrder.length));
+    const valuesByName = new Map();
+    for (let index = 0; values && index < values.length; index++) {
+        const name = sourceSerializedOrder[index];
+        if (name && name !== PROMPT_BUILDER_PANEL_SERIAL_SLOT) {
+            valuesByName.set(name, values[index]);
+        }
+    }
+    const nativeSaved = node?.widgets_values_named;
+    if (nativeSaved && typeof nativeSaved === "object") {
+        for (const [name, value] of Object.entries(nativeSaved)) {
+            if (PROMPT_BUILDER_KNOWN_WIDGETS.has(name)) {
+                valuesByName.set(name, value);
+            }
+        }
+    }
+    const saved = node?.properties?.[PROP];
+    if (saved && typeof saved === "object") {
+        for (const [name, value] of Object.entries(saved)) {
+            if (PROMPT_BUILDER_KNOWN_WIDGETS.has(name)) {
+                valuesByName.set(name, value);
+            }
+        }
+    }
+
+    let valuesChanged = false;
+    if (values) {
+        const targetValues = promptBuilderSerializedOrder(
+            PROMPT_BUILDER_WIDGET_ORDER, true).map((name) =>
+            name === PROMPT_BUILDER_PANEL_SERIAL_SLOT
+                ? null : promptBuilderValueFor(name, valuesByName));
+        valuesChanged = JSON.stringify(values) !== JSON.stringify(targetValues);
+        node.widgets_values = targetValues;
+    }
+
+    const sockets = [];
+    const knownWidgets = new Map();
+    const unknownWidgets = [];
+    for (const input of oldInputs) {
+        const name = promptBuilderWidgetInputName(input);
+        if (name) {
+            if (!knownWidgets.has(name)) knownWidgets.set(name, []);
+            knownWidgets.get(name).push(input);
+        } else if (input?.widget) {
+            unknownWidgets.push(input);
+        } else {
+            sockets.push(input);
+        }
+    }
+    const orderedWidgets = [];
+    for (const name of PROMPT_BUILDER_WIDGET_ORDER) {
+        orderedWidgets.push(...(knownWidgets.get(name) ?? []));
+    }
+    const newInputs = [...sockets, ...orderedWidgets, ...unknownWidgets];
+    const inputsChanged = oldInputs.length === newInputs.length
+        && oldInputs.some((input, index) => input !== newInputs[index]);
+    if (inputsChanged) node.inputs = newInputs;
+    const linksChanged = inputsChanged
+        && remapTargetSlots(links, node?.id, oldInputs, newInputs);
+
+    if (values || nativeSaved || saved) {
+        const canonicalSaved = {};
+        for (const name of PROMPT_BUILDER_WIDGET_ORDER) {
+            canonicalSaved[name] = promptBuilderValueFor(name, valuesByName);
+        }
+        for (const [name, value] of Object.entries(saved ?? {})) {
+            if (!(name in canonicalSaved)) canonicalSaved[name] = value;
+        }
+        for (const [name, value] of Object.entries(nativeSaved ?? {})) {
+            if (!(name in canonicalSaved)) canonicalSaved[name] = value;
+        }
+        node.widgets_values_named = {...canonicalSaved};
+        node.properties = node.properties || {};
+        node.properties[PROP] = canonicalSaved;
+    }
+
+    // KursatAs 2026-08-22: migrate positional values, serialized widget-input
+    // order and incoming target slots as one atomic Prompt Builder layout fix.
+    return valuesChanged || inputsChanged || linksChanged;
+}
+
+function projectWidgetInputName(input) {
+    const name = String(input?.widget?.name ?? input?.name ?? "");
+    return PROJECT_KNOWN_WIDGETS.has(name) ? name : "";
+}
+
+function projectSourceWidgetOrder(node, values) {
+    const fromInputs = (node?.inputs ?? [])
+        .map(projectWidgetInputName)
+        .filter(Boolean);
+    if (fromInputs.length) return fromInputs;
+
+    const nativeSaved = node?.widgets_values_named;
+    if (nativeSaved && typeof nativeSaved === "object") {
+        const fromNames = Object.keys(nativeSaved).filter((name) =>
+            PROJECT_KNOWN_WIDGETS.has(name));
+        if (fromNames.length) return fromNames;
+    }
+    const saved = node?.properties?.[PROP];
+    if (saved && typeof saved === "object") {
+        const fromNames = Object.keys(saved).filter((name) =>
+            PROJECT_KNOWN_WIDGETS.has(name));
+        if (fromNames.length) return fromNames;
+    }
+    return PROJECT_LEGACY_WIDGET_ORDER.slice(
+        0, Math.min(values?.length ?? 0, PROJECT_LEGACY_WIDGET_ORDER.length));
+}
+
+function projectValueFor(name, valuesByName) {
+    if (valuesByName.has(name)) return valuesByName.get(name);
+    return PROJECT_WIDGET_DEFAULTS[name];
+}
+
+function repairProjectLayout(node, links) {
+    const oldInputs = Array.isArray(node?.inputs) ? [...node.inputs] : [];
+    const values = Array.isArray(node?.widgets_values)
+        ? node.widgets_values : null;
+    const sourceOrder = projectSourceWidgetOrder(node, values);
+    const valuesByName = new Map();
+    for (let index = 0; values && index < values.length; index++) {
+        const name = sourceOrder[index];
+        if (name) valuesByName.set(name, values[index]);
+    }
+
+    const nativeSaved = node?.widgets_values_named;
+    if (nativeSaved && typeof nativeSaved === "object") {
+        for (const [name, value] of Object.entries(nativeSaved)) {
+            if (PROJECT_KNOWN_WIDGETS.has(name)) valuesByName.set(name, value);
+        }
+    }
+    const saved = node?.properties?.[PROP];
+    if (saved && typeof saved === "object") {
+        for (const [name, value] of Object.entries(saved)) {
+            if (PROJECT_KNOWN_WIDGETS.has(name)) valuesByName.set(name, value);
+        }
+    }
+
+    let valuesChanged = false;
+    if (values) {
+        const targetValues = PROJECT_WIDGET_ORDER.map((name) =>
+            projectValueFor(name, valuesByName));
+        valuesChanged = JSON.stringify(values) !== JSON.stringify(targetValues);
+        node.widgets_values = targetValues;
+    }
+
+    const sockets = [];
+    const knownWidgets = new Map();
+    const unknownWidgets = [];
+    let inputMetadataChanged = false;
+    for (const input of oldInputs) {
+        const name = projectWidgetInputName(input);
+        if (name) {
+            if (Object.prototype.hasOwnProperty.call(input, "shape")) {
+                delete input.shape;
+                inputMetadataChanged = true;
+            }
+            if (!knownWidgets.has(name)) knownWidgets.set(name, []);
+            knownWidgets.get(name).push(input);
+        } else if (input?.widget) {
+            unknownWidgets.push(input);
+        } else {
+            sockets.push(input);
+        }
+    }
+    const orderedWidgets = [];
+    for (const name of PROJECT_WIDGET_ORDER) {
+        orderedWidgets.push(...(knownWidgets.get(name) ?? []));
+    }
+    const newInputs = [...sockets, ...orderedWidgets, ...unknownWidgets];
+    const inputsChanged = oldInputs.length === newInputs.length
+        && oldInputs.some((input, index) => input !== newInputs[index]);
+    if (inputsChanged) node.inputs = newInputs;
+    const linksChanged = inputsChanged
+        && remapTargetSlots(links, node?.id, oldInputs, newInputs);
+
+    if (values || nativeSaved || saved) {
+        const canonicalSaved = {};
+        for (const name of PROJECT_WIDGET_ORDER) {
+            canonicalSaved[name] = projectValueFor(name, valuesByName);
+        }
+        for (const [name, value] of Object.entries(saved ?? {})) {
+            if (!(name in canonicalSaved)) canonicalSaved[name] = value;
+        }
+        for (const [name, value] of Object.entries(nativeSaved ?? {})) {
+            if (!(name in canonicalSaved)) canonicalSaved[name] = value;
+        }
+        node.widgets_values_named = {...canonicalSaved};
+        node.properties = node.properties || {};
+        node.properties[PROP] = canonicalSaved;
+    }
+
+    // KursatAs 2026-08-22: migrate Project widget values and converted-widget
+    // target slots together so existing workflows keep their exact wiring.
+    return valuesChanged || inputsChanged || linksChanged || inputMetadataChanged;
+}
+
 function isMultiLoaderNode(node) {
     const values = [
         node?.type,
@@ -264,9 +646,9 @@ function installMultiLoaderStatusDraw(node) {
         const y = Math.max(24, Number(this.size[1]) - 8);
         ctx.save();
         ctx.font = "11px sans-serif";
-        ctx.fillStyle = "#67e8f9";
+        ctx.fillStyle = H3_FLAT_THEME.accent;
         ctx.fillText(`active: ${active}`, 12, y);
-        ctx.fillStyle = "#9ca3af";
+        ctx.fillStyle = H3_FLAT_THEME.textMuted;
         ctx.fillText(inactive, 108, y);
         ctx.restore();
         return result;
@@ -298,45 +680,172 @@ function applyMultiLoaderModelState(node) {
 }
 
 function ensurePromptBuilderStyle() {
-    if (document.getElementById(PROMPT_BUILDER_STYLE_ID)) return;
-    const style = document.createElement("style");
-    style.id = PROMPT_BUILDER_STYLE_ID;
+    let style = document.getElementById(PROMPT_BUILDER_STYLE_ID);
+    if (!(style instanceof HTMLStyleElement)) {
+        style = document.createElement("style");
+        style.id = PROMPT_BUILDER_STYLE_ID;
+        document.head?.appendChild(style);
+    }
+    // KursatAs 2026-08-22: refresh the shared style element on every layout
+    // pass so a frontend hot-reload cannot retain the previous rounded theme.
     style.textContent = `
         .h3-prompt-builder-panel {
+            --h3-theme-main: ${H3_FLAT_THEME.title};
+            --h3-theme-accent: ${H3_FLAT_THEME.accent};
+            --h3-theme-body: ${H3_FLAT_THEME.body};
+            --h3-theme-surface: ${H3_FLAT_THEME.surface};
+            --h3-theme-surface-raised: ${H3_FLAT_THEME.surfaceRaised};
+            --h3-theme-input: ${H3_FLAT_THEME.input};
+            --h3-theme-border: ${H3_FLAT_THEME.border};
+            --h3-theme-border-subtle: ${H3_FLAT_THEME.borderSubtle};
+            --h3-theme-text: ${H3_FLAT_THEME.text};
+            --h3-theme-text-muted: ${H3_FLAT_THEME.textMuted};
             width: 100%;
             box-sizing: border-box;
-            padding: 8px 8px 10px;
-            border: 1px solid rgba(255,255,255,.12);
-            border-radius: 7px;
-            background: rgba(16,16,16,.74);
-            color: #ddd;
+            padding: 0;
+            border: 1px solid var(--h3-theme-border);
+            border-top: 3px solid var(--h3-theme-main);
+            border-radius: 0;
+            background: var(--h3-theme-body);
+            color: var(--h3-theme-text);
             font: 12px/1.35 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
         }
         .h3-prompt-builder-panel * {
             box-sizing: border-box;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+        }
+        .h3-prompt-builder-brand {
+            display: flex;
+            align-items: stretch;
+            min-height: 36px;
+            border-bottom: 1px solid var(--h3-theme-border);
+            background: var(--h3-theme-body);
+        }
+        .h3-prompt-builder-brand-code {
+            display: flex;
+            align-items: center;
+            padding: 0 12px;
+            background: var(--h3-theme-main);
+            color: var(--h3-theme-text);
+            font-size: 10px;
+            font-weight: 900;
+            letter-spacing: .11em;
+            white-space: nowrap;
+        }
+        .h3-prompt-builder-brand-title {
+            display: flex;
+            align-items: center;
+            padding: 0 12px;
+            color: var(--h3-theme-text);
+            font-size: 13px;
+            font-weight: 800;
+            letter-spacing: .08em;
+        }
+        .h3-prompt-builder-brand-meta {
+            display: flex;
+            align-items: center;
+            margin-left: auto;
+            padding: 0 12px;
+            border-left: 1px solid var(--h3-theme-border);
+            color: var(--h3-theme-text-muted);
+            font-size: 9.5px;
+            letter-spacing: .09em;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+        .h3-prompt-builder-status-strip {
+            display: flex;
+            align-items: stretch;
+            min-height: 27px;
+            overflow: hidden;
+            border-bottom: 1px solid var(--h3-theme-border);
+            background: var(--h3-theme-surface);
+        }
+        .h3-prompt-builder-status-item {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            min-width: 0;
+            padding: 5px 9px;
+            border-left: 1px solid var(--h3-theme-border-subtle);
+            white-space: nowrap;
+        }
+        .h3-prompt-builder-status-item:first-child {
+            border-left: 0;
+        }
+        .h3-prompt-builder-status-key {
+            color: var(--h3-theme-text-muted);
+            font-size: 9px;
+            font-weight: 700;
+            letter-spacing: .07em;
+            text-transform: uppercase;
+        }
+        .h3-prompt-builder-status-value {
+            max-width: 120px;
+            overflow: hidden;
+            color: var(--h3-theme-text);
+            font-size: 9.5px;
+            font-weight: 700;
+            text-overflow: ellipsis;
+            text-transform: uppercase;
+        }
+        .h3-prompt-builder-section {
+            margin: 0;
+            border: 0;
+            border-bottom: 1px solid var(--h3-theme-border);
+            background: var(--h3-theme-body);
+        }
+        .h3-prompt-builder-section:last-child {
+            border-bottom: 0;
+        }
+        .h3-prompt-builder-section-header {
+            display: flex;
+            align-items: center;
+            min-height: 30px;
+            border-bottom: 1px solid var(--h3-theme-border);
+            border-left: 3px solid var(--h3-theme-main);
+            background: var(--h3-theme-surface-raised);
+        }
+        .h3-prompt-builder-section-index {
+            width: 42px;
+            padding: 0 8px;
+            border-right: 1px solid var(--h3-theme-border);
+            color: var(--h3-theme-accent);
+            font: 800 10px/1 ui-monospace, SFMono-Regular, Consolas, monospace;
+            letter-spacing: .08em;
+            text-align: center;
+        }
+        .h3-prompt-builder-section-title {
+            padding: 0 10px;
+            color: var(--h3-theme-text);
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: .11em;
+            text-transform: uppercase;
+        }
+        .h3-prompt-builder-section-note {
+            margin-left: auto;
+            padding: 0 10px;
+            color: var(--h3-theme-text-muted);
+            font-size: 9px;
+            letter-spacing: .06em;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+        .h3-prompt-builder-section-body {
+            padding: 10px;
+            background: var(--h3-theme-body);
+        }
+        .h3-prompt-builder-section-body.fields {
+            padding: 0;
         }
         .h3-prompt-builder-load-row {
             display: block;
-            margin: 0 0 12px;
-            padding: 9px;
-            border: 1px solid rgba(196,181,253,.2);
-            border-radius: 7px;
-            background: rgba(24,18,34,.78);
-        }
-        .h3-prompt-builder-load-title {
-            display: flex;
-            align-items: baseline;
-            justify-content: space-between;
-            gap: 8px;
-            margin: 0 0 8px;
-            color: #eee7ff;
-            font-weight: 700;
-            font-size: 12px;
-        }
-        .h3-prompt-builder-load-title span {
-            color: #c4b5fd;
-            font-weight: 400;
-            font-size: 10.5px;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            background: transparent;
         }
         .h3-prompt-builder-load-actions {
             display: flex;
@@ -345,71 +854,66 @@ function ensurePromptBuilderStyle() {
             flex-wrap: wrap;
         }
         .h3-prompt-builder-load-button {
-            min-height: 28px;
-            padding: 4px 10px;
-            border: 1px solid rgba(196,181,253,.34);
-            border-radius: 5px;
-            background: #44336a;
-            color: #fff;
+            min-height: 30px;
+            padding: 5px 12px;
+            border: 1px solid var(--h3-theme-main);
+            background: var(--h3-theme-main);
+            color: var(--h3-theme-text);
             cursor: pointer;
             font: inherit;
+            font-weight: 800;
+            letter-spacing: .05em;
+            text-transform: uppercase;
         }
         .h3-prompt-builder-load-button:hover {
-            background: #554183;
+            border-color: var(--h3-theme-accent);
+            background: var(--h3-theme-accent);
         }
         .h3-prompt-builder-load-note {
-            color: #bdb4d5;
-            font-size: 11px;
+            color: var(--h3-theme-text-muted);
+            font-size: 10px;
+            letter-spacing: .02em;
         }
         .h3-prompt-builder-preset-bank {
-            margin: 0 0 12px;
-            padding: 9px;
-            border: 1px solid rgba(103,232,249,.2);
-            border-radius: 7px;
-            background: rgba(8,22,28,.76);
-        }
-        .h3-prompt-builder-preset-title {
-            display: flex;
-            align-items: baseline;
-            justify-content: space-between;
-            gap: 8px;
-            margin: 0 0 8px;
-            color: #d9fbff;
-            font-weight: 700;
-            font-size: 12px;
-        }
-        .h3-prompt-builder-preset-title span {
-            color: #9ddce6;
-            font-weight: 400;
-            font-size: 10.5px;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            background: transparent;
         }
         .h3-prompt-builder-preset-grid {
             display: grid;
-            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr) minmax(0, 1fr);
             gap: 8px;
-            margin: 0 0 8px;
+            margin: 0 0 9px;
         }
         .h3-prompt-builder-preset-field.full {
-            grid-column: 1 / -1;
+            grid-column: auto;
         }
         .h3-prompt-builder-preset-field label {
             display: block;
-            margin: 0 0 3px;
-            color: #bdeef5;
-            font-size: 10.5px;
+            margin: 0 0 4px;
+            color: var(--h3-theme-text-muted);
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: .07em;
+            text-transform: uppercase;
         }
         .h3-prompt-builder-preset-field input,
         .h3-prompt-builder-preset-field select {
             display: block;
             width: 100%;
             min-width: 0;
-            min-height: 27px;
-            padding: 4px 7px;
-            border: 1px solid rgba(255,255,255,.16);
-            border-radius: 5px;
-            background: #111b20;
-            color: #f1f7f8;
+            min-height: 30px;
+            padding: 5px 7px;
+            border: 1px solid var(--h3-theme-border);
+            background: var(--h3-theme-input);
+            color: var(--h3-theme-text);
             font: inherit;
+        }
+        .h3-prompt-builder-preset-field input:focus,
+        .h3-prompt-builder-preset-field select:focus {
+            outline: 0;
+            border-color: var(--h3-theme-main);
         }
         .h3-prompt-builder-preset-field select {
             cursor: pointer;
@@ -421,47 +925,65 @@ function ensurePromptBuilderStyle() {
             align-items: center;
         }
         .h3-prompt-builder-preset-button {
-            min-height: 27px;
-            padding: 4px 9px;
-            border: 1px solid rgba(255,255,255,.17);
-            border-radius: 5px;
-            background: #24333a;
-            color: #fff;
+            min-height: 29px;
+            padding: 4px 10px;
+            border: 1px solid var(--h3-theme-border);
+            background: var(--h3-theme-surface-raised);
+            color: var(--h3-theme-text);
             cursor: pointer;
             font: inherit;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: .06em;
+            text-transform: uppercase;
         }
         .h3-prompt-builder-preset-button.primary {
-            border-color: rgba(103,232,249,.45);
-            background: #155866;
+            border-color: var(--h3-theme-main);
+            background: var(--h3-theme-main);
+            color: var(--h3-theme-text);
         }
         .h3-prompt-builder-preset-button.danger {
-            border-color: rgba(248,113,113,.35);
-            background: #552328;
+            border-color: #e5484d;
+            background: transparent;
+            color: #ff8f91;
         }
         .h3-prompt-builder-preset-button:hover {
-            filter: brightness(1.12);
+            border-color: var(--h3-theme-accent);
+            background: var(--h3-theme-surface-raised);
+        }
+        .h3-prompt-builder-preset-button.primary:hover {
+            background: var(--h3-theme-accent);
+            color: var(--h3-theme-input);
+        }
+        .h3-prompt-builder-preset-button.danger:hover {
+            border-color: #ff6469;
+            background: #271315;
         }
         .h3-prompt-builder-preset-status {
             flex: 1 1 180px;
             min-width: 0;
-            color: #a8c8ce;
-            font-size: 10.5px;
+            color: var(--h3-theme-text-muted);
+            font-size: 10px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
         .h3-prompt-builder-panel-field {
-            margin: 0 0 10px;
+            margin: 0;
+            padding: 10px;
+            border-bottom: 1px solid var(--h3-theme-border-subtle);
         }
         .h3-prompt-builder-panel-field:last-child {
-            margin-bottom: 0;
+            border-bottom: 0;
         }
         .h3-prompt-builder-panel-label {
             display: block;
-            margin: 0 0 4px;
-            color: #cfcfcf;
-            font-size: 11px;
-            letter-spacing: .01em;
+            margin: 0 0 5px;
+            color: var(--h3-theme-text-muted);
+            font-size: 9.5px;
+            font-weight: 800;
+            letter-spacing: .09em;
+            text-transform: uppercase;
         }
         .h3-prompt-builder-panel-textarea {
             display: block;
@@ -471,16 +993,19 @@ function ensurePromptBuilderStyle() {
             resize: vertical !important;
             overflow: auto !important;
             padding: 8px;
-            border: 1px solid rgba(255,255,255,.14);
-            border-radius: 5px;
-            background: #101010;
-            color: #eee;
+            border: 1px solid var(--h3-theme-border);
+            background: var(--h3-theme-input);
+            color: var(--h3-theme-text);
             font: 12px/1.42 ui-monospace, SFMono-Regular, Consolas, monospace;
             white-space: pre-wrap;
         }
         .h3-prompt-builder-panel-textarea:focus {
-            outline: 1px solid rgba(120,170,255,.75);
-            border-color: rgba(120,170,255,.75);
+            outline: 0;
+            border-color: var(--h3-theme-main);
+        }
+        .h3-prompt-builder-section.shot-script .h3-prompt-builder-panel-textarea {
+            border-left: 3px solid var(--h3-theme-main);
+            background: var(--h3-theme-input);
         }
         textarea.h3-prompt-builder-textarea,
         .h3-prompt-builder-textarea textarea {
@@ -509,7 +1034,6 @@ function ensurePromptBuilderStyle() {
             max-height: 70vh !important;
         }
     `;
-    document.head?.appendChild(style);
 }
 
 function stopCanvasEvent(event) {
@@ -631,23 +1155,122 @@ function promptBuilderPanelHeight(root) {
         const borderTop = Number.parseFloat(style?.borderTopWidth || "0") || 0;
         const borderBottom = Number.parseFloat(style?.borderBottomWidth || "0") || 0;
 
-        // KursatAs 2026-08-20: sum the actual child boxes instead of reading
-        // root height or a bottom marker. Both can retain the previously
-        // allocated maximum height and therefore prevent shrink operations.
+        // KursatAs 2026-08-22: the flat editor owns only direct brand, status,
+        // and section blocks. Sum those blocks exactly once; measuring both a
+        // section and its nested fields would make every resize overgrow.
         let measured = paddingTop + paddingBottom + borderTop + borderBottom;
-        measured += elementOuterHeight(root.querySelector(".h3-prompt-builder-load-row"));
-        measured += elementOuterHeight(root.querySelector(".h3-prompt-builder-preset-bank"));
-        for (const field of root.querySelectorAll(".h3-prompt-builder-panel-field")) {
-            measured += promptBuilderPanelFieldHeight(field);
+        for (const child of root.children) {
+            measured += elementOuterHeight(child);
         }
         if (measured > 0) return Math.ceil(measured);
     }
     return PROMPT_BUILDER_TEXT_FIELD_ORDER.reduce((total, fieldName) => {
         return total + promptBuilderFieldMinHeight(fieldName) + 34;
-    }, 62);
+    }, 260);
+}
+
+function promptBuilderStatusValue(widgetName, value) {
+    if (widgetName === "shot_count" && Number(value) === 0) return "auto";
+    const text = String(value ?? "").trim();
+    return (text || "-").replaceAll("_", " ");
+}
+
+function syncPromptBuilderStatusStrip(node) {
+    const values = node?.__h3PromptBuilderStatusValues;
+    if (!(values instanceof Map)) return;
+    for (const [, widgetName] of PROMPT_BUILDER_STATUS_WIDGETS) {
+        const target = values.get(widgetName);
+        if (!(target instanceof HTMLElement)) continue;
+        target.textContent = promptBuilderStatusValue(
+            widgetName, widgetByName(node, widgetName)?.value);
+    }
+}
+
+function installPromptBuilderStatusCallbacks(node) {
+    for (const [, widgetName] of PROMPT_BUILDER_STATUS_WIDGETS) {
+        const widget = widgetByName(node, widgetName);
+        if (!widget || widget.__h3PromptBuilderStatusCallbackPatched) continue;
+        const originalCallback = widget.callback;
+        widget.callback = function () {
+            const result = originalCallback?.apply(this, arguments);
+            syncPromptBuilderStatusStrip(node);
+            return result;
+        };
+        widget.__h3PromptBuilderStatusCallbackPatched = true;
+    }
+}
+
+function createPromptBuilderBrand() {
+    const brand = document.createElement("div");
+    brand.className = "h3-prompt-builder-brand";
+
+    const code = document.createElement("span");
+    code.className = "h3-prompt-builder-brand-code";
+    code.textContent = "H3 / ADVANCE";
+
+    const title = document.createElement("span");
+    title.className = "h3-prompt-builder-brand-title";
+    title.textContent = "PROMPT BUILDER";
+
+    const meta = document.createElement("span");
+    meta.className = "h3-prompt-builder-brand-meta";
+    meta.textContent = "FLAT PROMPT EDITOR";
+    brand.append(code, title, meta);
+    return brand;
+}
+
+function createPromptBuilderStatusStrip(node) {
+    const strip = document.createElement("div");
+    strip.className = "h3-prompt-builder-status-strip";
+    node.__h3PromptBuilderStatusValues = new Map();
+
+    for (const [key, widgetName] of PROMPT_BUILDER_STATUS_WIDGETS) {
+        const item = document.createElement("span");
+        item.className = "h3-prompt-builder-status-item";
+
+        const keyElement = document.createElement("span");
+        keyElement.className = "h3-prompt-builder-status-key";
+        keyElement.textContent = key;
+
+        const valueElement = document.createElement("span");
+        valueElement.className = "h3-prompt-builder-status-value";
+        item.append(keyElement, valueElement);
+        strip.append(item);
+        node.__h3PromptBuilderStatusValues.set(widgetName, valueElement);
+    }
+    installPromptBuilderStatusCallbacks(node);
+    syncPromptBuilderStatusStrip(node);
+    return strip;
+}
+
+function createPromptBuilderFlatSection(index, title, note, className = "") {
+    const section = document.createElement("section");
+    section.className = `h3-prompt-builder-section ${className}`.trim();
+
+    const header = document.createElement("div");
+    header.className = "h3-prompt-builder-section-header";
+
+    const indexElement = document.createElement("span");
+    indexElement.className = "h3-prompt-builder-section-index";
+    indexElement.textContent = String(index).padStart(2, "0");
+
+    const titleElement = document.createElement("span");
+    titleElement.className = "h3-prompt-builder-section-title";
+    titleElement.textContent = title;
+
+    const noteElement = document.createElement("span");
+    noteElement.className = "h3-prompt-builder-section-note";
+    noteElement.textContent = note;
+
+    const body = document.createElement("div");
+    body.className = "h3-prompt-builder-section-body";
+    header.append(indexElement, titleElement, noteElement);
+    section.append(header, body);
+    return { section, body };
 }
 
 function syncPromptBuilderDomPanelFromWidgets(node) {
+    syncPromptBuilderStatusStrip(node);
     const textareas = node?.__h3PromptBuilderTextareas;
     if (!textareas) return;
     for (const [fieldName, textarea] of textareas.entries()) {
@@ -920,7 +1543,7 @@ function setPromptBuilderPresetStatus(node, text, isError = false) {
     const controls = node?.__h3PromptPresetControls;
     if (!controls?.status) return;
     controls.status.textContent = text || "";
-    controls.status.style.color = isError ? "#fecaca" : "#a8c8ce";
+    controls.status.style.color = isError ? "#ff8f91" : H3_FLAT_THEME.textMuted;
     requestPromptBuilderPanelResize(node);
 }
 
@@ -1126,16 +1749,6 @@ function createPromptBuilderPresetBank(node) {
     const root = document.createElement("div");
     root.className = "h3-prompt-builder-preset-bank";
 
-    const title = document.createElement("div");
-    title.className = "h3-prompt-builder-preset-title";
-    title.append(
-        document.createTextNode("Prompt Preset Bank"),
-        (() => {
-            const span = document.createElement("span");
-            span.textContent = "global templates; no image/seed/project data";
-            return span;
-        })());
-
     const grid = document.createElement("div");
     grid.className = "h3-prompt-builder-preset-grid";
 
@@ -1192,7 +1805,7 @@ function createPromptBuilderPresetBank(node) {
     status.textContent = "Preset bank loading...";
     buttons.append(loadButton, saveButton, deleteButton, status);
 
-    root.append(title, grid, buttons);
+    root.append(grid, buttons);
 
     node.__h3PromptPresetControls = {
         root,
@@ -1242,18 +1855,18 @@ function createPromptBuilderPresetBank(node) {
 
 function ensurePromptBuilderPresetBank(node, panelRoot) {
     if (!(panelRoot instanceof HTMLElement)) return;
+    const mount = panelRoot.querySelector(".h3-prompt-builder-preset-mount");
+    if (!(mount instanceof HTMLElement)) return;
     const existingBanks = [
         ...panelRoot.querySelectorAll(".h3-prompt-builder-preset-bank"),
     ];
     const keep = node.__h3PromptPresetControls?.root instanceof HTMLElement
-        && node.__h3PromptPresetControls.root.parentElement === panelRoot
+        && node.__h3PromptPresetControls.root.parentElement === mount
         ? node.__h3PromptPresetControls.root
         : null;
 
-    // KursatAs 2026-08-20: classic ComfyUI DOM widgets can report
-    // isConnected=false even while visible inside the node. Rely on actual
-    // panelRoot children instead and collapse any duplicate preset banks that
-    // were created by repeated layout passes.
+    // KursatAs 2026-08-22: keep the preset controls inside their numbered flat
+    // section while still removing duplicates created by repeated layout passes.
     for (const bank of existingBanks) {
         if (bank !== keep) bank.remove();
     }
@@ -1262,8 +1875,7 @@ function ensurePromptBuilderPresetBank(node, panelRoot) {
         return;
     }
 
-    const firstField = panelRoot.querySelector(".h3-prompt-builder-panel-field");
-    panelRoot.insertBefore(createPromptBuilderPresetBank(node), firstField);
+    mount.append(createPromptBuilderPresetBank(node));
 }
 
 function installPromptBuilderTextPanel(node) {
@@ -1288,23 +1900,22 @@ function installPromptBuilderTextPanel(node) {
 
     const root = document.createElement("div");
     root.className = "h3-prompt-builder-panel";
+    root.dataset.h3Theme = "flat-2026-08-22";
     root.addEventListener("pointerdown", stopCanvasEvent);
     root.addEventListener("pointermove", stopCanvasEvent);
     root.addEventListener("pointerup", stopCanvasEvent);
     root.addEventListener("wheel", stopCanvasEvent);
 
+    // KursatAs 2026-08-22: the editor is deliberately divided into flat,
+    // numbered functional sections. Hidden Python widgets remain the sole
+    // serialized value carriers, preserving existing workflows by name.
+    root.append(createPromptBuilderBrand());
+    root.append(createPromptBuilderStatusStrip(node));
+
+    const projectSection = createPromptBuilderFlatSection(
+        1, "PROJECT", "PROJECT-LOCAL RESTORE", "project");
     const loadRow = document.createElement("div");
     loadRow.className = "h3-prompt-builder-load-row";
-
-    const loadTitle = document.createElement("div");
-    loadTitle.className = "h3-prompt-builder-load-title";
-    loadTitle.append(
-        document.createTextNode("Project Prompt Tools"),
-        (() => {
-            const span = document.createElement("span");
-            span.textContent = "project-local restore";
-            return span;
-        })());
 
     const loadActions = document.createElement("div");
     loadActions.className = "h3-prompt-builder-load-actions";
@@ -1312,7 +1923,7 @@ function installPromptBuilderTextPanel(node) {
     const loadButton = document.createElement("button");
     loadButton.type = "button";
     loadButton.className = "h3-prompt-builder-load-button";
-    loadButton.textContent = "Load project prompts";
+    loadButton.textContent = "LOAD PROJECT PROMPTS";
     loadButton.addEventListener("pointerdown", stopCanvasEvent);
     loadButton.addEventListener("click", (event) => {
         event.preventDefault();
@@ -1324,16 +1935,41 @@ function installPromptBuilderTextPanel(node) {
     loadNote.className = "h3-prompt-builder-load-note";
     loadNote.textContent = "loads editable prompts from project_picker or project_name";
     loadActions.append(loadButton, loadNote);
-    loadRow.append(loadTitle, loadActions);
-    root.append(loadRow);
-    root.append(createPromptBuilderPresetBank(node));
+    loadRow.append(loadActions);
+    projectSection.body.append(loadRow);
+    root.append(projectSection.section);
+
+    const presetSection = createPromptBuilderFlatSection(
+        2, "PRESETS", "GLOBAL TEMPLATES / PROMPTS ONLY", "presets");
+    presetSection.body.classList.add("h3-prompt-builder-preset-mount");
+    presetSection.body.append(createPromptBuilderPresetBank(node));
+    root.append(presetSection.section);
+
+    const identitySection = createPromptBuilderFlatSection(
+        3, "IDENTITY", "REFERENCE IDENTITY CONTRACT", "identity");
+    identitySection.body.classList.add("fields");
+
+    const sceneSection = createPromptBuilderFlatSection(
+        4, "SCENE", "GLOBAL / STYLE / SOUND", "scene");
+    sceneSection.body.classList.add("fields");
+
+    const shotSection = createPromptBuilderFlatSection(
+        5, "SHOT SCRIPT", "CUTS STAY INSIDE THIS CLIP", "shot-script");
+    shotSection.body.classList.add("fields");
 
     node.__h3PromptBuilderTextareas = new Map();
-    for (const fieldName of PROMPT_BUILDER_TEXT_FIELD_ORDER) {
-        const { field, textarea } = createPromptBuilderPanelTextarea(node, fieldName);
-        node.__h3PromptBuilderTextareas.set(fieldName, textarea);
-        root.append(field);
+    for (const [sectionName, sectionBody] of [
+        ["identity", identitySection.body],
+        ["scene", sceneSection.body],
+        ["shot", shotSection.body],
+    ]) {
+        for (const fieldName of PROMPT_BUILDER_SECTION_FIELDS[sectionName]) {
+            const { field, textarea } = createPromptBuilderPanelTextarea(node, fieldName);
+            node.__h3PromptBuilderTextareas.set(fieldName, textarea);
+            sectionBody.append(field);
+        }
     }
+    root.append(identitySection.section, sceneSection.section, shotSection.section);
 
     const widget = node.addDOMWidget?.(PROMPT_BUILDER_PANEL_WIDGET_NAME, "prompt text fields", root, {
         serialize: false,
@@ -1365,11 +2001,21 @@ function installPromptBuilderTextPanel(node) {
         collapseNativePromptTextWidget(widgetByName(node, fieldName));
     }
 
-    // KursatAs 2026-08-20: the load button now lives above the first
-    // prompt textarea inside the DOM panel, so it cannot be hidden behind
-    // multiline classic canvas widgets.
+    // KursatAs 2026-08-22: project/preset controls and grouped prompt bodies
+    // live in one DOM panel, so native multiline widgets cannot overlap them.
     syncPromptBuilderDomPanelFromWidgets(node);
     requestPromptBuilderPanelResize(node);
+}
+
+function applyPromptBuilderFlatNodeIdentity(node) {
+    if (!isPromptBuilderNode(node)) return;
+    // KursatAs 2026-08-22: keep the canvas identity synchronized with the
+    // package-wide palette used by the Prompt Builder DOM editor.
+    node.color = H3_FLAT_THEME.title;
+    node.bgcolor = H3_FLAT_THEME.body;
+    node.boxcolor = H3_FLAT_THEME.accent;
+    const boxShape = globalThis.LiteGraph?.BOX_SHAPE;
+    if (boxShape !== undefined) node.shape = boxShape;
 }
 
 function findTextareaElements(widget) {
@@ -1518,6 +2164,7 @@ function makePromptBuilderWidgetResizable(widget, fieldName, minHeight) {
 function applyPromptBuilderTextLayout(node) {
     if (!isPromptBuilderNode(node)) return;
     ensurePromptBuilderStyle();
+    applyPromptBuilderFlatNodeIdentity(node);
     installPromptBuilderDomObserver();
     installPromptBuilderTextPanel(node);
 
@@ -1764,10 +2411,24 @@ app.registerExtension({
     beforeConfigureGraph(graphData) {
         // Runs before the nodes are built, so the splice lands before any
         // widget reads its value - and before ComfyUI range-checks it.
-        let n = 0, c = 0;
+        let n = 0, c = 0, p = 0, r = 0;
         for (const node of graphData?.nodes ?? []) {
+            if (PROMPT_BUILDER_NODES.has(node?.type)
+                    && repairPromptBuilderLayout(node, graphData?.links)) p++;
+            if (PROJECT_NODES.has(node?.type)
+                    && repairProjectLayout(node, graphData?.links)) r++;
             if (H3_CONTROL_NODES.has(node?.type)) { if (repairMultishotAdvanceControlsLayout(node)) c++; continue; }
             if (SAMPLER_NODES.has(node?.type) && repairLegacyLayout(node)) n++;
+        }
+        if (p) {
+            // KursatAs 2026-08-22: old Prompt Builder saves are repaired by
+            // widget name, including converted-widget input target slots.
+            h3Console("warn", `mapped ${p} Multishot Advance Prompt Builder panel(s) to the grouped control/options/text layout. Save the workflow to make the repair permanent.`);
+        }
+        if (r) {
+            // KursatAs 2026-08-22: keep setup, script and override fields in
+            // their intended Project order without shifting saved values.
+            h3Console("warn", `mapped ${r} Multishot Advance Project panel(s) to the setup/script/override layout. Save the workflow to make the repair permanent.`);
         }
         if (c) {
             h3Console("warn", `mapped ${c} Multishot Advance Controls panel(s) to integrated aspect/MP/snap controls with the new fixed seed slot.`);

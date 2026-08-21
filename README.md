@@ -5,9 +5,8 @@ Focused MiniMax-H3 multi-shot video nodes for ComfyUI.
 This project is derived from the MIT-licensed
 [ComfyUI-H3-Multishot](https://github.com/jlucasmcrell/ComfyUI-H3-Multishot)
 work by RiftCast / jlucasmcrell. This repository contains ComfyUI custom-node
-code. Model files are not bundled; optional example workflows may be included
-under `example_workflows/` for reference. The Advance fork keeps the H3
-long-form workflow focused: a small node surface, a unified loader, centralized
+code. Model files are not bundled. The Advance fork keeps the H3 long-form
+workflow focused: a small node surface, a unified loader, centralized
 controls, and a shot cache designed for fast iteration on multi-scene prompts.
 
 A key Advance feature is the Multishot Advance Project. It gives long multi-shot
@@ -16,12 +15,28 @@ reopen the same named project later, edit a shot, and continue from the first
 changed shot while safe earlier cached state is reused. This is meant for
 iterative video work, not for storing final video outputs.
 
+## Example Workflows
+
+- [Full-Ref](example_workflows/H3-Multishot-Adv_Full-Ref_Ex.json): Direct
+  single-reference workflow. It supports independent clip resampling through
+  the active session cache, but only during the current ComfyUI session.
+- [Full-Ref With Project](example_workflows/H3-Multishot-Adv_Full-Ref_Ex_With_Project.json):
+  Persistent single-reference workflow. It can be reopened after restarting
+  ComfyUI to continue, modify, or independently resample clips.
+- [Two-Ref](example_workflows/H3-Multishot-Adv_Full-Ref_Two-Ref_Ex.json): Direct
+  two-reference workflow with `1,1` subject mapping. Independent clip
+  resampling is available only during the current ComfyUI session.
+- [Two-Ref With Project](example_workflows/H3-Multishot-Adv_Full-Ref_Two-Ref_Ex_With_Project.json):
+  Persistent two-reference workflow. It can be loaded after restarting
+  ComfyUI and then continued, modified, or independently resampled.
+
 ## What this node pack is for
 
 MiniMax-H3 is strongest in short clips. This pack chains those clips into a
 longer sequence while keeping the workflow practical for prompt iteration:
 
-- write one script with shots separated by `---`;
+- write one script with independent target clips separated by `---`, using
+  `[Shot N]` for camera shots/cuts inside each clip;
 - change a later shot without re-rendering every earlier compatible shot;
 - save a named project, close ComfyUI, reopen it later and continue editing
   from the first changed shot;
@@ -54,16 +69,38 @@ Support nodes:
 | `MultishotAdvanceMarkdownPreview` / Multishot Advance Markdown Preview | Displays connected STRING/TEXT or markdown in the node UI and passes the same text through from `text_out`. |
 | `MultishotAdvanceSpeedBoosters` / Multishot Advance Speed Boosters (optional packs) | Applies optional H3 speed/VRAM helper patches when the matching external packs are installed. |
 
+### Loader activation memory reserve
+
+`activation_reserve_gb` on Multishot Advance Multi Model Loader controls how
+activation memory is estimated for the selected H3 model:
+
+- `-1` is the default; any negative value keeps ComfyUI's stock memory
+  estimator and disables the H3 reserve override.
+- `0` enables H3 AUTO mode, which sizes the reserve for the actual render shape
+  and refines its estimate from measured peak usage.
+- A positive value pins that many GiB as a manual reserve. A manual value is
+  resolution-specific and may perform poorly when reused for another render
+  shape.
+
 ## Prompt format
 
-Use plain text and separate shots with `---`:
+The sampler treats `---` and `[Shot N]` as different levels:
+
+- `---` starts the next independent target video clip and therefore the next
+  sampler execution.
+- `[Shot 1]`, `[Shot 2]`, `[Shot 3]` describe camera shots/cuts inside one
+  target clip. Every independent `---` clip restarts at `[Shot 1]`.
+
+Plain text is accepted, but each block is normalized into an official H3
+contract before conditioning:
 
 ```text
-Shot 1 prompt...
+[Shot 1] First target clip...
 ---
-Shot 2 prompt...
+[Shot 1] Second target clip...
+[Shot 2] At 00:03.000, Cut to a closer view...
 ---
-Shot 3 prompt...
+[Shot 1] Third target clip...
 ```
 
 JSON is also accepted:
@@ -74,6 +111,96 @@ JSON is also accepted:
 
 When `shot_count` is higher than the number of prompt blocks, the sampler keeps
 the existing fallback behavior and reuses the previous prompt for missing shots.
+
+### Base task modes: T2VA, I2VA, FL2VA and L2VA
+
+Base prompts use exactly these three sections:
+
+```text
+integrated_multimodal_description:
+[Shot 1] ...
+
+overall_soundscape:
+...
+
+non_diegetic_music:
+N/A
+```
+
+The sampler resolves the task mode from actual keyframe tensors, not from the
+checkpoint filename, continuity selector or prompt wording:
+
+| Runtime keyframes | Resolved task | Required text behavior |
+| --- | --- | --- |
+| no first/last frame | `T2VA` | no image-alignment preamble |
+| `first_frame` only | `I2VA` | canonical 0.00-second first-frame alignment |
+| `first_frame` + `last_frame` | `FL2VA` | canonical first/final alignment using the real duration |
+| `last_frame` only | `L2VA` | canonical final-frame alignment using the real duration |
+
+`start_image` is an identity/reference seed retained for compatibility. It is
+not a concrete I2VA first frame. Use `first_frame` and `last_frame` when the
+opening or ending composition must be fixed.
+
+### Full-reference contract
+
+When real reference items are present, the final prompt uses exactly six
+sections in this order:
+
+```text
+subject_definitions:
+...
+summary:
+[reference generation] ...
+retention_analysis:
+...
+detailed_description:
+[Shot 1] ...
+overall_soundscape:
+...
+non_diegetic_music:
+N/A
+```
+
+Picture, Video and Audio labels are assigned from the actual runtime reference
+registry. A manually written label without a matching runtime item is rejected.
+Identity-only pictures belong to their Subject definition; concrete keyframes,
+storyboards and video/audio roles receive their own role-appropriate definition
+and retention marker. Base `images=` alignment and full-reference
+`minimax_ref_items` are never mixed in the same target clip.
+
+`global_context:` is accepted only as a legacy importer header. Its content is
+migrated into the official description section and the header is not emitted in
+a final prompt.
+
+The contracts follow the official MiniMax guides:
+
+- [MiniMax-H3 base prompt writing guide](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md)
+- [MiniMax-H3 full-reference prompt writing guide](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md)
+
+### Task mode is not continuity
+
+`continuity` controls how separate generated clips hand state to the next clip:
+`cut`, `first_frame`, `flf_chain`, `context_pin`, `latent_handoff` and related
+modes affect inter-clip memory, pins or joins. It does not declare T2VA/I2VA/
+FL2VA/L2VA. For example, `continuity=first_frame` can create a generated handoff
+frame for later clips, while the first target clip remains T2VA unless a real
+user `first_frame` tensor is connected.
+
+### Structured dialogue and silent clips
+
+Use stable speaker events and exact dialogue tags:
+
+```text
+[Shot 1] (S1) turns toward the control panel.
+(S1) <d>[English] The signal is stable.</d>
+```
+
+Do not use quotation marks alone to indicate speech. Text such as a neon sign
+reading `"OPEN ALL NIGHT"` remains on-screen text and does not activate voice
+references. `speech_policy=force_silent` adds positive observable behavior to
+the description and soundscape: relaxed closed mouths, visible performance,
+environmental ambience and physical action sounds. It does not append negative
+CFG-style prose outside the official sections.
 
 ## Multishot Advance Prompt Builder
 
@@ -93,10 +220,12 @@ Multishot Advance Prompt Builder.reference_subjects_out -> Multishot Advance Sam
 Multishot Advance Prompt Builder.compiled_preview -> Multishot Advance Markdown Preview.text
 ```
 
-The builder can write MiniMax-H3 `subject_definitions` and
-`retention_analysis` blocks into each effective shot. When the sampler sees
-that manual block, it skips its automatic subject block so the prompt does not
-receive duplicate identity/retention instructions.
+The builder stores editable intent and produces a preview, but the sampler is
+the final authority. It rebuilds each target clip only after the actual
+keyframe tensors and reference payloads are known, then validates section
+order, task mode and every Picture/Video/Audio label against the central
+runtime registry. This prevents duplicate identity blocks and labels that do
+not have a real conditioning item.
 
 When a project is rendered with `prompt_builder_state` connected, `project.json`
 also stores the builder's editable fields. After reopening ComfyUI, add/open the
@@ -120,16 +249,40 @@ New Prompt Builder authoring helpers are optional and default-safe:
   official first-frame anchor wording to Shot 1; `storyboard_reference` uses the
   image as composition/storyboard guidance; `identity + first_frame_anchor`
   combines the identity note with the Shot 1 anchor.
-- `shot_template` can wrap every effective shot as a director card, H3 base
-  sections, or H3 reference sections. `Off` preserves the old manual shot text
-  behavior.
-- `soundscape_prompt` and `music_prompt` feed the H3 section templates when
-  they are enabled. They do not add anything special when the template is
-  `Off`.
+- `prompt_contract` records `auto`, `base` or `full_reference` authoring
+  intent. `auto` selects full-reference only when declared reference items are
+  present; the sampler still validates the result against runtime payloads.
+- `task_mode` records T2VA/I2VA/FL2VA/L2VA intent for authoring and project
+  persistence. Actual `first_frame`/`last_frame` tensors determine the final
+  base task mode at sampling time.
+- `reference_video_role` describes the visual use of a declared video.
+  `reference_video_audio_role` independently describes its audio use, so an
+  ambience/rhythm/copy source is not accidentally treated as a voice reference.
+- `shot_template` does not enable or disable canonical prompt compilation;
+  `prompt_contract` remains the primary contract selector. With
+  `prompt_contract=auto`, `H3 base sections` and `H3 reference sections` act as
+  legacy compatibility hints for choosing the contract. `Director card`
+  prefixes an active camera preset with `Camera:`, while `Off` makes no
+  template-specific camera change. Every mode still compiles the appropriate
+  canonical base or full-reference sections.
+- `soundscape_prompt` and `music_prompt` always feed the canonical
+  `soundscape` and `non_diegetic_music` section bodies for both base and
+  full-reference prompts. Their behavior is independent of `shot_template`.
 - `report` now includes lint warnings/suggestions, and the extra
   `compiled_preview` output shows the exact final prompt text as markdown.
 - `Multishot Advance Markdown Preview` displays any connected STRING/TEXT value
   in its node UI and passes the same text through from `text_out`.
+
+### Cartridge wiring
+
+`Multishot Advance Cartridge Loader (.riftcast)` exposes a typed
+`cartridge_metadata` output. Connect it to the Prompt Builder input with the
+same name. The metadata supplies label-free identity prose and speaker intent;
+it never hard-codes `<Picture N>`, `<Audio N>` or `(S1)`. Connect the cartridge
+image and voice outputs to the normal sampler reference sockets and set the
+matching reference counts/roles in the Builder. The sampler's central registry
+then assigns the real labels from those wired payloads. A voice reference is
+used only by clips with structured or otherwise explicit foreground speech.
 
 ## Multishot Advance Video Save/Player
 
@@ -217,27 +370,23 @@ If the Project node's `script` input is empty and a project with the same
 
 ## Known issues / current workaround
 
-### Silent shots may invent speech unless speech intent is explicit
+### Make speech intent explicit
 
-MiniMax-H3 can sometimes generate random spoken audio in a shot that was meant
-to be silent, especially when a previous shot carried a voice reference or
-`self_anchor_voice` is enabled. The sampler now guards silent shots by keeping
-voice/audio references out of conditioning unless the shot prompt clearly asks
-for foreground speech.
+MiniMax-H3 can invent spoken audio when intent is ambiguous, especially after a
+clip with a voice reference or when `self_anchor_voice` is enabled. The sampler
+keeps voice/timbre references out of conditioning unless the target clip
+contains structured or otherwise explicit foreground speech.
 
-Temporary prompt workaround: mark speaking shots explicitly:
-
-```text
-[dialogue]
-He says: "I finally found it."
-```
-
-For shots that should not speak, mark them explicitly as silent:
+Write speaking events with stable speaker ids and structured dialogue:
 
 ```text
-[silent]
-No dialogue. No speech. Ambient sound only.
+[Shot 1] (S1) examines the receiver.
+(S1) <d>[English] I finally found it.</d>
 ```
+
+For a deliberately silent clip, choose `speech_policy=force_silent`. The
+compiler adds positive visual and soundscape behavior inside the official
+sections; negative prose such as `No dialogue` is neither required nor added.
 
 ### fl2va/ref2va checkpoint warnings are informational
 
@@ -246,13 +395,11 @@ Some continuity/reference modes can print warnings when a workflow uses an
 warnings do not stop the workflow. They tell the user that certain
 reference-bank or identity-reference slots may be ignored by that model variant.
 
-This is not always a bad result in practice. See
-`example_workflows/H3-Multishot-Advance_PROJECT_Example.json` for a starter
-project workflow. Many users report that `fl2va` can produce equal or better
-visual quality in some scenes, even when the sampler prints reference-row
-warnings. If the render continues and the output looks better for the scene,
-using `fl2va` is a valid choice. Use `ref2va` when the workflow specifically
-depends on reference-row identity behavior.
+This is not always a bad result in practice. Many users report that `fl2va` can
+produce equal or better visual quality in some scenes, even when the sampler
+prints reference-row warnings. If the render continues and the output looks
+better for the scene, using `fl2va` is a valid choice. Use `ref2va` when the
+workflow specifically depends on reference-row identity behavior.
 
 ## Shot cache
 
@@ -326,16 +473,11 @@ replacement for the `MiniMaxH3MotionContext` node id expected by `context_pin`.
   when they no longer need them.
 ---
 - Model files are not included.
-- `example_workflows/` files, when present, are intentionally basic starter
-  workflows. They are provided for quick setup and connection reference, not as
-  final production graphs. They can be used as starting points with either
-  `fl2va` or `ref2va` checkpoints; adjust local model paths, references,
-  prompts, and continuity settings for the actual project.
 - This is not a drop-in replacement for old upstream workflows. Node names and
   the workflow layout were intentionally cleaned up.
-- The older prompt-writer bundle used by upstream workflows is not bundled here.
-  Manual prompt blocks and the sampler's own prompt splitting are the intended
-  path.
+- The older upstream prompt-writer bundle is not bundled here. Use the Advance
+  Prompt Builder or supply a contract-valid prompt; the sampler performs final
+  clip splitting, registry assignment and validation.
 
 ## Credits
 

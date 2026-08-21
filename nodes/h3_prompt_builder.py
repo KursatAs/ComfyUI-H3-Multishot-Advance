@@ -13,6 +13,15 @@ except Exception:
     _H3ExecutionBlocker = None
 
 try:
+    from .h3_notify import h3_warning as _h3_warning
+except Exception:
+    try:
+        from h3_notify import h3_warning as _h3_warning
+    except Exception:
+        def _h3_warning(*_args, **_kwargs):
+            return False
+
+try:
     from .h3_prompt_importer import (
         external_prompt_fingerprint as _h3_pb_external_fingerprint,
         import_external_prompt as _h3_pb_import_external_prompt,
@@ -26,6 +35,9 @@ try:
         ReferenceRole as _H3ReferenceRole,
         compile_base_prompt as _h3_compile_base_prompt,
         compile_full_reference_prompt as _h3_compile_full_reference_prompt,
+        renumber_shot_declarations as _h3_renumber_shot_declarations,
+        shot_declarations as _h3_shot_declarations,
+        validate_shot_timeline as _h3_validate_shot_timeline,
     )
     from .h3_speech_guard import (
         h3_apply_silent_description_policy as _h3_apply_silent_description_policy,
@@ -46,12 +58,16 @@ except ImportError:
         ReferenceRole as _H3ReferenceRole,
         compile_base_prompt as _h3_compile_base_prompt,
         compile_full_reference_prompt as _h3_compile_full_reference_prompt,
+        renumber_shot_declarations as _h3_renumber_shot_declarations,
+        shot_declarations as _h3_shot_declarations,
+        validate_shot_timeline as _h3_validate_shot_timeline,
     )
     from h3_speech_guard import (
         h3_apply_silent_description_policy as _h3_apply_silent_description_policy,
         h3_apply_silent_soundscape_policy as _h3_apply_silent_soundscape_policy,
         h3_detect_foreground_speech as _h3_detect_foreground_speech,
     )
+_H3_PB_CARTRIDGE_METADATA_TYPE = "MULTISHOT_ADVANCE_CARTRIDGE_METADATA"
 
 
 def _h3_pb_clean_block(text):
@@ -91,6 +107,28 @@ def _h3_pb_int(value, fallback=0):
         return int(fallback)
 
 
+def _h3_pb_cartridge_metadata(value):
+    if not isinstance(value, dict):
+        return None
+    if value.get("type") != _H3_PB_CARTRIDGE_METADATA_TYPE:
+        return None
+    name = _h3_pb_one_line(value.get("name"))
+    identity = _h3_pb_clean_block(value.get("identity_description"))
+    if not name or not identity:
+        return None
+    return {
+        "name": name,
+        "identity_description": identity,
+        "speaker_tag": _h3_pb_one_line(value.get("speaker_tag")),
+        "accent_line": _h3_pb_one_line(value.get("accent_line")),
+        "available_reference_images": max(
+            0, _h3_pb_int(value.get("available_reference_images"), 0)),
+        "audio_role": _h3_pb_choice(
+            value.get("audio_role"), _H3_PB_REFERENCE_VIDEO_AUDIO_ROLES,
+            "voice_timbre_reference"),
+    }
+
+
 def _h3_pb_clamp_int(value, lo, hi, fallback=0):
     return max(int(lo), min(int(hi), _h3_pb_int(value, fallback)))
 
@@ -124,10 +162,14 @@ _H3_PB_PRESET_UNCATEGORIZED = "Uncategorized"
 _H3_PB_PRESET_STATE_FIELDS = [
     "subject_name",
     "identity_mode",
+    "prompt_contract",
+    "task_mode",
     "reference_images",
     "reference_image_groups",
     "reference_image_role",
     "reference_videos",
+    "reference_video_role",
+    "reference_video_audio_role",
     "reference_audios",
     "global_placement",
     "style_preset",
@@ -143,11 +185,7 @@ _H3_PB_PRESET_STATE_FIELDS = [
     "soundscape_prompt",
     "music_prompt",
     "shot_script",
-    "prompt_contract",
-    "task_mode",
-    "reference_video_role",
     "external_prompt_import_payload",
-    "reference_video_audio_role",
 ]
 
 
@@ -522,7 +560,6 @@ def _h3_pb_reference_subjects_out(groups):
     return ",".join(str(x) for x in counts)
 
 
-_H3_PB_SHOT_LABEL_RE = _re.compile(r"\[Shot\s+[1-9]\d*]", _re.IGNORECASE)
 _H3_PB_FIRST_SHOT_TIME_RE = _re.compile(
     r"^\s*At\s+\d{2}:\d{2}\.\d{3},?\s*", _re.IGNORECASE)
 _H3_PB_PLAIN_REFERENCE_RE = _re.compile(
@@ -811,21 +848,25 @@ def _h3_pb_resolve_prompt_contract(prompt_contract, shot_template,
 def _h3_pb_local_shot_body(shot, camera_preset, shot_template,
                            description_preamble, base_contract):
     text = _h3_pb_clean_block(shot) or "N/A"
-    counter = [0]
-
-    def replace_shot(_match):
-        counter[0] += 1
-        return "[Shot %d]" % counter[0]
-
-    text = _H3_PB_SHOT_LABEL_RE.sub(replace_shot, text)
-    if not counter[0]:
+    text, declaration_count = _h3_renumber_shot_declarations(text)
+    if not declaration_count:
         text = "[Shot 1] " + text
-    first = _H3_PB_SHOT_LABEL_RE.search(text)
-    if first is None:
+    timeline_errors = [
+        issue for issue in _h3_validate_shot_timeline(text)
+        if issue.level.value == "error"
+    ]
+    if timeline_errors:
+        raise RuntimeError(
+            "Prompt Builder shot timeline is invalid: "
+            + "; ".join(issue.message for issue in timeline_errors)
+        )
+    declarations = _h3_shot_declarations(text)
+    if not declarations:
         raise RuntimeError("Prompt Builder failed to establish [Shot 1].")
+    first = declarations[0]
     before = text[:first.start()].strip()
     after = _H3_PB_FIRST_SHOT_TIME_RE.sub(
-        "", text[first.end():], count=1).strip()
+        "", text[first.end("label"):], count=1).strip()
     camera = _h3_pb_sentence(
         _h3_pb_preset_text(_H3_PB_CAMERA_PRESETS, camera_preset))
     if shot_template == "Director card" and camera:
@@ -1079,6 +1120,22 @@ class MultishotAdvancePromptBuilder:
                            "retention blocks. Plain mode only prepends the "
                            "description as text."
             }),
+            # KursatAs 2026-08-22: keep visible prompt controls grouped above
+            # the multiline prompt editor; frontend migration preserves old
+            # positional workflow values and converted-widget input links.
+            "prompt_contract": (_H3_PB_PROMPT_CONTRACTS, {
+                "default": "auto",
+                "tooltip": "Builder intent only. auto selects full_reference "
+                            "when declared refs exist, otherwise base. The "
+                            "Sampler validates the final contract from actual "
+                            "runtime tensors and references."
+            }),
+            "task_mode": (_H3_PB_TASK_MODES, {
+                "default": "auto",
+                "tooltip": "Base task intent stored in builder/project state. "
+                            "The Sampler resolves T2VA/I2VA/FL2VA/L2VA from "
+                            "actual first/last-frame tensors."
+            }),
             "reference_images": ("INT", {
                 "default": 1, "min": 0, "max": 16, "step": 1,
                 "tooltip": "How many <Picture N> references the prompt should "
@@ -1103,6 +1160,20 @@ class MultishotAdvancePromptBuilder:
                 "default": 0, "min": 0, "max": 4, "step": 1,
                 "tooltip": "How many <Video N> references the prompt should "
                            "name."
+            }),
+            "reference_video_role": (_H3_PB_REFERENCE_VIDEO_ROLES, {
+                "default": "video_structure_reference",
+                "tooltip": "Explicit role for declared <Video N> items. "
+                            "Only video_continuation_source produces the "
+                            "video continuation task type."
+            }),
+            "reference_video_audio_role": (_H3_PB_REFERENCE_VIDEO_AUDIO_ROLES, {
+                "default": "voice_timbre_reference",
+                "tooltip": "Audio role independent from reference_video_role. "
+                           "Voice timbre enters only clips with structured or "
+                           "explicit foreground speech; ambience, rhythm and "
+                           "copy roles can condition silent clips. off ignores "
+                           "the paired reference_video_audio signal."
             }),
             "reference_audios": ("INT", {
                 "default": 0, "min": 0, "max": 4, "step": 1,
@@ -1211,25 +1282,6 @@ class MultishotAdvancePromptBuilder:
                 "tooltip": "Internal one-shot import marker. The frontend "
                             "keeps this hidden."
             }),
-            "prompt_contract": (_H3_PB_PROMPT_CONTRACTS, {
-                "default": "auto",
-                "tooltip": "Builder intent only. auto selects full_reference "
-                            "when declared refs exist, otherwise base. The "
-                            "Sampler validates the final contract from actual "
-                            "runtime tensors and references."
-            }),
-            "task_mode": (_H3_PB_TASK_MODES, {
-                "default": "auto",
-                "tooltip": "Base task intent stored in builder/project state. "
-                            "The Sampler resolves T2VA/I2VA/FL2VA/L2VA from "
-                            "actual first/last-frame tensors."
-            }),
-            "reference_video_role": (_H3_PB_REFERENCE_VIDEO_ROLES, {
-                "default": "video_structure_reference",
-                "tooltip": "Explicit role for declared <Video N> items. "
-                            "Only video_continuation_source produces the "
-                            "video continuation task type."
-            }),
             "external_prompt_import_payload": ("STRING", {
                 "default": "",
                 "multiline": True,
@@ -1237,14 +1289,6 @@ class MultishotAdvancePromptBuilder:
                             "frontend keeps this field hidden; editing any "
                             "imported Builder field safely disables its stale "
                              "override."
-            }),
-            "reference_video_audio_role": (_H3_PB_REFERENCE_VIDEO_AUDIO_ROLES, {
-                "default": "voice_timbre_reference",
-                "tooltip": "Audio role independent from reference_video_role. "
-                           "Voice timbre enters only clips with structured or "
-                           "explicit foreground speech; ambience, rhythm and "
-                           "copy roles can condition silent clips. off ignores "
-                           "the paired reference_video_audio signal."
             }),
         }, "optional": {
             "external_prompt_input": ("STRING", {
@@ -1254,6 +1298,12 @@ class MultishotAdvancePromptBuilder:
                            "imported into editable Prompt Builder fields on "
                            "the first Run; downstream execution is blocked "
                            "until the user runs the workflow again."
+            }),
+            "cartridge_metadata": (_H3_PB_CARTRIDGE_METADATA_TYPE, {
+                "tooltip": "Typed metadata from Multishot Advance Cartridge "
+                           "Loader. It supplies label-free identity prose; "
+                           "actual Picture/Audio labels still come from wired "
+                           "runtime references and the central registry."
             }),
         }}
 
@@ -1294,7 +1344,8 @@ class MultishotAdvancePromptBuilder:
                task_mode="auto",
                reference_video_role="video_structure_reference",
                external_prompt_import_payload="",
-               reference_video_audio_role="voice_timbre_reference"):
+               reference_video_audio_role="voice_timbre_reference",
+               cartridge_metadata=None):
         external_text = _h3_pb_clean_block(external_prompt_input)
         external_fingerprint = _h3_pb_external_fingerprint(external_text)
         if (external_text and external_fingerprint
@@ -1305,26 +1356,78 @@ class MultishotAdvancePromptBuilder:
             # visible fields and blocks every downstream output. The frontend
             # stores the fingerprint; the user's second Run then follows the
             # unchanged normal build/render path below.
-            if _H3ExecutionBlocker is None:
-                raise RuntimeError(
-                    "Multishot Advance external prompt import requires a "
-                    "ComfyUI build with ExecutionBlocker support.")
             imported_state = _h3_pb_import_external_prompt(external_text)
-            return {
-                "ui": {
-                    "external_prompt_import_state": [imported_state],
-                    "external_prompt_import_hash": [external_fingerprint],
-                    "external_prompt_import_message": [
-                        str(imported_state.get(
-                            "external_prompt_import_message") or (
-                                "External prompt imported into editable "
-                                "fields. Review the fields, then Run again "
-                                "to render."))
-                    ],
-                },
-                "result": tuple(
-                    _H3ExecutionBlocker(None) for _ in self.RETURN_TYPES),
-            }
+            if _H3ExecutionBlocker is not None:
+                return {
+                    "ui": {
+                        "external_prompt_import_state": [imported_state],
+                        "external_prompt_import_hash": [external_fingerprint],
+                        "external_prompt_import_message": [
+                            str(imported_state.get(
+                                "external_prompt_import_message") or (
+                                    "External prompt imported into editable "
+                                    "fields. Review the fields, then Run again "
+                                    "to render."))
+                        ],
+                    },
+                    "result": tuple(
+                        _H3ExecutionBlocker(None) for _ in self.RETURN_TYPES),
+                }
+
+            msg = (
+                "This ComfyUI build has no ExecutionBlocker support. The "
+                "external prompt was imported and compiled in the current "
+                "run instead of stopping the workflow."
+            )
+            print("[Multishot-Advance] WARNING: " + msg, flush=True)
+            _h3_warning(msg, title="H3 Prompt Builder import fallback",
+                        tag="H3PromptBuilder:import-inline-fallback")
+            subject_name = imported_state.get("subject_name", subject_name)
+            subject_description = imported_state.get(
+                "subject_description", subject_description)
+            retention_focus = imported_state.get(
+                "retention_focus", retention_focus)
+            identity_mode = imported_state.get("identity_mode", identity_mode)
+            reference_images = imported_state.get(
+                "reference_images", reference_images)
+            reference_image_groups = imported_state.get(
+                "reference_image_groups", reference_image_groups)
+            reference_image_role = imported_state.get(
+                "reference_image_role", reference_image_role)
+            reference_videos = imported_state.get(
+                "reference_videos", reference_videos)
+            reference_audios = imported_state.get(
+                "reference_audios", reference_audios)
+            global_placement = imported_state.get(
+                "global_placement", global_placement)
+            style_preset = imported_state.get("style_preset", style_preset)
+            shot_template = imported_state.get("shot_template", shot_template)
+            camera_preset = imported_state.get("camera_preset", camera_preset)
+            shot_count = imported_state.get("shot_count", shot_count)
+            speech_policy = imported_state.get("speech_policy", speech_policy)
+            secondary_subjects = imported_state.get(
+                "secondary_subjects", secondary_subjects)
+            global_prompt = imported_state.get("global_prompt", global_prompt)
+            style_prompt = imported_state.get("style_prompt", style_prompt)
+            soundscape_prompt = imported_state.get(
+                "soundscape_prompt", soundscape_prompt)
+            music_prompt = imported_state.get("music_prompt", music_prompt)
+            shot_script = imported_state.get("shot_script", shot_script)
+            prompt_contract = imported_state.get(
+                "prompt_contract", prompt_contract)
+            task_mode = imported_state.get("task_mode", task_mode)
+            reference_video_role = imported_state.get(
+                "reference_video_role", reference_video_role)
+            reference_video_audio_role = imported_state.get(
+                "reference_video_audio_role", reference_video_audio_role)
+            external_prompt_import_payload = imported_state.get(
+                "external_prompt_import_payload", "")
+            external_prompt_import_hash = external_fingerprint
+
+        cartridge_state = _h3_pb_cartridge_metadata(cartridge_metadata)
+        if cartridge_state is not None:
+            subject_name = cartridge_state["name"]
+            subject_description = cartridge_state["identity_description"]
 
         if identity_mode not in (
                 "subject_definitions + retention_analysis",
@@ -1510,6 +1613,13 @@ class MultishotAdvancePromptBuilder:
             "reference_image_role": reference_image_role,
             "reference_video_role": reference_video_role,
             "reference_video_audio_role": reference_video_audio_role,
+            "cartridge_name": (
+                cartridge_state.get("name") if cartridge_state else ""),
+            "cartridge_speaker_tag": (
+                cartridge_state.get("speaker_tag") if cartridge_state else ""),
+            "cartridge_available_reference_images": (
+                cartridge_state.get("available_reference_images")
+                if cartridge_state else 0),
             "external_prompt_import_payload": (
                 str(external_prompt_import_payload or "")
                 if imported_payload is not None else ""),
@@ -1551,6 +1661,12 @@ class MultishotAdvancePromptBuilder:
             report_lines.append(
                 "external import format: %s (lossless payload active)"
                 % str(imported_payload.get("format") or "unknown"))
+        if cartridge_state is not None:
+            report_lines.append(
+                "cartridge metadata: %s, %d image ref(s) available; runtime "
+                "wiring remains authoritative" % (
+                    cartridge_state["name"],
+                    cartridge_state["available_reference_images"]))
         if repeated:
             report_lines.append("shot_count repeated last clip %d time(s)"
                                 % repeated)

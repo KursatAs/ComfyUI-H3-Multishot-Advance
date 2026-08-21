@@ -13,9 +13,15 @@ const CONTAINER_ID = "h3-multishot-advance-toast-container";
 const recent = new Map();
 
 function ensureStyle() {
-    if (document.getElementById(STYLE_ID)) return;
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
+    let style = document.getElementById(STYLE_ID);
+    if (!style) {
+        style = document.createElement("style");
+        style.id = STYLE_ID;
+        document.head.appendChild(style);
+    }
+    // KursatAs 2026-08-22: refresh an existing style element as well. Older
+    // frontend sessions used red warning CSS; retaining that DOM node made a
+    // real severity="warning" event continue to look like a hard error.
     style.textContent = `
         #${CONTAINER_ID} {
             position: fixed;
@@ -52,10 +58,10 @@ function ensureStyle() {
             border-left-color: #7dd3fc;
         }
         .h3-toast-warning {
-            --h3-toast-bg: linear-gradient(135deg, rgba(180, 83, 9, 0.98), rgba(120, 53, 15, 0.98));
-            --h3-toast-border: rgba(251, 191, 36, 0.42);
-            --h3-toast-shadow: rgba(180, 83, 9, 0.34);
-            border-left-color: #fbbf24;
+            --h3-toast-bg: linear-gradient(135deg, rgba(146, 104, 8, 0.98), rgba(82, 57, 6, 0.98));
+            --h3-toast-border: rgba(253, 224, 71, 0.72);
+            --h3-toast-shadow: rgba(202, 138, 4, 0.34);
+            border-left-color: #fde047;
         }
         .h3-toast-error {
             --h3-toast-bg: linear-gradient(135deg, rgba(153, 27, 27, 0.98), rgba(69, 10, 10, 0.98));
@@ -66,6 +72,9 @@ function ensureStyle() {
         .h3-toast-title {
             font-weight: 700;
             margin-bottom: 4px;
+        }
+        .h3-toast-warning .h3-toast-title {
+            color: #fef08a;
         }
         .h3-toast-message {
             white-space: pre-wrap;
@@ -89,7 +98,6 @@ function ensureStyle() {
             to { opacity: 1; transform: translateY(0); }
         }
     `;
-    document.head.appendChild(style);
 }
 
 function ensureContainer() {
@@ -130,7 +138,9 @@ function showToast(detail) {
 
     const heading = document.createElement("div");
     heading.className = "h3-toast-title";
-    heading.textContent = title;
+    heading.textContent = severity === "warning"
+        ? `⚠ Warning — ${title}`
+        : title;
 
     const body = document.createElement("div");
     body.className = "h3-toast-message";

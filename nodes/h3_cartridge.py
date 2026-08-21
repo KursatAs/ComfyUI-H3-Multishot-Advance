@@ -12,10 +12,9 @@ Mapping to H3's reference system:
   voice anchor   -> AUDIO output for ref_audio_0. Wire it through
                     H3 Reference Audio (the stereo guard): the audio VAE
                     encodes [B, 2, L] and a mono clip dies deep in the model.
-  dna text       -> dna_text, and pre-assembled into subject_block, a ready
-                    subject_definitions fragment for ref-mode prompts:
-                      <Subject 1> is NAME, DNA...
-                      <Audio 1> is the voice-timbre reference for <Subject 1> (S1).
+  dna text       -> dna_text plus a subject-only compatibility fragment.
+  typed metadata -> identity prose and role intent without fixed Picture/Audio
+                    labels; Prompt Builder and the runtime registry assign them.
   speaker_tag / accent_line / rooms -> STRING outputs for prompt assembly.
 
 Kept from the reference implementation: path-traversal rejection and the
@@ -31,6 +30,7 @@ import zipfile
 
 SPEC_REQUIRED = ("riftcast", "name", "speaker_tag", "voice", "refs", "dna")
 MAX_SLOTS = 9
+CARTRIDGE_METADATA_TYPE = "MULTISHOT_ADVANCE_CARTRIDGE_METADATA"
 
 
 class H3CartridgeError(ValueError):
@@ -199,12 +199,27 @@ def extract_for_h3(pack_path, cache_root):
 
 
 def build_subject_block(name, dna, accent_line):
-    """A ready-to-paste subject_definitions fragment for ref-mode prompts."""
+    """Return a subject-only compatibility fragment without runtime ref labels."""
     dna_one = " ".join(dna.split())
     lines = [f"<Subject 1> is {name}, {dna_one}"]
-    lines.append("<Audio 1> is the voice-timbre reference for <Subject 1> (S1)."
-                 + (f" Delivery: {accent_line.strip()}" if accent_line.strip() else ""))
+    if accent_line.strip():
+        lines.append(f"Voice delivery profile: {accent_line.strip()}")
     return "\n".join(lines)
+
+
+def build_cartridge_metadata(name, dna, speaker_tag, accent_line,
+                             rooms_text, ref_count):
+    return {
+        "type": CARTRIDGE_METADATA_TYPE,
+        "version": 1,
+        "name": str(name or "").strip(),
+        "identity_description": " ".join(str(dna or "").split()),
+        "speaker_tag": str(speaker_tag or "").strip(),
+        "accent_line": str(accent_line or "").strip(),
+        "rooms_text": str(rooms_text or "").strip(),
+        "available_reference_images": max(0, int(ref_count or 0)),
+        "audio_role": "voice_timbre_reference",
+    }
 
 
 class MultishotAdvanceCartridgeLoader:
@@ -223,11 +238,12 @@ class MultishotAdvanceCartridgeLoader:
         }}
 
     RETURN_TYPES = tuple(["IMAGE"] * MAX_SLOTS
-                         + ["AUDIO", "STRING", "STRING", "STRING", "STRING",
-                            "STRING", "INT", "STRING"])
+                          + ["AUDIO", "STRING", "STRING", "STRING", "STRING",
+                             "STRING", "INT", "STRING", CARTRIDGE_METADATA_TYPE])
     RETURN_NAMES = tuple([f"ref_{i+1}" for i in range(MAX_SLOTS)]
-                         + ["voice", "subject_block", "dna_text", "speaker_tag",
-                            "accent_line", "rooms_text", "ref_count", "report"])
+                          + ["voice", "subject_block", "dna_text", "speaker_tag",
+                             "accent_line", "rooms_text", "ref_count", "report",
+                             "cartridge_metadata"])
     FUNCTION = "load"
     CATEGORY = "loaders/minimax"
 
@@ -305,8 +321,12 @@ class MultishotAdvanceCartridgeLoader:
                      f"identity comes from references" if c["loras_skipped"] else ""))
         print(f"[Multishot-Advance] {report}", flush=True)
         out = images + [None] * (MAX_SLOTS - len(images))
+        metadata = build_cartridge_metadata(
+            c["name"], c["dna"], c["speaker_tag"], c["accent_line"],
+            c["rooms"], len(images))
         return tuple(out + [voice, subject, c["dna"], c["speaker_tag"],
-                            c["accent_line"], c["rooms"], len(images), report])
+                            c["accent_line"], c["rooms"], len(images), report,
+                            metadata])
 
 
 NODE_CLASS_MAPPINGS = {

@@ -13,6 +13,7 @@ _TOPIC_TITLES = {
     "fl2va_quality": "Multishot Advance: fl2va quality path",
     "incompatible": "Multishot Advance: incompatible settings",
     "memory_sampler": "Multishot Advance Sampler",
+    "prompt_builder": "Multishot Advance: Prompt Builder auto-correction",
     "ram": "Multishot Advance: RAM risk",
     "seamless_tail": "Multishot Advance: seamless_tail",
     "seamless_tail_conflict": "Multishot Advance: seamless_tail conflict",

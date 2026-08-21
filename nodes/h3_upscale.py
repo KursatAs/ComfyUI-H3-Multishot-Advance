@@ -2,13 +2,20 @@
 """Upscale and per-shot output helpers for H3 Multishot Advance."""
 
 try:
-    from .h3_notify import h3_error as _h3_error
+    from .h3_notify import (
+        h3_error as _h3_error,
+        h3_warning as _h3_warning,
+    )
 except Exception:
     try:
-        from h3_notify import h3_error as _h3_error
+        from h3_notify import (
+            h3_error as _h3_error,
+            h3_warning as _h3_warning,
+        )
     except Exception:
-        def _h3_error(*_args, **_kwargs):
+        def _h3_noop(*_args, **_kwargs):
             return False
+        _h3_error = _h3_warning = _h3_noop
 
 
 def _h3_fail(message, exc_type=RuntimeError,
@@ -175,6 +182,22 @@ def _upscale_frames(imgs, scale, model, tag):
     x = comfy.utils.common_upscale(x, tw, th, "lanczos", "disabled")
     print("[%s] upscale: lanczos %dx%d -> %dx%d" % (tag, w, h, tw, th), flush=True)
     return x.movedim(1, -1)
+
+
+def _upscale_frames_with_fallback(imgs, scale, model, tag, clip_number):
+    """Use an optional model when possible, otherwise preserve the render."""
+    try:
+        return _upscale_frames(imgs, scale, model, tag), model
+    except Exception as exc:
+        msg = (
+            "The optional upscale model failed on clip %d (%s). The model is "
+            "disabled and this clip continues with Lanczos/original frames."
+            % (int(clip_number), exc)
+        )
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, title="H3 upscale fallback",
+                    tag="MultishotAdvanceSampler:upscale-runtime-fallback")
+        return _upscale_frames(imgs, scale, None, tag), None
 
 
 _UPSCALER_UTILS = None

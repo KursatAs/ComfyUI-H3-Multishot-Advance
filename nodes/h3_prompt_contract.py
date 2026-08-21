@@ -9,7 +9,7 @@ from enum import Enum
 from typing import Iterable, Mapping
 
 
-H3_PROMPT_CONTRACT_REVISION = 3
+H3_PROMPT_CONTRACT_REVISION = 7
 
 
 class PromptContract(str, Enum):
@@ -322,8 +322,44 @@ _L2VA_ALIGNMENT_RE = re.compile(
     r"(?P<duration>\d+\.\d{2})-second mark of the target video\.$"
 )
 _SHOT_RE = re.compile(
-    r"\[Shot\s+(?P<number>[1-9]\d*)]"
-    r"(?:\s+At\s+(?P<minutes>\d{2}):(?P<seconds>\d{2}\.\d{3}),)?",
+    r"(?P<label>\[Shot\s+(?P<number>[1-9]\d*)]"
+    r"(?:\s+At\s+(?P<minutes>\d{2}):(?P<seconds>\d{2}\.\d{3}),)?)",
+    re.IGNORECASE,
+)
+_TIME_CODE_INPUT_PATTERN = r"\d{1,2}:\d{2}(?:\.\d{1,3})?"
+_SECONDS_INPUT_PATTERN = r"\d+(?:\.\d+)?\s*(?:seconds?|secs?|s)\b"
+_TIME_INPUT_PATTERN = (
+    rf"(?:{_TIME_CODE_INPUT_PATTERN}|{_SECONDS_INPUT_PATTERN})"
+)
+_RANGE_SEPARATOR_PATTERN = r"(?:\s+to\s+|\s*[-\u2013\u2014]\s*)"
+_SHOT_INSIDE_RANGE_RE = re.compile(
+    rf"\[Shot\s+(?P<number>[1-9]\d*)"
+    rf"(?:\s*[-\u2013\u2014:]\s*|\s+)"
+    rf"(?P<start>{_TIME_INPUT_PATTERN})"
+    rf"{_RANGE_SEPARATOR_PATTERN}"
+    rf"(?P<end>{_TIME_INPUT_PATTERN})\s*]",
+    re.IGNORECASE,
+)
+_SHOT_OUTSIDE_RANGE_RE = re.compile(
+    rf"\[Shot\s+(?P<number>[1-9]\d*)]\s*"
+    rf"(?:[-\u2013\u2014:]\s*)?"
+    rf"(?P<start>{_TIME_INPUT_PATTERN})"
+    rf"{_RANGE_SEPARATOR_PATTERN}"
+    rf"(?P<end>{_TIME_INPUT_PATTERN})",
+    re.IGNORECASE,
+)
+_TIME_FIRST_RANGE_RE = re.compile(
+    rf"\[(?P<start>{_TIME_INPUT_PATTERN})"
+    rf"{_RANGE_SEPARATOR_PATTERN}"
+    rf"(?P<end>{_TIME_INPUT_PATTERN})\]\s*"
+    rf"(?:\[Shot\s+(?P<number_bracketed>[1-9]\d*)]"
+    rf"|Shot\s+(?P<number_plain>[1-9]\d*))",
+    re.IGNORECASE,
+)
+_SHOT_AT_ALIAS_RE = re.compile(
+    rf"\[Shot\s+(?P<number>[1-9]\d*)]\s+At\s+"
+    rf"(?P<time>{_TIME_CODE_INPUT_PATTERN}|{_SECONDS_INPUT_PATTERN}|"
+    rf"\d+(?:\.\d+)?)(?:\s*,)?",
     re.IGNORECASE,
 )
 _LABEL_RE = re.compile(
@@ -593,19 +629,200 @@ def _shot_timestamp(match: re.Match[str]) -> float | None:
     return int(match.group("minutes")) * 60.0 + float(match.group("seconds"))
 
 
+@dataclass(frozen=True)
+class _ShotRangeAlias:
+    match: re.Match[str]
+    number: int
+    start_seconds: float
+    end_seconds: float
+
+
+def _parse_input_time(value: str) -> float:
+    token = str(value or "").strip().casefold()
+    token = re.sub(r"\s*(?:seconds?|secs?|s)$", "", token).strip()
+    if ":" in token:
+        minute_text, second_text = token.split(":", 1)
+        minutes = int(minute_text)
+        seconds = float(second_text)
+        if seconds >= 60.0:
+            raise H3PromptContractError(
+                "invalid_time_value",
+                f"Timecode seconds must be below 60: {value!r}.",
+            )
+        result = minutes * 60.0 + seconds
+    else:
+        result = float(token)
+    if not math.isfinite(result) or result < 0.0:
+        raise H3PromptContractError(
+            "invalid_time_value",
+            f"Shot times must be finite and non-negative: {value!r}.",
+        )
+    return result
+
+
+def _format_cut_time(value: float) -> str:
+    total_milliseconds = int(round(float(value) * 1000.0))
+    minutes, remaining = divmod(total_milliseconds, 60_000)
+    seconds, milliseconds = divmod(remaining, 1000)
+    return f"{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
+
+
+def _canonical_shot_marker(number: int, timestamp: float | None) -> str:
+    marker = f"[Shot {int(number)}]"
+    # The official H3 guide forbids a timestamp on Shot 1. Tolerant zero-time
+    # inputs are accepted, but the compiler never emits that redundant marker.
+    if timestamp is not None and not (int(number) == 1 and timestamp == 0.0):
+        marker += f" At {_format_cut_time(timestamp)},"
+    return marker
+
+
+def _range_aliases(description: str) -> tuple[_ShotRangeAlias, ...]:
+    aliases: list[_ShotRangeAlias] = []
+    patterns = (
+        _SHOT_INSIDE_RANGE_RE,
+        _SHOT_OUTSIDE_RANGE_RE,
+        _TIME_FIRST_RANGE_RE,
+    )
+    for pattern in patterns:
+        for match in pattern.finditer(str(description or "")):
+            number_text = (
+                match.groupdict().get("number")
+                or match.groupdict().get("number_bracketed")
+                or match.groupdict().get("number_plain")
+            )
+            aliases.append(_ShotRangeAlias(
+                match=match,
+                number=int(number_text),
+                start_seconds=_parse_input_time(match.group("start")),
+                end_seconds=_parse_input_time(match.group("end")),
+            ))
+    return tuple(sorted(aliases, key=lambda item: item.match.start()))
+
+
+def _normalize_shot_declaration_syntax(
+        description: str, *, reject_invalid_ranges: bool) -> str:
+    text = str(description or "")
+    if reject_invalid_ranges:
+        for alias in _range_aliases(text):
+            if alias.end_seconds <= alias.start_seconds:
+                raise H3PromptContractError(
+                    "invalid_shot_range",
+                    f"[Shot {alias.number}] range end must be after its start time.",
+                )
+
+    def replace_range(match: re.Match[str]) -> str:
+        groups = match.groupdict()
+        number = int(
+            groups.get("number")
+            or groups.get("number_bracketed")
+            or groups.get("number_plain")
+        )
+        return _canonical_shot_marker(
+            number, _parse_input_time(match.group("start")))
+
+    # KursatAs 2026-08-22: normalize broad user/LLM input syntax in three
+    # passes, then emit only MiniMax's official [Shot N] At MM:SS.mmm, form.
+    for pattern in (
+            _TIME_FIRST_RANGE_RE,
+            _SHOT_INSIDE_RANGE_RE,
+            _SHOT_OUTSIDE_RANGE_RE):
+        text = pattern.sub(replace_range, text)
+
+    def replace_at_alias(match: re.Match[str]) -> str:
+        return _canonical_shot_marker(
+            int(match.group("number")),
+            _parse_input_time(match.group("time")),
+        )
+
+    return _SHOT_AT_ALIAS_RE.sub(replace_at_alias, text)
+
+
+def normalize_shot_declaration_syntax(description: str) -> str:
+    """Convert supported input aliases to canonical H3 shot markers."""
+    return _normalize_shot_declaration_syntax(
+        description, reject_invalid_ranges=True)
+
+
+def _shot_declarations_in_normalized(
+        description: str) -> tuple[re.Match[str], ...]:
+    text = str(description or "")
+    declarations: list[re.Match[str]] = []
+    for match in _SHOT_RE.finditer(text):
+        line_start = text.rfind("\n", 0, match.start("label")) + 1
+        starts_line = not text[line_start:match.start("label")].strip()
+        has_cut_time = _shot_timestamp(match) is not None
+        # KursatAs 2026-08-22: a timed marker is always a real cut; an
+        # untimed marker is a declaration only at a logical opening position.
+        # Later inline forms such as "across [Shot 1] and [Shot 2]" remain
+        # ordinary prose and cannot create phantom shots during validation.
+        if has_cut_time or starts_line or not declarations:
+            declarations.append(match)
+    return tuple(declarations)
+
+
+def shot_declarations(description: str) -> tuple[re.Match[str], ...]:
+    """Return actual camera-shot headers, excluding prose cross-references."""
+    text = normalize_shot_declaration_syntax(description)
+    return _shot_declarations_in_normalized(text)
+
+
+def renumber_shot_declarations(description: str) -> tuple[str, int]:
+    """Renumber only actual shot headers and preserve prose references."""
+    text = normalize_shot_declaration_syntax(description)
+    matches = _shot_declarations_in_normalized(text)
+    if not matches:
+        return text, 0
+    parts: list[str] = []
+    cursor = 0
+    for number, match in enumerate(matches, 1):
+        start, end = match.span("number")
+        parts.append(text[cursor:start])
+        parts.append(str(number))
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts), len(matches)
+
+
 def validate_shot_timeline(description: str,
                            duration_seconds: float | None = None,
                            base_contract: bool = False) -> tuple[PromptIssue, ...]:
     """Validate H3 shot numbering and internal cut timestamps."""
-    text = str(description or "")
-    matches = list(_SHOT_RE.finditer(text))
+    source = str(description or "")
+    range_aliases = _range_aliases(source)
     issues: list[PromptIssue] = []
+    previous_range_end: float | None = None
+    for alias in range_aliases:
+        if alias.end_seconds <= alias.start_seconds:
+            issues.append(PromptIssue(
+                PromptIssueLevel.ERROR,
+                "invalid_shot_range",
+                f"[Shot {alias.number}] range end must be after its start time.",
+            ))
+        if (previous_range_end is not None
+                and alias.start_seconds < previous_range_end):
+            issues.append(PromptIssue(
+                PromptIssueLevel.ERROR,
+                "overlapping_shot_ranges",
+                f"[Shot {alias.number}] begins before the previous range ends.",
+            ))
+        if (duration_seconds is not None
+                and alias.end_seconds > float(duration_seconds)):
+            issues.append(PromptIssue(
+                PromptIssueLevel.ERROR,
+                "shot_range_end_out_of_range",
+                "Shot range end times cannot exceed the target duration.",
+            ))
+        previous_range_end = alias.end_seconds
+    text = _normalize_shot_declaration_syntax(
+        source, reject_invalid_ranges=False)
+    matches = list(_shot_declarations_in_normalized(text))
     if not matches:
-        return (PromptIssue(
+        issues.append(PromptIssue(
             PromptIssueLevel.ERROR,
             "missing_shot_1",
             "The description must contain [Shot 1].",
-        ),)
+        ))
+        return tuple(issues)
     first = matches[0]
     if int(first.group("number")) != 1:
         issues.append(PromptIssue(
@@ -617,7 +834,7 @@ def validate_shot_timeline(description: str,
         issues.append(PromptIssue(
             PromptIssueLevel.ERROR,
             "shot_1_timestamp",
-            "[Shot 1] must not have a timestamp.",
+            "[Shot 1] must begin at 00:00.000 without an At cut marker.",
         ))
     if base_contract and text[:first.start()].strip():
         issues.append(PromptIssue(
@@ -663,7 +880,7 @@ def validate_shot_timeline(description: str,
 
 def final_shot_number(description: str) -> int:
     """Return the actual final internal shot number in a target description."""
-    matches = list(_SHOT_RE.finditer(str(description or "")))
+    matches = list(shot_declarations(str(description or "")))
     if not matches:
         raise H3PromptContractError(
             "missing_shot_1", "The description must contain [Shot 1].")
@@ -907,7 +1124,8 @@ def collect_prompt_issues(parsed: ParsedPrompt,
         issues.extend(_validate_reference_labels(parsed.sections))
         description = parsed.sections.get("detailed_description", "")
         issues.extend(validate_shot_timeline(description))
-        first_shot = _SHOT_RE.search(description)
+        shot_matches = shot_declarations(description)
+        first_shot = shot_matches[0] if shot_matches else None
         if first_shot and not description[:first_shot.start()].strip():
             issues.append(PromptIssue(
                 PromptIssueLevel.WARNING,
@@ -1110,6 +1328,7 @@ def compile_base_prompt(
             "invalid_shot_timeline",
             "; ".join(issue.message for issue in errors),
         )
+    description = normalize_shot_declaration_syntax(description)
     soundscape = _soundscape_body(overall_soundscape, complete_silence)
     music = _clean_body(
         "non_diegetic_music", non_diegetic_music or "N/A")
@@ -1137,14 +1356,23 @@ def compile_full_reference_prompt(
         *,
         complete_silence: bool = False) -> str:
     """Compile and validate the canonical six-section full-reference prompt."""
+    description = _clean_body("detailed_description", detailed_description)
+    timeline_issues = validate_shot_timeline(description)
+    errors = [issue for issue in timeline_issues
+              if issue.level == PromptIssueLevel.ERROR]
+    if errors:
+        raise H3PromptContractError(
+            "invalid_shot_timeline",
+            "; ".join(issue.message for issue in errors),
+        )
+    description = normalize_shot_declaration_syntax(description)
     sections = {
         "subject_definitions": _clean_body(
             "subject_definitions", subject_definitions),
         "summary": _clean_body("summary", summary),
         "retention_analysis": _clean_body(
             "retention_analysis", retention_analysis),
-        "detailed_description": _clean_body(
-            "detailed_description", detailed_description),
+        "detailed_description": description,
         "overall_soundscape": _soundscape_body(
             overall_soundscape, complete_silence),
         "non_diegetic_music": _clean_body(
@@ -1182,8 +1410,11 @@ __all__ = [
     "effective_duration_seconds",
     "final_shot_number",
     "format_alignment",
+    "normalize_shot_declaration_syntax",
     "parse_prompt",
+    "renumber_shot_declarations",
     "resolve_base_task_mode",
+    "shot_declarations",
     "validate_prompt",
     "validate_prompt_registry",
     "validate_reference_transport",

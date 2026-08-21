@@ -233,8 +233,11 @@ def h3_make_stream_assembler(low_ram_master, join_fx, color_level):
               "RAM = one shot." % _tdir, flush=True)
         return stream_assembler
     except Exception as e:  # noqa: BLE001
-        print("[Multishot-Advance] low_ram_master unavailable (%s) - using the RAM "
-              "path." % e, flush=True)
+        msg = ("low_ram_master is unavailable (%s); using the normal RAM "
+               "assembly path for this run." % e)
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, title="H3 low-RAM fallback",
+                    tag="MultishotAdvanceSampler:low-ram-fallback")
         return None
 
 
@@ -248,10 +251,13 @@ def h3_load_upscale_model(upscale_model_name, output_scale, width, height,
         upscale_model = _load_up_model(upscale_model_name)
     except Exception as e:
         msg = (
-            "upscale_model_name=%r could not be loaded: %s. Fix the name or "
-            "set it to (none) - failing now rather than after the first shot "
-            "has rendered." % (upscale_model_name, e))
-        raise _h3_fail(msg, RuntimeError, "H3 upscale model", tag="MultishotAdvanceSampler")
+            "upscale_model_name=%r could not be loaded: %s. The optional "
+            "model upscale is disabled for this run; output_scale will use "
+            "Lanczos resizing when requested." % (upscale_model_name, e))
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, title="H3 upscale fallback",
+                    tag="MultishotAdvanceSampler:upscale-load-fallback")
+        return None
     print("[Multishot-Advance] upscale model: %s (loaded and verified)"
           % upscale_model_name, flush=True)
     # Predict the cost NOW, not after the first shot has been sampled and

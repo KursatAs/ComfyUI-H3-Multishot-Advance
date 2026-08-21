@@ -1,4 +1,5 @@
 import { app } from "../../scripts/app.js";
+import { H3_FLAT_THEME } from "./h3_flat_theme.js";
 
 const NODE_TYPES = new Set(["MultishotAdvanceMarkdownPreview"]);
 const STYLE_ID = "h3-markdown-preview-style";
@@ -10,11 +11,24 @@ const PREVIEW_TOP_FALLBACK = 78;
 const PREVIEW_BOTTOM_PADDING = 12;
 
 function ensureStyle() {
-    if (document.getElementById(STYLE_ID)) return;
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
+    let style = document.getElementById(STYLE_ID);
+    if (!(style instanceof HTMLStyleElement)) {
+        style = document.createElement("style");
+        style.id = STYLE_ID;
+        document.head?.appendChild(style);
+    }
+    // KursatAs 2026-08-22: keep Markdown Preview on the shared product theme,
+    // including frontend hot-reload sessions.
     style.textContent = `
         .h3-md-preview-root {
+            --h3-theme-main: ${H3_FLAT_THEME.title};
+            --h3-theme-accent: ${H3_FLAT_THEME.accent};
+            --h3-theme-body: ${H3_FLAT_THEME.body};
+            --h3-theme-input: ${H3_FLAT_THEME.input};
+            --h3-theme-border: ${H3_FLAT_THEME.border};
+            --h3-theme-border-subtle: ${H3_FLAT_THEME.borderSubtle};
+            --h3-theme-text: ${H3_FLAT_THEME.text};
+            --h3-theme-text-muted: ${H3_FLAT_THEME.textMuted};
             width: 100%;
             height: 100%;
             min-height: 0;
@@ -22,10 +36,12 @@ function ensureStyle() {
             overflow: auto;
             box-sizing: border-box;
             padding: 10px 12px;
-            border: 1px solid rgba(255,255,255,.14);
-            border-radius: 6px;
-            background: #141414;
-            color: #dedede;
+            border: 1px solid var(--h3-theme-border);
+            border-top: 3px solid var(--h3-theme-main);
+            border-radius: 0;
+            background: var(--h3-theme-body);
+            color: var(--h3-theme-text);
+            box-shadow: none;
             font: 12px/1.45 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
             white-space: normal;
         }
@@ -33,11 +49,11 @@ function ensureStyle() {
         .h3-md-preview-root h2,
         .h3-md-preview-root h3 {
             margin: .25em 0 .45em;
-            color: #fff;
+            color: var(--h3-theme-text);
             line-height: 1.2;
         }
-        .h3-md-preview-root h1 { font-size: 18px; }
-        .h3-md-preview-root h2 { font-size: 15px; }
+        .h3-md-preview-root h1 { font-size: 18px; color: var(--h3-theme-accent); }
+        .h3-md-preview-root h2 { font-size: 15px; color: var(--h3-theme-text); }
         .h3-md-preview-root h3 { font-size: 13px; }
         .h3-md-preview-root p { margin: .35em 0; }
         .h3-md-preview-root ul { margin: .35em 0 .55em 1.2em; padding: 0; }
@@ -46,26 +62,25 @@ function ensureStyle() {
             margin: .5em 0;
             padding: 8px;
             overflow: auto;
-            border-radius: 4px;
-            background: #080808;
-            border: 1px solid rgba(255,255,255,.1);
+            border-radius: 0;
+            background: var(--h3-theme-input);
+            border: 1px solid var(--h3-theme-border-subtle);
             white-space: pre-wrap;
             font: 11px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace;
         }
         .h3-md-preview-root code {
             font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-            color: #f0d38a;
+            color: var(--h3-theme-accent);
         }
         .h3-md-preview-root .h3-md-line {
             white-space: pre-wrap;
             word-break: break-word;
         }
         .h3-md-preview-empty {
-            color: #888;
+            color: var(--h3-theme-text-muted);
             font-style: italic;
         }
     `;
-    document.head?.appendChild(style);
 }
 
 function escapeHtml(value) {

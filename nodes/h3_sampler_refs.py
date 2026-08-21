@@ -28,17 +28,19 @@ try:
     from .h3_notify import (
         h3_error as _h3_error,
         h3_info as _h3_info,
+        h3_warning as _h3_warning,
     )
 except Exception:
     try:
         from h3_notify import (
             h3_error as _h3_error,
             h3_info as _h3_info,
+            h3_warning as _h3_warning,
         )
     except Exception:
         def _h3_noop(*_args, **_kwargs):
             return False
-        _h3_info = _h3_error = _h3_noop
+        _h3_info = _h3_warning = _h3_error = _h3_noop
 
 
 def _h3_fail(message, exc_type: type[Exception] = RuntimeError,
@@ -235,16 +237,17 @@ def _h3_batch_count(value):
 
 def h3_validate_keyframe_inputs(continuity, total_shots, keyframe_images,
                                 first_frame, last_frame):
-    """Reject ignored or ambiguous keyframe input combinations before render."""
+    """Warn for ignored inputs; reject only an unusable FLF boundary count."""
     if continuity == "flf_chain":
         if first_frame is not None or last_frame is not None:
-            raise _h3_fail(
+            msg = (
                 "continuity=flf_chain owns every first/last boundary. Disconnect "
-                "first_frame and last_frame, or switch continuity mode.",
-                ValueError,
-                "H3 keyframe config",
-                tag="MultishotAdvanceSampler",
+                "first_frame/last_frame to silence this warning; the extra "
+                "inputs are ignored for this run."
             )
+            print("[Multishot-Advance] WARNING: " + msg, flush=True)
+            _h3_warning(msg, title="H3 keyframe auto-correction",
+                        tag="MultishotAdvanceSampler:flf-extra-anchors")
         expected = int(total_shots) + 1
         actual = _h3_batch_count(keyframe_images)
         if actual != expected:
@@ -256,13 +259,13 @@ def h3_validate_keyframe_inputs(continuity, total_shots, keyframe_images,
                 tag="MultishotAdvanceSampler",
             )
     elif keyframe_images is not None:
-        raise _h3_fail(
+        msg = (
             "keyframe_images is connected but continuity is not flf_chain. "
-            "Disconnect it or select flf_chain so the input is not ignored.",
-            ValueError,
-            "H3 keyframe config",
-            tag="MultishotAdvanceSampler",
+            "The unused keyframe_images input is ignored for this run."
         )
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, title="H3 keyframe auto-correction",
+                    tag="MultishotAdvanceSampler:unused-keyframe-images")
 
 
 def _h3_contract_keyframe(frame_index, image, role, source_key):
@@ -377,17 +380,14 @@ def h3_build_shot_keyframes(mmh3, si, continuity, keyframe_images,
             _load_interior_keyframe_patch())
         mc_status = motion_context_status()
         mc_pack = mc_status["layout"]
+        fallback_reason = None
         if mc_pack:
-            msg = (
+            fallback_reason = (
                 "continuity=seamless_tail needs interior keyframe anchors, "
                 f"and {mc_pack} owns that patch site but only serves its own "
-                "nodes - the chain would crash mid-render. Use "
-                "continuity=context_pin (better, and it is what that pack is "
-                "for), or first_frame, or remove that pack to use "
-                "seamless_tail.")
-            _h3_error(msg, topic="seamless_tail_conflict", tag="MultishotAdvanceSampler")
-            raise ValueError(msg)
-        if si == 1 and mc_status["registered"]:
+                "nodes. Falling back to a single previous-tail first-frame "
+                "anchor for this shot.")
+        if si == 1 and mc_status["registered"] and not mc_pack:
             # KursatAs 2026-08-17: a registered Motion-Context node is
             # not enough to block seamless_tail; only an active layout patch
             # owns the site.
@@ -397,21 +397,33 @@ def h3_build_shot_keyframes(mmh3, si, continuity, keyframe_images,
             print("[Multishot-Advance] " + msg, flush=True)
             _h3_info(msg, topic="seamless_tail", tag="MultishotAdvanceSampler",
                      timeout_ms=7000)
-        ik_ok, ik_msg = ensure_interior_keyframes(verbose=False)
-        if not ik_ok:
-            msg = (
+        if fallback_reason is None:
+            ik_ok, ik_msg = ensure_interior_keyframes(verbose=False)
+        else:
+            ik_ok, ik_msg = False, "layout patch owned by another pack"
+        if not ik_ok and fallback_reason is None:
+            fallback_reason = (
                 "continuity=seamless_tail needs interior keyframe anchors "
-                f"and the layout patch failed: {ik_msg}. Use "
-                "continuity=first_frame or context_pin instead.")
-            _h3_error(msg, topic="seamless_tail_unavailable", tag="MultishotAdvanceSampler")
-            raise ValueError(msg)
-        for j in range(tail_k + 1):
-            pi = -(1 + 4 * (tail_k - j))          # -9, -5, -1
-            src = last_tail[pi:pi + 1] if pi != -1 else last_tail[-1:]
-            kf_img = mmh3._resize(src, width, height, "disabled")
-            dbg_pins.append((4 * j, kf_img[0].detach().cpu().clone()))
-            keyframes.append({"resolved_frame_index": 4 * j,
-                              "image": kf_img})
+                f"but the layout patch failed: {ik_msg}. Falling back to a "
+                "single previous-tail first-frame anchor for this shot.")
+        if fallback_reason is not None:
+            print("[Multishot-Advance] WARNING: " + fallback_reason, flush=True)
+            _h3_warning(
+                fallback_reason,
+                topic="seamless_tail_unavailable",
+                tag="MultishotAdvanceSampler:seamless-tail-fallback",
+            )
+            kf_img = mmh3._resize(
+                last_tail[-1:], width, height, "disabled")
+            keyframes.append({"resolved_frame_index": 0, "image": kf_img})
+        else:
+            for j in range(tail_k + 1):
+                pi = -(1 + 4 * (tail_k - j))      # -9, -5, -1
+                src = last_tail[pi:pi + 1] if pi != -1 else last_tail[-1:]
+                kf_img = mmh3._resize(src, width, height, "disabled")
+                dbg_pins.append((4 * j, kf_img[0].detach().cpu().clone()))
+                keyframes.append({"resolved_frame_index": 4 * j,
+                                  "image": kf_img})
 
     if (last_tail is not None and continuity == "latent_handoff"
             and handoff_depth == "bootstrap"):

@@ -12,12 +12,15 @@ try:
         ParsedPrompt,
         PromptContract,
         PromptIssue,
+        PromptIssueLevel,
         ReferenceKind,
         ReferenceRegistry,
         ReferenceRole,
         compile_base_prompt,
         compile_full_reference_prompt,
+        normalize_shot_declaration_syntax,
         parse_prompt,
+        shot_declarations,
         validate_prompt_registry,
     )
     from .h3_prompting import _parse_ref_groups
@@ -33,12 +36,15 @@ except ImportError:
         ParsedPrompt,
         PromptContract,
         PromptIssue,
+        PromptIssueLevel,
         ReferenceKind,
         ReferenceRegistry,
         ReferenceRole,
         compile_base_prompt,
         compile_full_reference_prompt,
+        normalize_shot_declaration_syntax,
         parse_prompt,
+        shot_declarations,
         validate_prompt_registry,
     )
     from h3_prompting import _parse_ref_groups
@@ -49,13 +55,12 @@ except ImportError:
     )
 
 
-_SHOT_RE = re.compile(r"\[Shot\s+([1-9]\d*)]", re.IGNORECASE)
 _LABEL_RE = re.compile(
     r"<(Subject|Picture|Video|Audio)\s+([1-9]\d*)>", re.IGNORECASE)
 _LEADING_LABEL_RE = re.compile(
     r"^\s*<(Subject|Picture|Video|Audio)\s+([1-9]\d*)>", re.IGNORECASE)
 _TASK_PREFIX_RE = re.compile(r"^\s*\[([^]]+)]\s*")
-_FATAL_PARSER_CODES = frozenset((
+_RECOVERABLE_PARSER_CODES = frozenset((
     "mixed_prompt_contract",
     "duplicate_section",
     "noncanonical_alignment",
@@ -91,37 +96,44 @@ def _leading_labels(text: str) -> set[str]:
     return labels
 
 
-def _raise_fatal_parser_issue(parsed: ParsedPrompt) -> None:
-    fatal = [issue for issue in parsed.issues
-             if issue.code in _FATAL_PARSER_CODES]
-    if fatal:
-        raise H3PromptContractError(
-            "runtime_prompt_parse_failed",
-            "; ".join(f"{issue.code}: {issue.message}" for issue in fatal),
+def _runtime_parser_warnings(parsed: ParsedPrompt) -> tuple[PromptIssue, ...]:
+    return tuple(
+        PromptIssue(
+            PromptIssueLevel.WARNING,
+            f"{issue.code}_runtime_autocorrected",
+            f"{issue.message} Runtime tensors selected the executable contract "
+            "and the prompt was rebuilt automatically.",
         )
+        for issue in parsed.issues
+        if issue.code in _RECOVERABLE_PARSER_CODES
+    )
 
 
 def _normalize_shots(description: str, base_contract: bool) -> str:
-    text = str(description or "").strip()
+    text = normalize_shot_declaration_syntax(
+        str(description or "").strip())
     if not text:
         raise H3PromptContractError(
             "empty_runtime_description", "The shot description cannot be empty.")
-    matches = list(_SHOT_RE.finditer(text))
+    matches = list(shot_declarations(text))
     if not matches:
         return "[Shot 1] " + text
     first = matches[0]
-    if int(first.group(1)) != 1:
+    if int(first.group("number")) != 1:
         if len(matches) != 1:
             raise H3PromptContractError(
                 "independent_shot_numbering",
                 "An independent target clip with internal cuts must begin at [Shot 1].",
             )
-        text = text[:first.start()] + "[Shot 1]" + text[first.end():]
-        matches = list(_SHOT_RE.finditer(text))
+        # Preserve an optional range header while resetting an independent
+        # clip's local shot number.
+        text = (text[:first.start("number")] + "1"
+                + text[first.end("number"):])
+        matches = list(shot_declarations(text))
         first = matches[0]
     if base_contract and text[:first.start()].strip():
         preamble = text[:first.start()].strip()
-        remainder = text[first.end():].strip()
+        remainder = text[first.end("label"):].strip()
         return "[Shot 1] " + preamble + ("\n\n" + remainder if remainder else "")
     return text
 
@@ -163,7 +175,8 @@ def _base_source_sections(raw_prompt: str, parsed: ParsedPrompt) -> tuple[str, s
             "full_reference_without_runtime_items",
             "A full-reference prompt cannot run without matching runtime references.",
         )
-    if parsed.contract == PromptContract.BASE:
+    if (parsed.contract == PromptContract.BASE
+            or "integrated_multimodal_description" in parsed.sections):
         return (
             parsed.sections.get("integrated_multimodal_description", ""),
             parsed.sections.get("overall_soundscape", ""),
@@ -350,8 +363,14 @@ def _merge_registry_sections(registry: ReferenceRegistry,
 
 
 def _full_source_sections(raw_prompt: str, parsed: ParsedPrompt) -> dict[str, str]:
-    if parsed.contract == PromptContract.FULL_REFERENCE:
+    if (parsed.contract == PromptContract.FULL_REFERENCE
+            or any(name in parsed.sections for name in (
+                "subject_definitions", "summary", "retention_analysis",
+                "detailed_description"))):
         sections = dict(parsed.sections)
+        if not sections.get("detailed_description"):
+            sections["detailed_description"] = sections.get(
+                "integrated_multimodal_description", "")
         legacy = "\n\n".join(parsed.legacy_sections.values()).strip()
         if legacy:
             current = sections.get("detailed_description", "")
@@ -379,13 +398,15 @@ def h3_compile_effective_prompt(
         speech_active: bool = True) -> H3EffectivePrompt:
     """Compile the final prompt only after runtime tensors and refs are known."""
     parsed = parse_prompt(raw_prompt)
-    _raise_fatal_parser_issue(parsed)
+    runtime_warnings = list(_runtime_parser_warnings(parsed))
     if registry.item_count:
         if parsed.alignment is not None:
-            raise H3PromptContractError(
-                "base_alignment_in_full_reference",
-                "Full-reference prompts cannot use the base images= alignment preamble.",
-            )
+            runtime_warnings.append(PromptIssue(
+                PromptIssueLevel.WARNING,
+                "base_alignment_in_full_reference_runtime_ignored",
+                "A stale base images= alignment preamble was ignored because "
+                "runtime tensors resolved a full-reference contract.",
+            ))
         sections = _full_source_sections(raw_prompt, parsed)
         description = _normalize_shots(
             sections.get("detailed_description", ""), base_contract=False)
@@ -419,7 +440,9 @@ def h3_compile_effective_prompt(
             PromptContract.FULL_REFERENCE,
             None,
             registry.labels(),
-            tuple(issue for issue in final.issues if issue.level.value == "warning"),
+            tuple(runtime_warnings) + tuple(
+                issue for issue in final.issues
+                if issue.level.value == "warning"),
         )
 
     if base_mode is None:
@@ -447,58 +470,81 @@ def h3_compile_effective_prompt(
         PromptContract.BASE,
         base_mode,
         (),
-        tuple(issue for issue in final.issues if issue.level.value == "warning"),
+        tuple(runtime_warnings) + tuple(
+            issue for issue in final.issues if issue.level.value == "warning"),
     )
 
 
 def h3_validate_builder_intent(effective: H3EffectivePrompt,
                                builder_state: dict | None,
-                               registry: ReferenceRegistry | None = None) -> None:
+                               registry: ReferenceRegistry | None = None
+                               ) -> tuple[PromptIssue, ...]:
+    """Compare advisory Builder metadata with authoritative runtime inputs.
+
+    Builder state is persisted UI intent and can legitimately become stale when
+    a user rewires tensors without revisiting the Builder. Runtime tensors and
+    the registry already define an executable contract, so these mismatches are
+    recoverable notices rather than prompt-contract failures.
+    """
     if not isinstance(builder_state, dict):
-        return
+        return ()
+    warnings: list[PromptIssue] = []
+
+    def warn(code: str, message: str) -> None:
+        warnings.append(PromptIssue(PromptIssueLevel.WARNING, code, message))
+
     contract_intent = str(
         builder_state.get("prompt_contract") or "auto").strip().casefold()
     if (contract_intent in ("base", "full_reference")
             and contract_intent != effective.contract.value):
-        raise H3PromptContractError(
-            "builder_contract_runtime_mismatch",
-            "Prompt Builder requested %s but runtime tensors resolved %s."
+        warn(
+            "builder_contract_runtime_autocorrected",
+            "Prompt Builder requested %s, but runtime tensors resolved %s; "
+            "the runtime contract was used automatically."
             % (contract_intent, effective.contract.value),
         )
     task_intent = str(
         builder_state.get("task_mode") or "auto").strip()
     if task_intent.casefold() != "auto":
         if effective.contract != PromptContract.BASE or effective.task_mode is None:
-            raise H3PromptContractError(
-                "builder_task_runtime_mismatch",
-                "Prompt Builder requested base task %s but runtime resolved a "
-                "full-reference contract." % task_intent,
+            warn(
+                "builder_task_runtime_autocorrected",
+                "Prompt Builder requested base task %s, but runtime tensors "
+                "resolved a full-reference contract; the stale task intent "
+                "was ignored." % task_intent,
             )
-        try:
-            expected = BaseTaskMode(task_intent.upper())
-        except ValueError as exc:
-            raise H3PromptContractError(
-                "invalid_builder_task_intent",
-                "Unsupported Prompt Builder task intent %r." % task_intent,
-            ) from exc
-        if expected != effective.task_mode:
-            raise H3PromptContractError(
-                "builder_task_runtime_mismatch",
-                "Prompt Builder requested %s but runtime tensors resolved %s."
-                % (expected.value, effective.task_mode.value),
-            )
+        else:
+            try:
+                expected = BaseTaskMode(task_intent.upper())
+            except ValueError:
+                warn(
+                    "invalid_builder_task_intent_ignored",
+                    "Unsupported Prompt Builder task intent %r was ignored; "
+                    "runtime tensors resolved %s."
+                    % (task_intent, effective.task_mode.value),
+                )
+            else:
+                if expected != effective.task_mode:
+                    warn(
+                        "builder_task_runtime_autocorrected",
+                        "Prompt Builder requested %s, but runtime tensors "
+                        "resolved %s; the runtime task was used automatically."
+                        % (expected.value, effective.task_mode.value),
+                    )
     if registry is None:
-        return
+        return tuple(warnings)
     try:
         declared_pictures = max(0, int(
             builder_state.get("reference_images") or 0))
         declared_videos = max(0, int(
             builder_state.get("reference_videos") or 0))
-    except (TypeError, ValueError) as exc:
-        raise H3PromptContractError(
-            "invalid_builder_reference_count",
-            "Prompt Builder reference counts must be integers.",
-        ) from exc
+    except (TypeError, ValueError):
+        warn(
+            "invalid_builder_reference_count_ignored",
+            "Prompt Builder reference counts were not valid integers; runtime "
+            "registry bindings were used automatically.",
+        )
+        return tuple(warnings)
     picture_bindings = [
         binding for binding in registry.bindings
         if binding.kind == ReferenceKind.PICTURE
@@ -518,9 +564,10 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
         binding.role for binding in picture_bindings[:declared_pictures]
     ]
     if actual_picture_roles != expected_picture_roles:
-        raise H3PromptContractError(
-            "builder_picture_role_runtime_mismatch",
-            "Prompt Builder picture roles %s do not match runtime roles %s."
+        warn(
+            "builder_picture_role_runtime_autocorrected",
+            "Prompt Builder picture roles %s do not match runtime roles %s; "
+            "the runtime roles were used automatically."
             % ([role.value for role in expected_picture_roles],
                [role.value for role in actual_picture_roles]),
         )
@@ -541,9 +588,10 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
     ]
     expected_video_roles = [expected_video_role] * declared_videos
     if actual_video_roles != expected_video_roles:
-        raise H3PromptContractError(
-            "builder_video_role_runtime_mismatch",
-            "Prompt Builder video roles %s do not match runtime roles %s."
+        warn(
+            "builder_video_role_runtime_autocorrected",
+            "Prompt Builder video roles %s do not match runtime roles %s; "
+            "the runtime roles were used automatically."
             % ([role.value for role in expected_video_roles],
                [role.value for role in actual_video_roles]),
         )
@@ -564,13 +612,14 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
     ]
     if runtime_video_audio and any(
             binding.role != expected_audio_role for binding in runtime_video_audio):
-        raise H3PromptContractError(
-            "builder_audio_role_runtime_mismatch",
+        warn(
+            "builder_audio_role_runtime_autocorrected",
             "Prompt Builder reference-video audio role %s does not match "
-            "runtime role %s."
+            "runtime role %s; the runtime role was used automatically."
             % (getattr(expected_audio_role, "value", "off"),
                runtime_video_audio[0].role.value),
         )
+    return tuple(warnings)
 
 
 __all__ = [

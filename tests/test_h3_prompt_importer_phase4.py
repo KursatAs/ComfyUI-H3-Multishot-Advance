@@ -57,11 +57,11 @@ def full_reference_prompt(description=None, soundscape=None):
 
 
 class ExternalImporterContractTests(unittest.TestCase):
-    def test_lossless_payload_widget_is_append_only_and_persisted(self):
+    def test_lossless_payload_widget_is_internal_tail_and_persisted(self):
         required = list(MultishotAdvancePromptBuilder.INPUT_TYPES()["required"])
         self.assertEqual(required[-2:], [
+            "external_prompt_import_hash",
             "external_prompt_import_payload",
-            "reference_video_audio_role",
         ])
         javascript = (
             Path(__file__).parents[1] / "web" / "js" /

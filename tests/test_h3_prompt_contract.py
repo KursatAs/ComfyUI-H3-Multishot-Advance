@@ -19,9 +19,12 @@ from nodes.h3_prompt_contract import (
     compile_base_prompt,
     compile_full_reference_prompt,
     effective_duration_seconds,
+    final_shot_number,
     format_alignment,
+    normalize_shot_declaration_syntax,
     parse_prompt,
     resolve_base_task_mode,
+    shot_declarations,
     validate_reference_transport,
 )
 
@@ -98,6 +101,112 @@ class AlignmentGoldenTests(unittest.TestCase):
 
 
 class BaseCompilerTests(unittest.TestCase):
+    def test_supported_time_aliases_all_emit_official_canonical_syntax(self):
+        cases = (
+            (
+                "[Shot 1] At 00:00.000, Opening. "
+                "[Shot 2] At 00:05, Second view."
+            ),
+            (
+                "[Shot 1] At 0 seconds, Opening. "
+                "[Shot 2] At 5.0s, Second view."
+            ),
+            (
+                "[Shot 1] 00:00-00:05 Opening. "
+                "[Shot 2] 00:05-00:10 Second view."
+            ),
+            (
+                "[00:00–00:05] Shot 1 Opening. "
+                "[00:05–00:10] [Shot 2] Second view."
+            ),
+            (
+                "[Shot 1: 0s to 5s] Opening. "
+                "[Shot 2 — 0:05 to 10 seconds] Second view."
+            ),
+            (
+                "[Shot 1] At 0, Opening. "
+                "[Shot 2] At 5, Second view."
+            ),
+        )
+        for description in cases:
+            with self.subTest(description=description):
+                prompt = compile_base_prompt(
+                    BaseTaskMode.T2VA,
+                    description,
+                    BASE_SOUNDSCAPE,
+                    duration_seconds=10.0,
+                )
+                canonical = parse_prompt(prompt).sections[
+                    "integrated_multimodal_description"]
+                self.assertTrue(canonical.startswith("[Shot 1] Opening."))
+                self.assertIn("[Shot 2] At 00:05.000,", canonical)
+                self.assertNotIn("[Shot 1] At", canonical)
+                self.assertEqual(
+                    [int(match.group("number"))
+                     for match in shot_declarations(canonical)],
+                    [1, 2],
+                )
+
+    def test_range_headers_are_normalized_to_canonical_cut_markers(self):
+        description = (
+            "[Shot 1 – 00:00.000 to 00:05.000] She is walking.\n"
+            "[Shot 2 — 00:05.000 to 00:10.000] Cut to her hands.\n"
+            "[Shot 3 - 00:10.000 to 00:15.000] Cut to a wide view."
+        )
+        prompt = compile_base_prompt(
+            BaseTaskMode.T2VA,
+            description,
+            BASE_SOUNDSCAPE,
+            duration_seconds=15.0,
+        )
+        canonical = parse_prompt(prompt).sections[
+            "integrated_multimodal_description"]
+        self.assertIn("[Shot 1] She is walking.", canonical)
+        self.assertIn("[Shot 2] At 00:05.000, Cut to her hands.", canonical)
+        self.assertIn("[Shot 3] At 00:10.000, Cut to a wide view.", canonical)
+        self.assertNotIn("00:00.000 to 00:05.000", canonical)
+        self.assertNotIn("00:05.000 to 00:10.000", canonical)
+        self.assertEqual(
+            [int(match.group("number"))
+             for match in shot_declarations(canonical)],
+            [1, 2, 3],
+        )
+
+    def test_range_normalizer_preserves_inline_shot_references(self):
+        normalized = normalize_shot_declaration_syntax(
+            "[Shot 1 – 00:00.000 to 00:05.000] Opening. "
+            "Continue the motion from [Shot 1]."
+        )
+        self.assertEqual(normalized.count("[Shot 1]"), 2)
+        self.assertIn("from [Shot 1]", normalized)
+
+    def test_invalid_or_oversized_ranges_are_rejected(self):
+        cases = (
+            "[Shot 1 – 00:00.000 to 00:05.000] Opening. "
+            "[Shot 2 – 00:05.000 to 00:04.000] Invalid range.",
+            "[Shot 1 – 00:00.000 to 00:09.000] Exceeds duration.",
+        )
+        for description in cases:
+            with self.subTest(description=description):
+                with self.assertRaises(H3PromptContractError):
+                    compile_base_prompt(
+                        BaseTaskMode.T2VA,
+                        description,
+                        BASE_SOUNDSCAPE,
+                        duration_seconds=8.0,
+                    )
+
+    def test_overlapping_ranges_are_rejected(self):
+        with self.assertRaisesRegex(
+                H3PromptContractError, "begins before the previous range ends"):
+            compile_base_prompt(
+                BaseTaskMode.T2VA,
+                "[Shot 1] 00:00-00:06 Opening. "
+                "[Shot 2] 00:05-00:10 Overlapping view.",
+                BASE_SOUNDSCAPE,
+                duration_seconds=10.0,
+            )
+
     def test_t2va_golden_structure(self):
         prompt = compile_base_prompt(
             BaseTaskMode.T2VA,
@@ -143,6 +252,58 @@ class BaseCompilerTests(unittest.TestCase):
         if alignment is None:
             self.fail("FL2VA prompt lost its alignment instruction.")
         self.assertEqual(alignment.final_shot, 2)
+
+    def test_prose_cross_references_do_not_create_phantom_shots(self):
+        description = (
+            "[Shot 1] A woman enters the workshop. "
+            "[Shot 2] At 00:03.500, the camera cuts to her hand reaching "
+            "the control panel. Maintain continuity across [Shot 1] and "
+            "[Shot 2]."
+        )
+        prompt = compile_base_prompt(
+            BaseTaskMode.FL2VA,
+            description,
+            BASE_SOUNDSCAPE,
+            "N/A",
+            duration_seconds=8.0,
+        )
+        parsed_description = parse_prompt(prompt).sections[
+            "integrated_multimodal_description"]
+        self.assertEqual(
+            [int(match.group("number"))
+             for match in shot_declarations(parsed_description)],
+            [1, 2],
+        )
+        self.assertEqual(final_shot_number(parsed_description), 2)
+        self.assertIn("across [Shot 1] and [Shot 2]", parsed_description)
+        self.assertIn("Picture 2 (from Shot 2)", prompt.splitlines()[0])
+
+    def test_line_start_cut_without_timestamp_is_still_rejected(self):
+        with self.assertRaisesRegex(
+                H3PromptContractError, "must begin with an At MM:SS.mmm"):
+            compile_base_prompt(
+                BaseTaskMode.T2VA,
+                "[Shot 1] Opening view.\n[Shot 2] Untimed close view.",
+                BASE_SOUNDSCAPE,
+            )
+
+    def test_four_same_line_timed_shots_remain_declarations(self):
+        description = (
+            "[Shot 1] Opening. "
+            "[Shot 2] At 00:01.000, Second. "
+            "[Shot 3] At 00:02.000, Third. "
+            "[Shot 4] At 00:03.000, Fourth."
+        )
+        self.assertEqual(
+            [int(match.group("number"))
+             for match in shot_declarations(description)],
+            [1, 2, 3, 4],
+        )
+        compile_base_prompt(
+            BaseTaskMode.T2VA,
+            description,
+            BASE_SOUNDSCAPE,
+        )
 
     def test_l2va_round_trip(self):
         prompt = compile_base_prompt(

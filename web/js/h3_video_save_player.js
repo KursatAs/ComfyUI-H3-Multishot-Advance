@@ -1,22 +1,36 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
+import { H3_FLAT_THEME } from "./h3_flat_theme.js";
 
 const NODE_TYPES = new Set(["MultishotAdvanceVideoSavePlayer"]);
 const STYLE_ID = "h3-video-save-player-style";
 const PROP_LAST_ENTRY = "h3_video_save_player_last_entry";
 
 function ensureStyle() {
-    if (document.getElementById(STYLE_ID)) return;
-    const style = document.createElement("style");
-    style.id = STYLE_ID;
+    let style = document.getElementById(STYLE_ID);
+    if (!(style instanceof HTMLStyleElement)) {
+        style = document.createElement("style");
+        style.id = STYLE_ID;
+        document.head?.appendChild(style);
+    }
+    // KursatAs 2026-08-22: align the player DOM with the package-wide flat
+    // node identity; no gradients, shadows, or rounding.
     style.textContent = `
         .h3-vsp-root {
+            --h3-theme-main: ${H3_FLAT_THEME.title};
+            --h3-theme-accent: ${H3_FLAT_THEME.accent};
+            --h3-theme-body: ${H3_FLAT_THEME.body};
+            --h3-theme-surface-raised: ${H3_FLAT_THEME.surfaceRaised};
+            --h3-theme-input: ${H3_FLAT_THEME.input};
+            --h3-theme-border: ${H3_FLAT_THEME.border};
+            --h3-theme-text: ${H3_FLAT_THEME.text};
+            --h3-theme-text-muted: ${H3_FLAT_THEME.textMuted};
             width: 100%;
             box-sizing: border-box;
             display: flex;
             flex-direction: column;
             gap: 6px;
-            color: #ddd;
+            color: var(--h3-theme-text);
             font: 11px/1.35 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
         }
         .h3-vsp-stage {
@@ -27,9 +41,11 @@ function ensureStyle() {
             max-height: 900px;
             overflow: hidden;
             box-sizing: border-box;
-            border: 1px solid rgba(255,255,255,.16);
-            border-radius: 6px;
-            background: #050505;
+            border: 1px solid var(--h3-theme-border);
+            border-top: 3px solid var(--h3-theme-main);
+            border-radius: 0;
+            background: var(--h3-theme-input);
+            box-shadow: none;
         }
         .h3-vsp-video {
             position: absolute;
@@ -49,17 +65,18 @@ function ensureStyle() {
             padding: 12px;
             box-sizing: border-box;
             text-align: center;
-            color: #888;
-            background: linear-gradient(135deg, #090909, #151515);
+            color: var(--h3-theme-text-muted);
+            background: var(--h3-theme-body);
             white-space: pre-wrap;
         }
         .h3-vsp-info {
             min-height: 18px;
             padding: 4px 6px;
-            border: 1px solid rgba(255,255,255,.1);
-            border-radius: 4px;
-            background: rgba(0,0,0,.25);
-            color: #aaa;
+            border: 1px solid var(--h3-theme-border);
+            border-left: 3px solid var(--h3-theme-main);
+            border-radius: 0;
+            background: var(--h3-theme-surface-raised);
+            color: var(--h3-theme-text-muted);
             overflow-wrap: anywhere;
         }
         .h3-vsp-actions {
@@ -68,19 +85,19 @@ function ensureStyle() {
             flex-wrap: wrap;
         }
         .h3-vsp-actions button {
-            border: 1px solid rgba(255,255,255,.16);
-            border-radius: 4px;
-            background: rgba(255,255,255,.08);
-            color: #ddd;
+            border: 1px solid var(--h3-theme-border);
+            border-radius: 0;
+            background: var(--h3-theme-surface-raised);
+            color: var(--h3-theme-text);
             padding: 3px 8px;
             cursor: pointer;
             font: inherit;
         }
         .h3-vsp-actions button:hover {
-            background: rgba(255,255,255,.14);
+            border-color: var(--h3-theme-accent);
+            background: var(--h3-theme-surface-raised);
         }
     `;
-    document.head?.appendChild(style);
 }
 
 function widgetByName(node, name) {

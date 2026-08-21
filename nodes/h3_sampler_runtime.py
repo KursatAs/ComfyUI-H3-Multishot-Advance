@@ -2,12 +2,12 @@
 """Runtime continuity injection helpers for the H3 Multishot sampler."""
 
 try:
-    from .h3_notify import h3_error as _h3_error
+    from .h3_notify import h3_warning as _h3_warning
 except Exception:
     try:
-        from h3_notify import h3_error as _h3_error
+        from h3_notify import h3_warning as _h3_warning
     except Exception:
-        def _h3_error(*_args, **_kwargs):
+        def _h3_warning(*_args, **_kwargs):
             return False
 
 try:
@@ -138,8 +138,11 @@ def _motion_context_class_or_fail():
            if fork else
            " If you installed a fork instead, note that forks may leave that "
            "node id to upstream on purpose."))
-    _h3_error(msg, topic="context_pin", tag="MultishotAdvanceSampler")
-    raise RuntimeError(msg)
+    msg += (" The context pin is skipped for this run; remaining reference-bank "
+            "continuity stays active.")
+    print("[Multishot-Advance] WARNING: " + msg, flush=True)
+    _h3_warning(msg, topic="context_pin", tag="MultishotAdvanceSampler")
+    return None
 
 
 def _renorm_context_pin(pin_src, pin_sig0):
@@ -278,6 +281,8 @@ def h3_apply_context_pin(cond, continuity, si, cp_prev, video_vae, latent,
         return cond, 0, pin_sig0, pin_hf0
 
     mc_cls = _motion_context_class_or_fail()
+    if mc_cls is None:
+        return cond, 0, pin_sig0, pin_hf0
     h3_motion_context_allow_solattn_layout(mc_cls)
 
     # The pin is raw latents from the PREVIOUS shot, sampled at full

@@ -1,6 +1,7 @@
 """Runtime reference and concrete-keyframe preparation tests."""
 
 import unittest
+from unittest import mock
 
 from nodes.h3_prompt_contract import ReferenceKind, ReferenceRegistry, ReferenceRole
 from nodes.h3_sampler_refs import (
@@ -60,18 +61,38 @@ class KeyframeInputValidationTests(unittest.TestCase):
         h3_validate_keyframe_inputs(
             "flf_chain", 3, FakeBatch(4), None, None)
 
-    def test_flf_chain_rejects_parallel_first_last_inputs(self):
-        with self.assertRaisesRegex(ValueError, "owns every first/last"):
+    def test_flf_chain_ignores_parallel_first_last_inputs_with_warning(self):
+        with mock.patch("nodes.h3_sampler_refs._h3_warning") as warning:
             h3_validate_keyframe_inputs(
                 "flf_chain", 1, FakeBatch(2), FakeBatch(1), None)
+        warning.assert_called_once()
 
-    def test_keyframe_images_cannot_be_silently_ignored(self):
-        with self.assertRaisesRegex(ValueError, "not flf_chain"):
+    def test_unused_keyframe_images_are_ignored_with_warning(self):
+        with mock.patch("nodes.h3_sampler_refs._h3_warning") as warning:
             h3_validate_keyframe_inputs(
                 "cut", 1, FakeBatch(2), None, None)
+        warning.assert_called_once()
 
 
 class ConcreteKeyframePreparationTests(unittest.TestCase):
+    def test_seamless_tail_patch_conflict_falls_back_to_first_anchor(self):
+        status = lambda: {"layout": "foreign.patch", "registered": "pack"}
+        ensure = lambda verbose=False: (False, "not available")
+        with mock.patch(
+                "nodes.h3_sampler_refs._load_interior_keyframe_patch",
+                return_value=(status, ensure)), mock.patch(
+                    "nodes.h3_sampler_refs._h3_warning") as warning:
+            _vision, keyframes = build_keyframes(
+                si=1,
+                total_shots=2,
+                continuity="seamless_tail",
+                last_tail=FakeBatch(12),
+                tail_k=2,
+            )
+        self.assertEqual(len(keyframes), 1)
+        self.assertEqual(keyframes[0]["resolved_frame_index"], 0)
+        warning.assert_called_once()
+
     def test_explicit_first_and_last_frames_form_fl2va_pair(self):
         vision, keyframes = build_keyframes(
             first_frame=FakeBatch(1),

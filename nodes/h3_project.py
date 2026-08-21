@@ -516,12 +516,12 @@ class MultishotAdvanceProject:
                            "multishot_advance_projects. The name is "
                            "sanitized for disk."
             }),
-            "script": ("STRING", {
-                "multiline": True,
-                "default": "",
-                "tooltip": "Shot script. Plain text shots can be separated "
-                           "with --- lines; JSON prompt lists are also "
-                           "accepted like the sampler."
+            "project_picker": (_h3_project_picker_names(), {
+                "default": _H3_PROJECT_PICKER_MANUAL,
+                "tooltip": "Existing project folders under ComfyUI/user/"
+                           "multishot_advance_projects. Select one to load "
+                           "it without typing the project name. Leave manual "
+                           "to create/use the project_name text field."
             }),
             "mode": (["load_or_create", "read_only", "rebuild_project"], {
                 "default": "load_or_create",
@@ -529,7 +529,6 @@ class MultishotAdvanceProject:
                            "only reports; rebuild_project marks all current "
                            "shots dirty for the future project-aware sampler."
             }),
-        }, "optional": {
             "shot_count": ("INT", {
                 "default": 0, "min": 0, "max": 100, "step": 1,
                 "tooltip": "Match the sampler's shot_count. 0 = use script "
@@ -546,6 +545,15 @@ class MultishotAdvanceProject:
                 "tooltip": "1-based shot number to replace when "
                            "apply_shot_override is enabled. 0 = disabled."
             }),
+            # KursatAs 2026-08-22: keep all Project setup widgets above the
+            # multiline script, with the override editor as the final widget.
+            "script": ("STRING", {
+                "multiline": True,
+                "default": "",
+                "tooltip": "Shot script. Plain text shots can be separated "
+                           "with --- lines; JSON prompt lists are also "
+                           "accepted like the sampler."
+            }),
             "override_prompt": ("STRING", {
                 "multiline": True,
                 "default": "",
@@ -553,6 +561,7 @@ class MultishotAdvanceProject:
                            "The edited effective script becomes the project "
                            "script so it can be reopened later."
             }),
+        }, "optional": {
             "prompt_builder_state": ("MULTISHOT_ADVANCE_PROMPT_BUILDER_STATE", {
                 "tooltip": "Optional structured state from Multishot Advance "
                            "Prompt Builder. Stored in project.json so "
@@ -564,13 +573,6 @@ class MultishotAdvanceProject:
                 "tooltip": "Optional STRING project name from Multishot "
                            "Advance Prompt Builder.project_name_out. If "
                            "connected, it overrides the project_name widget."
-            }),
-            "project_picker": (_h3_project_picker_names(), {
-                "default": _H3_PROJECT_PICKER_MANUAL,
-                "tooltip": "Existing project folders under ComfyUI/user/"
-                           "multishot_advance_projects. Select one to load "
-                           "it without typing the project name. Leave manual "
-                           "to create/use the project_name text field."
             }),
         }}
 

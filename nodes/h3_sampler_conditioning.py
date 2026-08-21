@@ -26,6 +26,15 @@ except ImportError:
         h3_validate_builder_intent,
     )
 
+try:
+    from .h3_notify import h3_warning as _h3_warning
+except Exception:
+    try:
+        from h3_notify import h3_warning as _h3_warning
+    except Exception:
+        def _h3_warning(*_args, **_kwargs):
+            return False
+
 
 def _h3_encode_keyframes(mmh3, video_vae, keyframes, target_width,
                          target_height, join_anchor_noise, shot_seed):
@@ -84,7 +93,7 @@ def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
         reference_subjects=reference_subjects,
         speech_active=speech_active,
     )
-    h3_validate_builder_intent(
+    builder_warnings = h3_validate_builder_intent(
         effective, prompt_builder_state, reference_registry)
     prompt = effective.text
     full_keyframe_count = sum(
@@ -110,6 +119,8 @@ def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
         effective.task_mode.value if effective.task_mode is not None
         else " + ".join(reference_registry.task_types())
     )
+    # KursatAs 2026-08-22: log only contract metadata and validation warnings;
+    # never expose the complete user prompt in the ComfyUI console.
     print(
         "[Multishot-Advance] effective prompt | clip %d | contract=%s | "
         "task=%s | registry=%s"
@@ -117,16 +128,24 @@ def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
            ", ".join(effective.registry_labels) or "none"),
         flush=True,
     )
-    for warning in effective.warnings:
+    for warning in (*effective.warnings, *builder_warnings):
         print(
             "[Multishot-Advance] prompt warning %s: %s"
             % (warning.code, warning.message),
             flush=True,
         )
-    print(
-        "[Multishot-Advance] effective prompt text:\n" + prompt,
-        flush=True,
-    )
+    visible_warnings = tuple(
+        warning for warning in effective.warnings
+        if ("runtime_autocorrected" in warning.code
+            or warning.code.endswith("_runtime_ignored"))
+    ) + tuple(builder_warnings)
+    for warning in visible_warnings:
+        _h3_warning(
+            "%s\n\nCode: %s" % (warning.message, warning.code),
+            topic="prompt_builder",
+            tag="MultishotAdvanceSampler:%s" % warning.code,
+            timeout_ms=11000,
+        )
 
     if effective.contract == PromptContract.FULL_REFERENCE:
         tokens = clip.tokenize(prompt, minimax_ref_items=ref_items)

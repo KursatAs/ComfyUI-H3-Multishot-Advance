@@ -16,17 +16,19 @@ try:
     from .h3_notify import (
         h3_error as _h3_error,
         h3_info as _h3_info,
+        h3_warning as _h3_warning,
     )
 except Exception:
     try:
         from h3_notify import (
             h3_error as _h3_error,
             h3_info as _h3_info,
+            h3_warning as _h3_warning,
         )
     except Exception:
         def _h3_noop(*_args, **_kwargs):
             return False
-        _h3_info = _h3_error = _h3_noop
+        _h3_info = _h3_warning = _h3_error = _h3_noop
 
 try:
     from .h3_cache import _H3ShotCacheSession
@@ -65,13 +67,13 @@ except Exception:
 try:
     from .h3_upscale import (
         _upscale_av_exact,
-        _upscale_frames,
+        _upscale_frames_with_fallback,
         _write_shot_mp4,
     )
 except Exception:
     from h3_upscale import (
         _upscale_av_exact,
-        _upscale_frames,
+        _upscale_frames_with_fallback,
         _write_shot_mp4,
     )
 
@@ -333,18 +335,33 @@ def _parse_script(text):
     plain text with --- separators. Malformed JSON fails LOUD."""
     text = (text or "").strip()
     shots = []
-    if text.startswith("{") or text.startswith("["):
+    time_first_shot = bool(re.match(
+        r'^\[\s*\d{1,2}:\d{2}(?:\.\d{1,3})?\s*[-\u2013\u2014]',
+        text,
+        re.IGNORECASE,
+    ))
+    json_array = not time_first_shot and bool(re.match(
+        r'^\[\s*(?:["{\[]|]|-?\d|true\b|false\b|null\b)',
+        text,
+        re.IGNORECASE,
+    ))
+    # KursatAs 2026-08-22: a plain H3 shot script may legitimately begin
+    # with [Shot N] or [Shot N – start to end]; neither is a JSON array.
+    if text.startswith("{") or json_array:
         data, repaired = _repair_json(text)
         if data is None:
             _msg = (
                 f"H3 script looks like JSON but does not parse ({repaired}). "
                 f"Auto-repair of unclosed brackets/quotes was attempted and "
-                f"failed. Common cause: a doubled {{ on the first lines, or a "
-                f"missing comma between prompts. Fix the script or use plain "
-                f"prompts separated by --- lines.")
-            raise _h3_fail(_msg, ValueError, "H3 script parse",
-                           tag="MultishotAdvanceSampler")
-        if repaired:
+                f"failed. The input will be treated as one plain-text shot "
+                f"instead of stopping the workflow.")
+            print("[Multishot-Advance] WARNING: " + _msg, flush=True)
+            _h3_warning(
+                _msg,
+                title="H3 script auto-correction",
+                tag="MultishotAdvanceSampler:script-plain-fallback",
+            )
+        if data is not None and repaired:
             print(f"[Multishot-Advance] script JSON was incomplete; auto-repaired "
                   f"({repaired}). Consider fixing the source.", flush=True)
         if isinstance(data, dict):
@@ -866,8 +883,9 @@ class MultishotAdvanceSampler:
             # Downstream of the VAE, so unlike the old two-pass path this
             # cannot leave the latent manifold. Frame COUNT is untouched, so
             # every seam-trim index below still means what it meant.
-            imgs = _upscale_frames(imgs, output_scale, upscale_model,
-                                   "MultishotAdvanceSampler")
+            imgs, upscale_model = _upscale_frames_with_fallback(
+                imgs, output_scale, upscale_model,
+                "MultishotAdvanceSampler", si + 1)
             if si == 0 and preview_first_shot:
                 # shot 1 as early as possible, so a bad take can be cancelled
                 # instead of waited out

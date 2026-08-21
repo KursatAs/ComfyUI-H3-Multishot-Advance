@@ -1,0 +1,1960 @@
+{
+  "id": "b37659fd-4c0b-4e74-a8ca-ffdc26d76680",
+  "revision": 0,
+  "last_node_id": 17,
+  "last_link_id": 37,
+  "nodes": [
+    {
+      "id": 10,
+      "type": "ModelAttentionBackend",
+      "pos": [
+        -1080,
+        -1920
+      ],
+      "size": [
+        270,
+        90
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 22
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            21
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "Node name for S&R": "ModelAttentionBackend",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "comfy kitchen attention"
+      ],
+      "widgets_values_named": {
+        "attention": "comfy kitchen attention"
+      }
+    },
+    {
+      "id": 7,
+      "type": "MultishotAdvanceVideoSavePlayer",
+      "pos": [
+        260,
+        -900
+      ],
+      "size": [
+        370,
+        880
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 17
+        },
+        {
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 18
+        },
+        {
+          "name": "video_path",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video_path",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "frame_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "duration",
+          "type": "FLOAT",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceVideoSavePlayer",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "source_mode": true,
+            "fps": true,
+            "filename_prefix": true,
+            "save_output": true,
+            "container": true,
+            "video_codec": true,
+            "quality": true,
+            "preset": true,
+            "bit_depth": true,
+            "audio_mode": true,
+            "audio_codec": true,
+            "audio_bitrate": true,
+            "crop_to_audio": true,
+            "pingpong": true,
+            "dimension_policy": true,
+            "save_metadata": true,
+            "preview_height": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "h3_video_save_player_last_entry": {
+          "filename": "H3_Full_Reference_20260823_042628_00001.mp4",
+          "subfolder": "video",
+          "type": "output",
+          "format": "video/mp4",
+          "path": "F:\\Comfyui_windows_portable\\Comfyui\\output\\video\\H3_Full_Reference_20260823_042628_00001.mp4",
+          "token": "8f978f146e014e35930e3c1164db0e8f",
+          "width": 800,
+          "height": 1056,
+          "frames": 464,
+          "fps": 24,
+          "duration": 19.333333333333332,
+          "codec": "H.264",
+          "encoder": "h264_nvenc",
+          "has_audio": true,
+          "source": "encoded_images",
+          "container": "MP4",
+          "quality": 19,
+          "bit_depth": "8-bit",
+          "audio_codec": "Auto",
+          "audio_bitrate": "192k",
+          "preview_height": 320,
+          "autoplay": false,
+          "muted": true,
+          "volume": 0,
+          "preview_transcode": false
+        }
+      },
+      "widgets_values": [
+        "auto",
+        24,
+        "video/H3_Full_Reference_%date:yyyyMMdd_hhmmss%",
+        true,
+        "MP4",
+        "H.264",
+        19,
+        "medium",
+        "8-bit",
+        "include_if_connected",
+        "Auto",
+        "192k",
+        false,
+        false,
+        "pad_to_even",
+        true,
+        320,
+        ""
+      ],
+      "widgets_values_named": {
+        "source_mode": "auto",
+        "fps": 24,
+        "filename_prefix": "video/H3_Full_Reference_%date:yyyyMMdd_hhmmss%",
+        "save_output": true,
+        "container": "MP4",
+        "video_codec": "H.264",
+        "quality": 19,
+        "preset": "medium",
+        "bit_depth": "8-bit",
+        "audio_mode": "include_if_connected",
+        "audio_codec": "Auto",
+        "audio_bitrate": "192k",
+        "crop_to_audio": false,
+        "pingpong": false,
+        "dimension_policy": "pad_to_even",
+        "save_metadata": true,
+        "preview_height": 320,
+        "h3_video_save_player": ""
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 11,
+      "type": "SolAttnPatch",
+      "pos": [
+        -760,
+        -1970
+      ],
+      "size": [
+        320,
+        430
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 21
+        },
+        {
+          "name": "tau_profile",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            24
+          ]
+        }
+      ],
+      "properties": {
+        "aux_id": "kijai/ComfyUI-SolAttn_triton",
+        "ver": "0e334dc981cfe3b0ed926ee13ad43f64914b7f5b",
+        "Node name for S&R": "SolAttnPatch",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        1.5,
+        0.2,
+        0.9,
+        4096,
+        true,
+        "exact_kv_and_rows",
+        false,
+        "2d_frame",
+        true,
+        false,
+        false,
+        "33-35, 39-42"
+      ],
+      "widgets_values_named": {
+        "tau": 1.5,
+        "start_percent": 0.2,
+        "end_percent": 0.9,
+        "min_tokens": 4096,
+        "int8_qk": true,
+        "sink_conditioning": "exact_kv_and_rows",
+        "morton": false,
+        "morton_curve": "2d_frame",
+        "int8_pv": true,
+        "verbose": false,
+        "use_tma": false,
+        "dense_blocks": "33-35, 39-42"
+      }
+    },
+    {
+      "id": 12,
+      "type": "ModelPreviewOverrideKJ",
+      "pos": [
+        -310,
+        -1660
+      ],
+      "size": [
+        480,
+        700
+      ],
+      "flags": {
+        "collapsed": false
+      },
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 24
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            25
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui-kjnodes",
+        "ver": "1.4.9",
+        "Node name for S&R": "ModelPreviewOverrideKJ",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "max_resolution": true,
+            "jpeg_quality": true,
+            "suppress_default_preview": true,
+            "preview_frames": true,
+            "preview_fps": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "aux_id": "kijai/ComfyUI-KJNodes"
+      },
+      "widgets_values": [
+        1024,
+        80,
+        true,
+        120,
+        16,
+        "taeh3_diger.safetensors",
+        ""
+      ],
+      "widgets_values_named": {
+        "max_resolution": 1024,
+        "jpeg_quality": 80,
+        "suppress_default_preview": true,
+        "preview_frames": 120,
+        "preview_fps": 16,
+        "tiny_vae": "taeh3_diger.safetensors",
+        "preview": ""
+      }
+    },
+    {
+      "id": 6,
+      "type": "MultishotAdvanceSampler",
+      "pos": [
+        -230,
+        -900
+      ],
+      "size": [
+        400,
+        1580
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 25
+        },
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 2
+        },
+        {
+          "name": "video_vae",
+          "type": "VAE",
+          "link": 3
+        },
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "link": 4
+        },
+        {
+          "name": "start_image",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "keyframe_images",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "guide_audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "reference_images",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 29
+        },
+        {
+          "name": "voice_ref",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "sampler_override",
+          "shape": 7,
+          "type": "STRING",
+          "link": 14
+        },
+        {
+          "name": "scheduler_override",
+          "shape": 7,
+          "type": "STRING",
+          "link": 15
+        },
+        {
+          "name": "sigmas",
+          "shape": 7,
+          "type": "SIGMAS",
+          "link": null
+        },
+        {
+          "name": "reference_video",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "reference_video_audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "project",
+          "shape": 7,
+          "type": "MULTISHOT_ADVANCE_PROJECT",
+          "link": 34
+        },
+        {
+          "name": "first_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "last_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "script",
+          "type": "STRING",
+          "widget": {
+            "name": "script"
+          },
+          "link": 35
+        },
+        {
+          "name": "shot_count",
+          "type": "INT",
+          "widget": {
+            "name": "shot_count"
+          },
+          "link": 37
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "widget": {
+            "name": "width"
+          },
+          "link": 9
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "widget": {
+            "name": "height"
+          },
+          "link": 10
+        },
+        {
+          "name": "frames_per_shot",
+          "type": "INT",
+          "widget": {
+            "name": "frames_per_shot"
+          },
+          "link": 11
+        },
+        {
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": 12
+        },
+        {
+          "name": "steps",
+          "type": "INT",
+          "widget": {
+            "name": "steps"
+          },
+          "link": 13
+        },
+        {
+          "name": "reference_subjects",
+          "shape": 7,
+          "type": "STRING",
+          "widget": {
+            "name": "reference_subjects"
+          },
+          "link": 30
+        }
+      ],
+      "outputs": [
+        {
+          "name": "master_frames",
+          "type": "IMAGE",
+          "links": [
+            17
+          ]
+        },
+        {
+          "name": "master_audio",
+          "type": "AUDIO",
+          "links": [
+            18
+          ]
+        },
+        {
+          "name": "shots_rendered",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "video_latents",
+          "type": "LATENT",
+          "links": null
+        },
+        {
+          "name": "audio_latents",
+          "type": "LATENT",
+          "links": null
+        },
+        {
+          "name": "head_frames",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "master_path",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceSampler",
+        "h3_advance_widget_values": {
+          "script": "",
+          "shot_count": 0,
+          "width": 768,
+          "height": 1344,
+          "frames_per_shot": 243,
+          "seed": 0,
+          "fixed": "fixed",
+          "steps": 8,
+          "seed_per_shot": true,
+          "memory_frames": 1,
+          "anchor_frames": 0,
+          "sampler_name": "er_sde",
+          "scheduler": "beta",
+          "bank_pinned": 1,
+          "chain_gain_control": "off",
+          "continuity": "context_pin",
+          "bank_clip_frames": 22,
+          "color_level": "scene",
+          "join_anchor_noise": 0,
+          "join_blend": true,
+          "handoff_release": 0,
+          "bank_ref_noise": 0,
+          "end_anchor": false,
+          "join_fx": "off",
+          "audio_lock": false,
+          "handoff_taper": 0,
+          "handoff_depth": "block",
+          "self_anchor_voice": true,
+          "reference_image_size": "max",
+          "preview_first_shot": true,
+          "output_scale": 1,
+          "save_every_shot": true,
+          "upscale_model_name": "(none)",
+          "master_normalize": "luma+contrast",
+          "pin_frames": "22",
+          "pin_noise": 0.05,
+          "pin_renorm": true,
+          "reference_subjects": "1,1",
+          "low_ram_master": false,
+          "audio_pin_frames": 0,
+          "shot_cache": "use_cache"
+        },
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "script": true,
+            "shot_count": true,
+            "width": true,
+            "height": true,
+            "frames_per_shot": true,
+            "seed": true,
+            "steps": true,
+            "seed_per_shot": true,
+            "memory_frames": true,
+            "anchor_frames": true,
+            "sampler_name": true,
+            "scheduler": true,
+            "bank_pinned": true,
+            "chain_gain_control": true,
+            "continuity": true,
+            "bank_clip_frames": true,
+            "color_level": true,
+            "join_anchor_noise": true,
+            "join_blend": true,
+            "handoff_release": true,
+            "bank_ref_noise": true,
+            "end_anchor": true,
+            "join_fx": true,
+            "audio_lock": true,
+            "handoff_taper": true,
+            "handoff_depth": true,
+            "self_anchor_voice": true,
+            "reference_image_size": true,
+            "preview_first_shot": true,
+            "output_scale": true,
+            "save_every_shot": true,
+            "upscale_model_name": true,
+            "master_normalize": true,
+            "pin_frames": true,
+            "pin_noise": true,
+            "pin_renorm": true,
+            "reference_subjects": true,
+            "low_ram_master": true,
+            "audio_pin_frames": true,
+            "shot_cache": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "",
+        0,
+        768,
+        1344,
+        243,
+        0,
+        "fixed",
+        8,
+        true,
+        1,
+        0,
+        "er_sde",
+        "beta",
+        1,
+        "off",
+        "context_pin",
+        22,
+        "scene",
+        0,
+        true,
+        0,
+        0,
+        false,
+        "off",
+        false,
+        0,
+        "block",
+        true,
+        "max",
+        true,
+        1,
+        true,
+        "(none)",
+        "luma+contrast",
+        "22",
+        0.05,
+        true,
+        "1,1",
+        false,
+        0,
+        "use_cache"
+      ],
+      "widgets_values_named": {
+        "script": "",
+        "shot_count": 0,
+        "width": 768,
+        "height": 1344,
+        "frames_per_shot": 243,
+        "seed": 0,
+        "fixed": "fixed",
+        "steps": 8,
+        "seed_per_shot": true,
+        "memory_frames": 1,
+        "anchor_frames": 0,
+        "sampler_name": "er_sde",
+        "scheduler": "beta",
+        "bank_pinned": 1,
+        "chain_gain_control": "off",
+        "continuity": "context_pin",
+        "bank_clip_frames": 22,
+        "color_level": "scene",
+        "join_anchor_noise": 0,
+        "join_blend": true,
+        "handoff_release": 0,
+        "bank_ref_noise": 0,
+        "end_anchor": false,
+        "join_fx": "off",
+        "audio_lock": false,
+        "handoff_taper": 0,
+        "handoff_depth": "block",
+        "self_anchor_voice": true,
+        "reference_image_size": "max",
+        "preview_first_shot": true,
+        "output_scale": 1,
+        "save_every_shot": true,
+        "upscale_model_name": "(none)",
+        "master_normalize": "luma+contrast",
+        "pin_frames": "22",
+        "pin_noise": 0.05,
+        "pin_renorm": true,
+        "reference_subjects": "1,1",
+        "low_ram_master": false,
+        "audio_pin_frames": 0,
+        "shot_cache": "use_cache"
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 5,
+      "type": "MultishotAdvanceMarkdownPreview",
+      "pos": [
+        -2260,
+        -920
+      ],
+      "size": [
+        650,
+        650
+      ],
+      "flags": {
+        "collapsed": false
+      },
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "link": 16
+        }
+      ],
+      "outputs": [
+        {
+          "name": "text_out",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceMarkdownPreview",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "h3_markdown_preview_last_text": "# H3 Compiled Prompt Preview\n\n| Field | Value |\n| --- | --- |\n| clips | `2` |\n| warnings | `2` |\n| suggestions | `3` |\n\n## Warnings\n- Compiled clip 1 is 7985 characters; MiniMax H3 docs list a 7000-character prompt limit\n- Compiled clip 2 is 7248 characters; MiniMax H3 docs list a 7000-character prompt limit\n\n## Suggestions\n- Clip 1 is very long; consider splitting it into multiple target clips\n- Clip 2 is very long; consider splitting it into multiple target clips\n- shot_template is Off; canonical section output is still selected from prompt_contract and declared reference intent\n\n## Clip 01\n\n**Characters:** `7985`\n\n```text\nsubject_definitions:\n<Subject 1> is the woman whose face is shown in <Picture 1>. defined only by the recognizable facial identity visible in <Picture 1>, including facial structure, eyes, nose, mouth, jawline, skin appearance, and clearly visible hair and hairline characteristics. <Picture 1> is a face reference only and does not define her body, clothing, or role in the scene. The identity and appearance of <Subject 1> are supplied by <Picture 1>.\n<Subject 2> is the man whose face is shown in <Picture 2>, defined only by the separate recognizable facial identity visible in <Picture 2>, including facial structure, eyes, nose, mouth, jawline, skin appearance, and clearly visible hair and hairline characteristics. <Picture 2> is a face reference only and does not define his body, clothing, or role in the scene. The identity and appearance of <Subject 2> are supplied by <Picture 2>.\n\nsummary:\n[reference generation] The target video is one continuous H3 clip featuring <Subject 1>, <Subject 2>. <Picture 1>, <Picture 2> supplies the declared identity, keyframe, or storyboard roles.\n\nretention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved - <Subject 1> retains the exact and unmistakably separate facial identities of both subjects, including facial structure, facial features, skin appearance, and clearly visible hair and hairline characteristics, with stable facial geometry, speaker ownership, lighting, scale, and temporal consistency. Body proportions, wardrobe, and scene roles are generated from the written scene and remain internally consistent across both clips rather than being inferred from the face references.\n<Subject 2> (appears when named in a shot): fully_preserved - <Subject 2> remains visually distinct with their own face, skin, hair, and wardrobe identity.\n\ndetailed_description:\nThe target sequence contains two continuous cinematic interior car clips featuring <Subject 1> and <Subject 2> as two different people. <Subject 1> is assigned the scene role of the woman driving a left-hand-drive car and uses the stable speaker id (S1). <Subject 2> is assigned the scene role of the man seated immediately to her right in the front passenger seat and uses the stable speaker id (S2). <Picture 1> supplies only <Subject 1>'s facial identity, while <Picture 2> supplies only <Subject 2>'s separate facial identity. The reference pictures do not define body proportions, wardrobe, seating position, or narrative role; generate those elements from the written scene and preserve them consistently across both clips. Preserve the separate facial identities, assigned seating positions, speaker ownership, eyelines, and natural interpersonal timing throughout the complete sequence.\n\nNatural cinematic road-movie realism with subtle warm dashboard illumination, soft passing streetlight changes, realistic skin detail, coherent anatomy, restrained performances, and natural in-car reflections. Use one continuous fixed medium two-shot from an unobstructed camera mounted inside the cabin at the center of the front windshield, facing backward toward the two front seats. The framing resembles a professionally rigged interior dialogue scene from a feature film. Keep the camera completely stationary with no cuts, pans, zooms, reframing, or exterior-through-windshield viewpoint. Both faces and upper bodies remain clearly readable, with part of the steering wheel visible near <Subject 1>.\n\n[Shot 1] An unobstructed fixed camera is mounted inside the passenger cabin at the center of the front windshield, facing backward toward both front-seat occupants. The camera remains completely stationary in one continuous cinematic medium two-shot. <Subject 1> (S1), whose facial identity comes only from the face shown in <Picture 1>, is assigned the scene role of the driver and drives the left-hand-drive car from the left front seat. <Subject 2> (S2), whose separate facial identity comes only from the face shown in <Picture 2>, is assigned the scene role of the passenger and sits immediately to her right in the front passenger seat. Both subjects wear seat belts. The steering wheel and part of the dashboard are visible, while soft passing streetlights create subtle natural changes across their faces. An original, playful, warm rhythm-and-blues song with a relaxed groove plays quietly from the car stereo beneath the scene.\n\n<Subject 1> keeps both hands naturally engaged with the steering wheel and initially watches the road.\n<Subject 2> develops a small amused smile briefly glances toward <Subject 1> and asks her a question with clear synchronized lip movement.\n\n(S2) <d>[English] Hasta La Vista, baby?</d>\n\n<Subject 1> hears the question, turns her head toward <Subject 2>, pauses for a short comedic beat, and answers her with a completely serious expression and naturally synchronized lip movement.\n\n(S1) <d>[English] Funk you!!.</d>\n\nAt 00:05.500, <Subject 1> keeps one hand firmly on the steering wheel, braces herself in the driver's seat, twists sharply toward <Subject 2>, and delivers one powerful side kick directly into <Subject 2>'s face.\n\nAt exactly 00:06.000, the kick lands with a strong cinematic impact and violently propels <Subject 2> sideways across the passenger seat. <Subject 2> crashes through the passenger-side window and is launched completely out of the moving car. The window bursts outward in a dramatic spray of safety-glass fragments as <Subject 2> passes through it.\n\nFrom 00:08.000 until 00:10.000, the fixed wide interior camera keeps the passenger-side window and the exterior space beyond it clearly visible. Through the broken window, <Subject 2>'s complete body can be seen flying and tumbling through the air outside the car, moving progressively farther away as the car continues forward. Preserve <Subject 2>'s exact facial identity from <Picture 2>, scene-established clothing, coherent anatomy, direction of motion, and continuous trajectory throughout the ejection.\n\n<Subject 1> immediately retracts her leg, remains seated behind the steering wheel, regains a stable driving posture, and continues controlling the moving car with a satisfied mischievous grin. The same original, playful, warm rhythm-and-blues song continues playing quietly from the car stereo through the final moment. End the complete 10-second clip while <Subject 2> is still visibly receding through the broken passenger-side window.\n\nPreserve only <Subject 1>'s exact facial identity, facial structure, facial features, skin appearance, and clearly visible hair characteristics from <Picture 1>. Independently preserve only <Subject 2>'s separate exact facial identity, facial structure, facial features, skin appearance, and clearly visible hair characteristics from <Picture 2>. Do not infer either subject's body proportions or wardrobe from the face references; generate those elements from the scene and keep them consistent across both clips. Keep (S1) permanently bound to <Subject 1> and (S2) permanently bound to <Subject 2>. Maintain the woman-driver and man-passenger seating arrangement, natural eyelines, stable facial geometry, coherent hands, realistic steering-wheel contact, synchronized dialogue, and consistent in-car perspective throughout the entire continuous shot.\n\noverall_soundscape:\nNatural moving-car ambience includes low engine vibration, soft tire noise, restrained cabin resonance, and subtle exterior road sound. An original, playful, warm rhythm-and-blues song plays quietly from the car stereo as diegetic in-cabin music, driven by a relaxed pocket groove, rounded bass, bright piano, muted guitar, light brass accents, and a cheerful original vocal hook with no recognizable melody, lyric, song, or artist imitation. The stereo music automatically sits below the two foreground voices during dialogue. <Subject 1> (S1) and <Subject 2> (S2) have distinct, stable, spatially positioned voices with natural cabin acoustics and synchronized mouth movement.\n\nnon_diegetic_music:\nN/A\n```\n\n## Clip 02\n\n**Characters:** `7248`\n\n```text\nsubject_definitions:\n<Subject 1> is the woman whose face is shown in <Picture 1>. defined only by the recognizable facial identity visible in <Picture 1>, including facial structure, eyes, nose, mouth, jawline, skin appearance, and clearly visible hair and hairline characteristics. <Picture 1> is a face reference only and does not define her body, clothing, or role in the scene. The identity and appearance of <Subject 1> are supplied by <Picture 1>.\n<Subject 2> is the man whose face is shown in <Picture 2>, defined only by the separate recognizable facial identity visible in <Picture 2>, including facial structure, eyes, nose, mouth, jawline, skin appearance, and clearly visible hair and hairline characteristics. <Picture 2> is a face reference only and does not define his body, clothing, or role in the scene. The identity and appearance of <Subject 2> are supplied by <Picture 2>.\n\nsummary:\n[reference generation] The target video is one continuous H3 clip featuring <Subject 1>, <Subject 2>. <Picture 1>, <Picture 2> supplies the declared identity, keyframe, or storyboard roles.\n\nretention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved - <Subject 1> retains the exact and unmistakably separate facial identities of both subjects, including facial structure, facial features, skin appearance, and clearly visible hair and hairline characteristics, with stable facial geometry, speaker ownership, lighting, scale, and temporal consistency. Body proportions, wardrobe, and scene roles are generated from the written scene and remain internally consistent across both clips rather than being inferred from the face references.\n<Subject 2> (appears when named in a shot): fully_preserved - <Subject 2> remains visually distinct with their own face, skin, hair, and wardrobe identity.\n\ndetailed_description:\nThe target sequence contains two continuous cinematic interior car clips featuring <Subject 1> and <Subject 2> as two different people. <Subject 1> is assigned the scene role of the woman driving a left-hand-drive car and uses the stable speaker id (S1). <Subject 2> is assigned the scene role of the man seated immediately to her right in the front passenger seat and uses the stable speaker id (S2). <Picture 1> supplies only <Subject 1>'s facial identity, while <Picture 2> supplies only <Subject 2>'s separate facial identity. The reference pictures do not define body proportions, wardrobe, seating position, or narrative role; generate those elements from the written scene and preserve them consistently across both clips. Preserve the separate facial identities, assigned seating positions, speaker ownership, eyelines, and natural interpersonal timing throughout the complete sequence.\n\nNatural cinematic road-movie realism with subtle warm dashboard illumination, soft passing streetlight changes, realistic skin detail, coherent anatomy, restrained performances, and natural in-car reflections. Use one continuous fixed medium two-shot from an unobstructed camera mounted inside the cabin at the center of the front windshield, facing backward toward the two front seats. The framing resembles a professionally rigged interior dialogue scene from a feature film. Keep the camera completely stationary with no cuts, pans, zooms, reframing, or exterior-through-windshield viewpoint. Both faces and upper bodies remain clearly readable, with part of the steering wheel visible near <Subject 1>.\n\n[Shot 1] The clip begins as a direct continuation of the final moment of the previous clip. Use the same unobstructed fixed camera mounted inside the cabin at the center of the front windshield, facing backward toward the front seats. Maintain the identical car interior, direction of travel, warm dashboard illumination, broken passenger-side window, scattered safety-glass remnants, seating geometry, and continuous road movement. The same original, playful, warm rhythm-and-blues song continues quietly from the car stereo with no interruption.\n\nAt 00:00.000, <Subject 1> (S1) remains in the left driver's seat with her seat belt fastened, calmly controlling the car and wearing the same satisfied mischievous grin. The right front passenger seat remains empty. Through the broken passenger-side window, <Subject 2> (S2) is briefly visible far behind the moving car before slipping out of view. Preserve only the subjects' exact separate facial identities from <Picture 1> and <Picture 2>; their bodies, wardrobe, and scene roles come from the written scene.\n\nAt 00:01.500, the car smoothly decelerates and stops at a red traffic light. <Subject 1> relaxes slightly, keeps one hand securely on the steering wheel, turns the stereo volume up by a small amount, and taps two fingers against the wheel in time with the warm rhythm-and-blues groove.\n\nAt 00:04.000, <Subject 2> unexpectedly runs into view outside the broken passenger-side window, dusty and disheveled but unharmed, with coherent anatomy, the exact facial identity from <Picture 2>, and the same scene-established clothing from the previous clip. He grips the lower edge of the broken window frame, leans toward the cabin, looks directly at <Subject 1>, and asks with breathless synchronized speech:\n\n(S2) <d>[English] Can we talk about this?</d>\n\nAt 00:06.500, <Subject 1> turns her eyes toward <Subject 2> without losing her composed driving posture, holds a short deadpan comedic pause, and answers with clearly synchronized speech:\n\n(S1) <d>[English] Nope.</d>\n\nAt 00:08.000, the traffic light changes to green. <Subject 1> faces forward and smoothly accelerates away. <Subject 2> safely releases the window frame and remains standing beside the road as the car moves beyond him. He recedes naturally through the broken passenger-side window while <Subject 1> smiles, taps the steering wheel to the cheerful rhythm-and-blues groove, and continues driving.\n\nKeep the camera completely stationary with no cuts, pans, zooms, or reframing throughout this complete 10-second continuation clip. Preserve only <Subject 1>'s exact facial identity from <Picture 1> and only <Subject 2>'s separate exact facial identity from <Picture 2>. Do not derive body proportions, clothing, or scene roles from either face reference. Keep (S1) permanently bound to <Subject 1> and (S2) permanently bound to <Subject 2>. Maintain consistent facial geometry, clothing, cabin lighting, broken-window state, exterior motion, natural eyelines, coherent hands, synchronized dialogue, and continuous diegetic stereo music through the final frame.\n\noverall_soundscape:\nNatural moving-car ambience includes low engine vibration, soft tire noise, restrained cabin resonance, and subtle exterior road sound. An original, playful, warm rhythm-and-blues song plays quietly from the car stereo as diegetic in-cabin music, driven by a relaxed pocket groove, rounded bass, bright piano, muted guitar, light brass accents, and a cheerful original vocal hook with no recognizable melody, lyric, song, or artist imitation. The stereo music automatically sits below the two foreground voices during dialogue. <Subject 1> (S1) and <Subject 2> (S2) have distinct, stable, spatially positioned voices with natural cabin acoustics and synchronized mouth movement.\n\nnon_diegetic_music:\nN/A\n```"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "h3_markdown_preview": ""
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 14,
+      "type": "MultishotAdvanceMarkdownPreview",
+      "pos": [
+        -1600,
+        -920
+      ],
+      "size": [
+        440,
+        650
+      ],
+      "flags": {
+        "collapsed": false
+      },
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "link": 26
+        }
+      ],
+      "outputs": [
+        {
+          "name": "text_out",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceMarkdownPreview",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "h3_markdown_preview_last_text": "Multishot Advance Prompt Builder\nproject: Two_Ref_In_A_Car_Hasta_La_Vista\nidentity mode: subject_definitions + retention_analysis\nglobal placement: every_shot\nspeech policy: allow_dialogue\nprompt contract intent: full_reference\nresolved builder contract: full_reference\nbase task intent: auto\nreference image role: identity_reference\nreference video role: video_structure_reference\nreference video audio role: voice_timbre_reference\nstyle preset: Off\ncamera preset: Off\nshot template: Off\nclips: 2 parsed -> 2 effective\nreferences named: 2 picture(s), 0 video(s), 0 audio ref(s)\nreference_subjects_out: 1,1\nsampler note: prompt already contains subject_definitions; auto subject block should be skipped to avoid duplicates\nlint warnings:\n  - Compiled clip 1 is 7985 characters; MiniMax H3 docs list a 7000-character prompt limit\n  - Compiled clip 2 is 7248 characters; MiniMax H3 docs list a 7000-character prompt limit\nlint suggestions:\n  - Clip 1 is very long; consider splitting it into multiple target clips\n  - Clip 2 is very long; consider splitting it into multiple target clips\n  - shot_template is Off; canonical section output is still selected from prompt_contract and declared reference intent"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "h3_markdown_preview": ""
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 16,
+      "type": "ImageBatch",
+      "pos": [
+        -1320,
+        -210
+      ],
+      "size": [
+        320,
+        110
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image1",
+          "type": "IMAGE",
+          "link": 27
+        },
+        {
+          "name": "image2",
+          "type": "IMAGE",
+          "link": 28
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            29
+          ]
+        }
+      ],
+      "title": "Picture 1 + Picture 2",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "Node name for S&R": "ImageBatch",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 4,
+      "type": "MultishotAdvanceControls",
+      "pos": [
+        -1130,
+        -780
+      ],
+      "size": [
+        300,
+        530
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "shape": 7,
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "name": "shot_count",
+          "shape": 7,
+          "type": "INT",
+          "widget": {
+            "name": "shot_count"
+          },
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "width",
+          "type": "INT",
+          "links": [
+            9
+          ]
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": [
+            10
+          ]
+        },
+        {
+          "name": "frames_per_shot",
+          "type": "INT",
+          "links": [
+            11
+          ]
+        },
+        {
+          "name": "seed",
+          "type": "INT",
+          "links": [
+            12
+          ]
+        },
+        {
+          "name": "steps",
+          "type": "INT",
+          "links": [
+            13
+          ]
+        },
+        {
+          "name": "sampler_name",
+          "type": "STRING",
+          "links": [
+            14
+          ]
+        },
+        {
+          "name": "scheduler",
+          "type": "STRING",
+          "links": [
+            15
+          ]
+        },
+        {
+          "name": "shot_count",
+          "type": "INT",
+          "links": []
+        },
+        {
+          "name": "use_file_prompts",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceControls",
+        "h3_advance_widget_values": {
+          "aspect_ratio": "16:9 (Widescreen)",
+          "megapixels": 0.8,
+          "multiple": 32,
+          "frames_per_shot": 243,
+          "seed": 0,
+          "fixed": "fixed",
+          "steps": 8,
+          "sampler_name": "er_sde",
+          "scheduler": "beta",
+          "shot_count": 0,
+          "use_file_prompts": false,
+          "take_seconds": 0,
+          "window": "auto",
+          "pin_frames": 22
+        },
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "aspect_ratio": true,
+            "megapixels": true,
+            "multiple": true,
+            "frames_per_shot": true,
+            "seed": true,
+            "steps": true,
+            "sampler_name": true,
+            "scheduler": true,
+            "shot_count": true,
+            "use_file_prompts": true,
+            "take_seconds": true,
+            "window": true,
+            "pin_frames": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "16:9 (Widescreen)",
+        0.8,
+        32,
+        243,
+        0,
+        "fixed",
+        8,
+        "er_sde",
+        "beta",
+        0,
+        false,
+        0,
+        "auto",
+        22
+      ],
+      "widgets_values_named": {
+        "aspect_ratio": "16:9 (Widescreen)",
+        "megapixels": 0.8,
+        "multiple": 32,
+        "frames_per_shot": 243,
+        "seed": 0,
+        "fixed": "fixed",
+        "steps": 8,
+        "sampler_name": "er_sde",
+        "scheduler": "beta",
+        "shot_count": 0,
+        "use_file_prompts": false,
+        "take_seconds": 0,
+        "window": "auto",
+        "pin_frames": 22
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 13,
+      "type": "Note",
+      "pos": [
+        -1020,
+        70
+      ],
+      "size": [
+        500,
+        100
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "Picture 1 = Subject 1 / driver | Picture 2 = Subject 2 / passenger | Reference grouping = 1,1"
+      ],
+      "widgets_values_named": {
+        "text": "Picture 1 = Subject 1 / driver | Picture 2 = Subject 2 / passenger | Reference grouping = 1,1"
+      },
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 2,
+      "type": "LoadImage",
+      "pos": [
+        -2190,
+        -30
+      ],
+      "size": [
+        420,
+        450
+      ],
+      "flags": {
+        "collapsed": false
+      },
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            27
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "slot_index": 1,
+          "links": null
+        }
+      ],
+      "title": "Picture 1 — Subject 1 / Driver",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "Node name for S&R": "LoadImage",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "example_img.webp",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "example_img.webp",
+        "upload": "image"
+      }
+    },
+    {
+      "id": 15,
+      "type": "LoadImage",
+      "pos": [
+        -1690,
+        -30
+      ],
+      "size": [
+        420,
+        450
+      ],
+      "flags": {
+        "collapsed": false
+      },
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "slot_index": 0,
+          "links": [
+            28
+          ]
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "slot_index": 1,
+          "links": null
+        }
+      ],
+      "title": "Picture 2 — Subject 2 / Passenger",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "Node name for S&R": "LoadImage",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "example_img2.jpg",
+        "image"
+      ],
+      "widgets_values_named": {
+        "image": "example_img2.jpg",
+        "upload": "image"
+      }
+    },
+    {
+      "id": 8,
+      "type": "LoraLoaderModelOnly",
+      "pos": [
+        -1660,
+        -1920
+      ],
+      "size": [
+        550,
+        110
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 20
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            22
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "Node name for S&R": "LoraLoaderModelOnly",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "MINIMAX\\minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors",
+        1
+      ],
+      "widgets_values_named": {
+        "lora_name": "MINIMAX\\minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors",
+        "strength_model": 1
+      }
+    },
+    {
+      "id": 1,
+      "type": "MultishotAdvanceMultiModelLoader",
+      "pos": [
+        -2200,
+        -1820
+      ],
+      "size": [
+        500,
+        310
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            20
+          ]
+        },
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "links": [
+            2
+          ]
+        },
+        {
+          "name": "video_vae",
+          "type": "VAE",
+          "links": [
+            3
+          ]
+        },
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "links": [
+            4
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceMultiModelLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "model_1_name": true,
+            "model_2_name": true,
+            "clip_name": true,
+            "clip_type": true,
+            "video_vae_name": true,
+            "audio_vae_name": true,
+            "activation_reserve_gb": true,
+            "mmproj_name": true,
+            "active_model": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "minimax",
+        "minimax_h3_video_vae_fp16.safetensors",
+        "minimax_h3_audio_vae_fp32.safetensors",
+        -1,
+        "(auto)",
+        "model_1"
+      ],
+      "widgets_values_named": {
+        "model_1_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "model_2_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "clip_type": "minimax",
+        "video_vae_name": "minimax_h3_video_vae_fp16.safetensors",
+        "audio_vae_name": "minimax_h3_audio_vae_fp32.safetensors",
+        "activation_reserve_gb": -1,
+        "mmproj_name": "(auto)",
+        "active_model": "model_1"
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 3,
+      "type": "MultishotAdvancePromptBuilder",
+      "pos": [
+        -3000,
+        -1060
+      ],
+      "size": [
+        700,
+        1980
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "external_prompt_input",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "name": "cartridge_metadata",
+          "shape": 7,
+          "type": "MULTISHOT_ADVANCE_CARTRIDGE_METADATA",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "script_out",
+          "type": "STRING",
+          "links": [
+            33
+          ]
+        },
+        {
+          "name": "shot_count_out",
+          "type": "INT",
+          "links": [
+            7,
+            36
+          ]
+        },
+        {
+          "name": "prompt_builder_state",
+          "type": "MULTISHOT_ADVANCE_PROMPT_BUILDER_STATE",
+          "links": [
+            31
+          ]
+        },
+        {
+          "name": "project_name_out",
+          "type": "STRING",
+          "links": [
+            32
+          ]
+        },
+        {
+          "name": "global_prompt_out",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "reference_subjects_out",
+          "type": "STRING",
+          "links": [
+            30
+          ]
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "links": [
+            26
+          ]
+        },
+        {
+          "name": "compiled_preview",
+          "type": "STRING",
+          "links": [
+            16
+          ]
+        }
+      ],
+      "title": "Two References — In A Car",
+      "properties": {
+        "h3_prompt_preset_ui": {
+          "category": "",
+          "name": "",
+          "selectedId": ""
+        },
+        "Node name for S&R": "MultishotAdvancePromptBuilder",
+        "h3_advance_widget_values": {
+          "project_name": "Two_Ref_In_A_Car_Hasta_La_Vista",
+          "project_picker": "(manual / new project_name)",
+          "subject_name": "the woman whose face is shown in <Picture 1>",
+          "identity_mode": "subject_definitions + retention_analysis",
+          "prompt_contract": "full_reference",
+          "task_mode": "auto",
+          "reference_images": 2,
+          "reference_image_groups": "1,1",
+          "reference_image_role": "identity_reference",
+          "reference_videos": 0,
+          "reference_video_role": "video_structure_reference",
+          "reference_video_audio_role": "voice_timbre_reference",
+          "reference_audios": 0,
+          "global_placement": "every_shot",
+          "style_preset": "Off",
+          "shot_template": "Off",
+          "camera_preset": "Off",
+          "shot_count": 2,
+          "speech_policy": "allow_dialogue",
+          "subject_description": "defined only by the recognizable facial identity visible in <Picture 1>, including facial structure, eyes, nose, mouth, jawline, skin appearance, and clearly visible hair and hairline characteristics. <Picture 1> is a face reference only and does not define her body, clothing, or role in the scene.",
+          "retention_focus": "the exact and unmistakably separate facial identities of both subjects, including facial structure, facial features, skin appearance, and clearly visible hair and hairline characteristics, with stable facial geometry, speaker ownership, lighting, scale, and temporal consistency. Body proportions, wardrobe, and scene roles are generated from the written scene and remain internally consistent across both clips rather than being inferred from the face references",
+          "secondary_subjects": "the man whose face is shown in <Picture 2>, defined only by the separate recognizable facial identity visible in <Picture 2>, including facial structure, eyes, nose, mouth, jawline, skin appearance, and clearly visible hair and hairline characteristics. <Picture 2> is a face reference only and does not define his body, clothing, or role in the scene.",
+          "global_prompt": "The target sequence contains two continuous cinematic interior car clips featuring <Subject 1> and <Subject 2> as two different people. <Subject 1> is assigned the scene role of the woman driving a left-hand-drive car and uses the stable speaker id (S1). <Subject 2> is assigned the scene role of the man seated immediately to her right in the front passenger seat and uses the stable speaker id (S2). <Picture 1> supplies only <Subject 1>'s facial identity, while <Picture 2> supplies only <Subject 2>'s separate facial identity. The reference pictures do not define body proportions, wardrobe, seating position, or narrative role; generate those elements from the written scene and preserve them consistently across both clips. Preserve the separate facial identities, assigned seating positions, speaker ownership, eyelines, and natural interpersonal timing throughout the complete sequence.",
+          "style_prompt": "Natural cinematic road-movie realism with subtle warm dashboard illumination, soft passing streetlight changes, realistic skin detail, coherent anatomy, restrained performances, and natural in-car reflections. Use one continuous fixed medium two-shot from an unobstructed camera mounted inside the cabin at the center of the front windshield, facing backward toward the two front seats. The framing resembles a professionally rigged interior dialogue scene from a feature film. Keep the camera completely stationary with no cuts, pans, zooms, reframing, or exterior-through-windshield viewpoint. Both faces and upper bodies remain clearly readable, with part of the steering wheel visible near <Subject 1>.",
+          "soundscape_prompt": "Natural moving-car ambience includes low engine vibration, soft tire noise, restrained cabin resonance, and subtle exterior road sound. An original, playful, warm rhythm-and-blues song plays quietly from the car stereo as diegetic in-cabin music, driven by a relaxed pocket groove, rounded bass, bright piano, muted guitar, light brass accents, and a cheerful original vocal hook with no recognizable melody, lyric, song, or artist imitation. The stereo music automatically sits below the two foreground voices during dialogue. <Subject 1> (S1) and <Subject 2> (S2) have distinct, stable, spatially positioned voices with natural cabin acoustics and synchronized mouth movement.",
+          "music_prompt": "N/A",
+          "shot_script": "[Shot 1] An unobstructed fixed camera is mounted inside the passenger cabin at the center of the front windshield, facing backward toward both front-seat occupants. The camera remains completely stationary in one continuous cinematic medium two-shot. <Subject 1> (S1), whose facial identity comes only from the face shown in <Picture 1>, is assigned the scene role of the driver and drives the left-hand-drive car from the left front seat. <Subject 2> (S2), whose separate facial identity comes only from the face shown in <Picture 2>, is assigned the scene role of the passenger and sits immediately to her right in the front passenger seat. Both subjects wear seat belts. The steering wheel and part of the dashboard are visible, while soft passing streetlights create subtle natural changes across their faces. An original, playful, warm rhythm-and-blues song with a relaxed groove plays quietly from the car stereo beneath the scene.\n\n<Subject 1> keeps both hands naturally engaged with the steering wheel and initially watches the road. \n<Subject 2> develops a small amused smile briefly glances toward <Subject 1> and asks her a question with clear synchronized lip movement.\n\n(S2) <d>[English] Hasta La Vista, baby?</d>\n\n<Subject 1> hears the question, turns her head toward <Subject 2>, pauses for a short comedic beat, and answers her with a completely serious expression and naturally synchronized lip movement.\n\n(S1) <d>[English] Funk you!!.</d>\n\nAt 00:05.500, <Subject 1> keeps one hand firmly on the steering wheel, braces herself in the driver's seat, twists sharply toward <Subject 2>, and delivers one powerful side kick directly into <Subject 2>'s face.\n\nAt exactly 00:06.000, the kick lands with a strong cinematic impact and violently propels <Subject 2> sideways across the passenger seat. <Subject 2> crashes through the passenger-side window and is launched completely out of the moving car. The window bursts outward in a dramatic spray of safety-glass fragments as <Subject 2> passes through it.\n\nFrom 00:08.000 until 00:10.000, the fixed wide interior camera keeps the passenger-side window and the exterior space beyond it clearly visible. Through the broken window, <Subject 2>'s complete body can be seen flying and tumbling through the air outside the car, moving progressively farther away as the car continues forward. Preserve <Subject 2>'s exact facial identity from <Picture 2>, scene-established clothing, coherent anatomy, direction of motion, and continuous trajectory throughout the ejection.\n\n<Subject 1> immediately retracts her leg, remains seated behind the steering wheel, regains a stable driving posture, and continues controlling the moving car with a satisfied mischievous grin. The same original, playful, warm rhythm-and-blues song continues playing quietly from the car stereo through the final moment. End the complete 10-second clip while <Subject 2> is still visibly receding through the broken passenger-side window.\n\nPreserve only <Subject 1>'s exact facial identity, facial structure, facial features, skin appearance, and clearly visible hair characteristics from <Picture 1>. Independently preserve only <Subject 2>'s separate exact facial identity, facial structure, facial features, skin appearance, and clearly visible hair characteristics from <Picture 2>. Do not infer either subject's body proportions or wardrobe from the face references; generate those elements from the scene and keep them consistent across both clips. Keep (S1) permanently bound to <Subject 1> and (S2) permanently bound to <Subject 2>. Maintain the woman-driver and man-passenger seating arrangement, natural eyelines, stable facial geometry, coherent hands, realistic steering-wheel contact, synchronized dialogue, and consistent in-car perspective throughout the entire continuous shot.\n---\n[Shot 1] The clip begins as a direct continuation of the final moment of the previous clip. Use the same unobstructed fixed camera mounted inside the cabin at the center of the front windshield, facing backward toward the front seats. Maintain the identical car interior, direction of travel, warm dashboard illumination, broken passenger-side window, scattered safety-glass remnants, seating geometry, and continuous road movement. The same original, playful, warm rhythm-and-blues song continues quietly from the car stereo with no interruption.\n\nAt 00:00.000, <Subject 1> (S1) remains in the left driver's seat with her seat belt fastened, calmly controlling the car and wearing the same satisfied mischievous grin. The right front passenger seat remains empty. Through the broken passenger-side window, <Subject 2> (S2) is briefly visible far behind the moving car before slipping out of view. Preserve only the subjects' exact separate facial identities from <Picture 1> and <Picture 2>; their bodies, wardrobe, and scene roles come from the written scene.\n\nAt 00:01.500, the car smoothly decelerates and stops at a red traffic light. <Subject 1> relaxes slightly, keeps one hand securely on the steering wheel, turns the stereo volume up by a small amount, and taps two fingers against the wheel in time with the warm rhythm-and-blues groove.\n\nAt 00:04.000, <Subject 2> unexpectedly runs into view outside the broken passenger-side window, dusty and disheveled but unharmed, with coherent anatomy, the exact facial identity from <Picture 2>, and the same scene-established clothing from the previous clip. He grips the lower edge of the broken window frame, leans toward the cabin, looks directly at <Subject 1>, and asks with breathless synchronized speech:\n\n(S2) <d>[English] Can we talk about this?</d>\n\nAt 00:06.500, <Subject 1> turns her eyes toward <Subject 2> without losing her composed driving posture, holds a short deadpan comedic pause, and answers with clearly synchronized speech:\n\n(S1) <d>[English] Nope.</d>\n\nAt 00:08.000, the traffic light changes to green. <Subject 1> faces forward and smoothly accelerates away. <Subject 2> safely releases the window frame and remains standing beside the road as the car moves beyond him. He recedes naturally through the broken passenger-side window while <Subject 1> smiles, taps the steering wheel to the cheerful rhythm-and-blues groove, and continues driving.\n\nKeep the camera completely stationary with no cuts, pans, zooms, or reframing throughout this complete 10-second continuation clip. Preserve only <Subject 1>'s exact facial identity from <Picture 1> and only <Subject 2>'s separate exact facial identity from <Picture 2>. Do not derive body proportions, clothing, or scene roles from either face reference. Keep (S1) permanently bound to <Subject 1> and (S2) permanently bound to <Subject 2>. Maintain consistent facial geometry, clothing, cabin lighting, broken-window state, exterior motion, natural eyelines, coherent hands, synchronized dialogue, and continuous diegetic stereo music through the final frame.",
+          "external_prompt_import_hash": "",
+          "external_prompt_import_payload": ""
+        },
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "project_name": true,
+            "project_picker": true,
+            "subject_name": true,
+            "identity_mode": true,
+            "prompt_contract": true,
+            "task_mode": true,
+            "reference_images": true,
+            "reference_image_groups": true,
+            "reference_image_role": true,
+            "reference_videos": true,
+            "reference_video_role": true,
+            "reference_video_audio_role": true,
+            "reference_audios": true,
+            "global_placement": true,
+            "style_preset": true,
+            "shot_template": true,
+            "camera_preset": true,
+            "shot_count": true,
+            "speech_policy": true,
+            "subject_description": true,
+            "retention_focus": true,
+            "secondary_subjects": true,
+            "global_prompt": true,
+            "style_prompt": true,
+            "soundscape_prompt": true,
+            "music_prompt": true,
+            "shot_script": true,
+            "external_prompt_import_hash": true,
+            "external_prompt_import_payload": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "Two_Ref_In_A_Car_Hasta_La_Vista",
+        "(manual / new project_name)",
+        "the woman whose face is shown in <Picture 1>",
+        "subject_definitions + retention_analysis",
+        "full_reference",
+        "auto",
+        2,
+        "1,1",
+        "identity_reference",
+        0,
+        "video_structure_reference",
+        "voice_timbre_reference",
+        0,
+        "every_shot",
+        "Off",
+        "Off",
+        "Off",
+        2,
+        "allow_dialogue",
+        null,
+        "defined only by the recognizable facial identity visible in <Picture 1>, including facial structure, eyes, nose, mouth, jawline, skin appearance, and clearly visible hair and hairline characteristics. <Picture 1> is a face reference only and does not define her body, clothing, or role in the scene.",
+        "the exact and unmistakably separate facial identities of both subjects, including facial structure, facial features, skin appearance, and clearly visible hair and hairline characteristics, with stable facial geometry, speaker ownership, lighting, scale, and temporal consistency. Body proportions, wardrobe, and scene roles are generated from the written scene and remain internally consistent across both clips rather than being inferred from the face references",
+        "the man whose face is shown in <Picture 2>, defined only by the separate recognizable facial identity visible in <Picture 2>, including facial structure, eyes, nose, mouth, jawline, skin appearance, and clearly visible hair and hairline characteristics. <Picture 2> is a face reference only and does not define his body, clothing, or role in the scene.",
+        "The target sequence contains two continuous cinematic interior car clips featuring <Subject 1> and <Subject 2> as two different people. <Subject 1> is assigned the scene role of the woman driving a left-hand-drive car and uses the stable speaker id (S1). <Subject 2> is assigned the scene role of the man seated immediately to her right in the front passenger seat and uses the stable speaker id (S2). <Picture 1> supplies only <Subject 1>'s facial identity, while <Picture 2> supplies only <Subject 2>'s separate facial identity. The reference pictures do not define body proportions, wardrobe, seating position, or narrative role; generate those elements from the written scene and preserve them consistently across both clips. Preserve the separate facial identities, assigned seating positions, speaker ownership, eyelines, and natural interpersonal timing throughout the complete sequence.",
+        "Natural cinematic road-movie realism with subtle warm dashboard illumination, soft passing streetlight changes, realistic skin detail, coherent anatomy, restrained performances, and natural in-car reflections. Use one continuous fixed medium two-shot from an unobstructed camera mounted inside the cabin at the center of the front windshield, facing backward toward the two front seats. The framing resembles a professionally rigged interior dialogue scene from a feature film. Keep the camera completely stationary with no cuts, pans, zooms, reframing, or exterior-through-windshield viewpoint. Both faces and upper bodies remain clearly readable, with part of the steering wheel visible near <Subject 1>.",
+        "Natural moving-car ambience includes low engine vibration, soft tire noise, restrained cabin resonance, and subtle exterior road sound. An original, playful, warm rhythm-and-blues song plays quietly from the car stereo as diegetic in-cabin music, driven by a relaxed pocket groove, rounded bass, bright piano, muted guitar, light brass accents, and a cheerful original vocal hook with no recognizable melody, lyric, song, or artist imitation. The stereo music automatically sits below the two foreground voices during dialogue. <Subject 1> (S1) and <Subject 2> (S2) have distinct, stable, spatially positioned voices with natural cabin acoustics and synchronized mouth movement.",
+        "N/A",
+        "[Shot 1] An unobstructed fixed camera is mounted inside the passenger cabin at the center of the front windshield, facing backward toward both front-seat occupants. The camera remains completely stationary in one continuous cinematic medium two-shot. <Subject 1> (S1), whose facial identity comes only from the face shown in <Picture 1>, is assigned the scene role of the driver and drives the left-hand-drive car from the left front seat. <Subject 2> (S2), whose separate facial identity comes only from the face shown in <Picture 2>, is assigned the scene role of the passenger and sits immediately to her right in the front passenger seat. Both subjects wear seat belts. The steering wheel and part of the dashboard are visible, while soft passing streetlights create subtle natural changes across their faces. An original, playful, warm rhythm-and-blues song with a relaxed groove plays quietly from the car stereo beneath the scene.\n\n<Subject 1> keeps both hands naturally engaged with the steering wheel and initially watches the road. \n<Subject 2> develops a small amused smile briefly glances toward <Subject 1> and asks her a question with clear synchronized lip movement.\n\n(S2) <d>[English] Hasta La Vista, baby?</d>\n\n<Subject 1> hears the question, turns her head toward <Subject 2>, pauses for a short comedic beat, and answers her with a completely serious expression and naturally synchronized lip movement.\n\n(S1) <d>[English] Funk you!!.</d>\n\nAt 00:05.500, <Subject 1> keeps one hand firmly on the steering wheel, braces herself in the driver's seat, twists sharply toward <Subject 2>, and delivers one powerful side kick directly into <Subject 2>'s face.\n\nAt exactly 00:06.000, the kick lands with a strong cinematic impact and violently propels <Subject 2> sideways across the passenger seat. <Subject 2> crashes through the passenger-side window and is launched completely out of the moving car. The window bursts outward in a dramatic spray of safety-glass fragments as <Subject 2> passes through it.\n\nFrom 00:08.000 until 00:10.000, the fixed wide interior camera keeps the passenger-side window and the exterior space beyond it clearly visible. Through the broken window, <Subject 2>'s complete body can be seen flying and tumbling through the air outside the car, moving progressively farther away as the car continues forward. Preserve <Subject 2>'s exact facial identity from <Picture 2>, scene-established clothing, coherent anatomy, direction of motion, and continuous trajectory throughout the ejection.\n\n<Subject 1> immediately retracts her leg, remains seated behind the steering wheel, regains a stable driving posture, and continues controlling the moving car with a satisfied mischievous grin. The same original, playful, warm rhythm-and-blues song continues playing quietly from the car stereo through the final moment. End the complete 10-second clip while <Subject 2> is still visibly receding through the broken passenger-side window.\n\nPreserve only <Subject 1>'s exact facial identity, facial structure, facial features, skin appearance, and clearly visible hair characteristics from <Picture 1>. Independently preserve only <Subject 2>'s separate exact facial identity, facial structure, facial features, skin appearance, and clearly visible hair characteristics from <Picture 2>. Do not infer either subject's body proportions or wardrobe from the face references; generate those elements from the scene and keep them consistent across both clips. Keep (S1) permanently bound to <Subject 1> and (S2) permanently bound to <Subject 2>. Maintain the woman-driver and man-passenger seating arrangement, natural eyelines, stable facial geometry, coherent hands, realistic steering-wheel contact, synchronized dialogue, and consistent in-car perspective throughout the entire continuous shot.\n---\n[Shot 1] The clip begins as a direct continuation of the final moment of the previous clip. Use the same unobstructed fixed camera mounted inside the cabin at the center of the front windshield, facing backward toward the front seats. Maintain the identical car interior, direction of travel, warm dashboard illumination, broken passenger-side window, scattered safety-glass remnants, seating geometry, and continuous road movement. The same original, playful, warm rhythm-and-blues song continues quietly from the car stereo with no interruption.\n\nAt 00:00.000, <Subject 1> (S1) remains in the left driver's seat with her seat belt fastened, calmly controlling the car and wearing the same satisfied mischievous grin. The right front passenger seat remains empty. Through the broken passenger-side window, <Subject 2> (S2) is briefly visible far behind the moving car before slipping out of view. Preserve only the subjects' exact separate facial identities from <Picture 1> and <Picture 2>; their bodies, wardrobe, and scene roles come from the written scene.\n\nAt 00:01.500, the car smoothly decelerates and stops at a red traffic light. <Subject 1> relaxes slightly, keeps one hand securely on the steering wheel, turns the stereo volume up by a small amount, and taps two fingers against the wheel in time with the warm rhythm-and-blues groove.\n\nAt 00:04.000, <Subject 2> unexpectedly runs into view outside the broken passenger-side window, dusty and disheveled but unharmed, with coherent anatomy, the exact facial identity from <Picture 2>, and the same scene-established clothing from the previous clip. He grips the lower edge of the broken window frame, leans toward the cabin, looks directly at <Subject 1>, and asks with breathless synchronized speech:\n\n(S2) <d>[English] Can we talk about this?</d>\n\nAt 00:06.500, <Subject 1> turns her eyes toward <Subject 2> without losing her composed driving posture, holds a short deadpan comedic pause, and answers with clearly synchronized speech:\n\n(S1) <d>[English] Nope.</d>\n\nAt 00:08.000, the traffic light changes to green. <Subject 1> faces forward and smoothly accelerates away. <Subject 2> safely releases the window frame and remains standing beside the road as the car moves beyond him. He recedes naturally through the broken passenger-side window while <Subject 1> smiles, taps the steering wheel to the cheerful rhythm-and-blues groove, and continues driving.\n\nKeep the camera completely stationary with no cuts, pans, zooms, or reframing throughout this complete 10-second continuation clip. Preserve only <Subject 1>'s exact facial identity from <Picture 1> and only <Subject 2>'s separate exact facial identity from <Picture 2>. Do not derive body proportions, clothing, or scene roles from either face reference. Keep (S1) permanently bound to <Subject 1> and (S2) permanently bound to <Subject 2>. Maintain consistent facial geometry, clothing, cabin lighting, broken-window state, exterior motion, natural eyelines, coherent hands, synchronized dialogue, and continuous diegetic stereo music through the final frame.",
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "project_name": "Two_Ref_In_A_Car_Hasta_La_Vista",
+        "project_picker": "(manual / new project_name)",
+        "subject_name": "the woman whose face is shown in <Picture 1>",
+        "identity_mode": "subject_definitions + retention_analysis",
+        "prompt_contract": "full_reference",
+        "task_mode": "auto",
+        "reference_images": 2,
+        "reference_image_groups": "1,1",
+        "reference_image_role": "identity_reference",
+        "reference_videos": 0,
+        "reference_video_role": "video_structure_reference",
+        "reference_video_audio_role": "voice_timbre_reference",
+        "reference_audios": 0,
+        "global_placement": "every_shot",
+        "style_preset": "Off",
+        "shot_template": "Off",
+        "camera_preset": "Off",
+        "shot_count": 2,
+        "speech_policy": "allow_dialogue",
+        "subject_description": "defined only by the recognizable facial identity visible in <Picture 1>, including facial structure, eyes, nose, mouth, jawline, skin appearance, and clearly visible hair and hairline characteristics. <Picture 1> is a face reference only and does not define her body, clothing, or role in the scene.",
+        "retention_focus": "the exact and unmistakably separate facial identities of both subjects, including facial structure, facial features, skin appearance, and clearly visible hair and hairline characteristics, with stable facial geometry, speaker ownership, lighting, scale, and temporal consistency. Body proportions, wardrobe, and scene roles are generated from the written scene and remain internally consistent across both clips rather than being inferred from the face references",
+        "secondary_subjects": "the man whose face is shown in <Picture 2>, defined only by the separate recognizable facial identity visible in <Picture 2>, including facial structure, eyes, nose, mouth, jawline, skin appearance, and clearly visible hair and hairline characteristics. <Picture 2> is a face reference only and does not define his body, clothing, or role in the scene.",
+        "global_prompt": "The target sequence contains two continuous cinematic interior car clips featuring <Subject 1> and <Subject 2> as two different people. <Subject 1> is assigned the scene role of the woman driving a left-hand-drive car and uses the stable speaker id (S1). <Subject 2> is assigned the scene role of the man seated immediately to her right in the front passenger seat and uses the stable speaker id (S2). <Picture 1> supplies only <Subject 1>'s facial identity, while <Picture 2> supplies only <Subject 2>'s separate facial identity. The reference pictures do not define body proportions, wardrobe, seating position, or narrative role; generate those elements from the written scene and preserve them consistently across both clips. Preserve the separate facial identities, assigned seating positions, speaker ownership, eyelines, and natural interpersonal timing throughout the complete sequence.",
+        "style_prompt": "Natural cinematic road-movie realism with subtle warm dashboard illumination, soft passing streetlight changes, realistic skin detail, coherent anatomy, restrained performances, and natural in-car reflections. Use one continuous fixed medium two-shot from an unobstructed camera mounted inside the cabin at the center of the front windshield, facing backward toward the two front seats. The framing resembles a professionally rigged interior dialogue scene from a feature film. Keep the camera completely stationary with no cuts, pans, zooms, reframing, or exterior-through-windshield viewpoint. Both faces and upper bodies remain clearly readable, with part of the steering wheel visible near <Subject 1>.",
+        "soundscape_prompt": "Natural moving-car ambience includes low engine vibration, soft tire noise, restrained cabin resonance, and subtle exterior road sound. An original, playful, warm rhythm-and-blues song plays quietly from the car stereo as diegetic in-cabin music, driven by a relaxed pocket groove, rounded bass, bright piano, muted guitar, light brass accents, and a cheerful original vocal hook with no recognizable melody, lyric, song, or artist imitation. The stereo music automatically sits below the two foreground voices during dialogue. <Subject 1> (S1) and <Subject 2> (S2) have distinct, stable, spatially positioned voices with natural cabin acoustics and synchronized mouth movement.",
+        "music_prompt": "N/A",
+        "shot_script": "[Shot 1] An unobstructed fixed camera is mounted inside the passenger cabin at the center of the front windshield, facing backward toward both front-seat occupants. The camera remains completely stationary in one continuous cinematic medium two-shot. <Subject 1> (S1), whose facial identity comes only from the face shown in <Picture 1>, is assigned the scene role of the driver and drives the left-hand-drive car from the left front seat. <Subject 2> (S2), whose separate facial identity comes only from the face shown in <Picture 2>, is assigned the scene role of the passenger and sits immediately to her right in the front passenger seat. Both subjects wear seat belts. The steering wheel and part of the dashboard are visible, while soft passing streetlights create subtle natural changes across their faces. An original, playful, warm rhythm-and-blues song with a relaxed groove plays quietly from the car stereo beneath the scene.\n\n<Subject 1> keeps both hands naturally engaged with the steering wheel and initially watches the road. \n<Subject 2> develops a small amused smile briefly glances toward <Subject 1> and asks her a question with clear synchronized lip movement.\n\n(S2) <d>[English] Hasta La Vista, baby?</d>\n\n<Subject 1> hears the question, turns her head toward <Subject 2>, pauses for a short comedic beat, and answers her with a completely serious expression and naturally synchronized lip movement.\n\n(S1) <d>[English] Funk you!!.</d>\n\nAt 00:05.500, <Subject 1> keeps one hand firmly on the steering wheel, braces herself in the driver's seat, twists sharply toward <Subject 2>, and delivers one powerful side kick directly into <Subject 2>'s face.\n\nAt exactly 00:06.000, the kick lands with a strong cinematic impact and violently propels <Subject 2> sideways across the passenger seat. <Subject 2> crashes through the passenger-side window and is launched completely out of the moving car. The window bursts outward in a dramatic spray of safety-glass fragments as <Subject 2> passes through it.\n\nFrom 00:08.000 until 00:10.000, the fixed wide interior camera keeps the passenger-side window and the exterior space beyond it clearly visible. Through the broken window, <Subject 2>'s complete body can be seen flying and tumbling through the air outside the car, moving progressively farther away as the car continues forward. Preserve <Subject 2>'s exact facial identity from <Picture 2>, scene-established clothing, coherent anatomy, direction of motion, and continuous trajectory throughout the ejection.\n\n<Subject 1> immediately retracts her leg, remains seated behind the steering wheel, regains a stable driving posture, and continues controlling the moving car with a satisfied mischievous grin. The same original, playful, warm rhythm-and-blues song continues playing quietly from the car stereo through the final moment. End the complete 10-second clip while <Subject 2> is still visibly receding through the broken passenger-side window.\n\nPreserve only <Subject 1>'s exact facial identity, facial structure, facial features, skin appearance, and clearly visible hair characteristics from <Picture 1>. Independently preserve only <Subject 2>'s separate exact facial identity, facial structure, facial features, skin appearance, and clearly visible hair characteristics from <Picture 2>. Do not infer either subject's body proportions or wardrobe from the face references; generate those elements from the scene and keep them consistent across both clips. Keep (S1) permanently bound to <Subject 1> and (S2) permanently bound to <Subject 2>. Maintain the woman-driver and man-passenger seating arrangement, natural eyelines, stable facial geometry, coherent hands, realistic steering-wheel contact, synchronized dialogue, and consistent in-car perspective throughout the entire continuous shot.\n---\n[Shot 1] The clip begins as a direct continuation of the final moment of the previous clip. Use the same unobstructed fixed camera mounted inside the cabin at the center of the front windshield, facing backward toward the front seats. Maintain the identical car interior, direction of travel, warm dashboard illumination, broken passenger-side window, scattered safety-glass remnants, seating geometry, and continuous road movement. The same original, playful, warm rhythm-and-blues song continues quietly from the car stereo with no interruption.\n\nAt 00:00.000, <Subject 1> (S1) remains in the left driver's seat with her seat belt fastened, calmly controlling the car and wearing the same satisfied mischievous grin. The right front passenger seat remains empty. Through the broken passenger-side window, <Subject 2> (S2) is briefly visible far behind the moving car before slipping out of view. Preserve only the subjects' exact separate facial identities from <Picture 1> and <Picture 2>; their bodies, wardrobe, and scene roles come from the written scene.\n\nAt 00:01.500, the car smoothly decelerates and stops at a red traffic light. <Subject 1> relaxes slightly, keeps one hand securely on the steering wheel, turns the stereo volume up by a small amount, and taps two fingers against the wheel in time with the warm rhythm-and-blues groove.\n\nAt 00:04.000, <Subject 2> unexpectedly runs into view outside the broken passenger-side window, dusty and disheveled but unharmed, with coherent anatomy, the exact facial identity from <Picture 2>, and the same scene-established clothing from the previous clip. He grips the lower edge of the broken window frame, leans toward the cabin, looks directly at <Subject 1>, and asks with breathless synchronized speech:\n\n(S2) <d>[English] Can we talk about this?</d>\n\nAt 00:06.500, <Subject 1> turns her eyes toward <Subject 2> without losing her composed driving posture, holds a short deadpan comedic pause, and answers with clearly synchronized speech:\n\n(S1) <d>[English] Nope.</d>\n\nAt 00:08.000, the traffic light changes to green. <Subject 1> faces forward and smoothly accelerates away. <Subject 2> safely releases the window frame and remains standing beside the road as the car moves beyond him. He recedes naturally through the broken passenger-side window while <Subject 1> smiles, taps the steering wheel to the cheerful rhythm-and-blues groove, and continues driving.\n\nKeep the camera completely stationary with no cuts, pans, zooms, or reframing throughout this complete 10-second continuation clip. Preserve only <Subject 1>'s exact facial identity from <Picture 1> and only <Subject 2>'s separate exact facial identity from <Picture 2>. Do not derive body proportions, clothing, or scene roles from either face reference. Keep (S1) permanently bound to <Subject 1> and (S2) permanently bound to <Subject 2>. Maintain consistent facial geometry, clothing, cabin lighting, broken-window state, exterior motion, natural eyelines, coherent hands, synchronized dialogue, and continuous diegetic stereo music through the final frame.",
+        "external_prompt_import_hash": "",
+        "external_prompt_import_payload": ""
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 17,
+      "type": "MultishotAdvanceProject",
+      "pos": [
+        -1600,
+        -1440
+      ],
+      "size": [
+        400,
+        350
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "prompt_builder_state",
+          "shape": 7,
+          "type": "MULTISHOT_ADVANCE_PROMPT_BUILDER_STATE",
+          "link": 31
+        },
+        {
+          "name": "project_name_override",
+          "shape": 7,
+          "type": "STRING",
+          "link": 32
+        },
+        {
+          "name": "shot_count",
+          "type": "INT",
+          "widget": {
+            "name": "shot_count"
+          },
+          "link": 36
+        },
+        {
+          "name": "script",
+          "type": "STRING",
+          "widget": {
+            "name": "script"
+          },
+          "link": 33
+        }
+      ],
+      "outputs": [
+        {
+          "name": "project",
+          "type": "MULTISHOT_ADVANCE_PROJECT",
+          "links": [
+            34
+          ]
+        },
+        {
+          "name": "script_out",
+          "type": "STRING",
+          "links": [
+            35
+          ]
+        },
+        {
+          "name": "shot_count_out",
+          "type": "INT",
+          "links": [
+            37
+          ]
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceProject",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        },
+        "h3_advance_widget_values": {
+          "project_name": "Two_Ref_In_A_Car_Hasta_La_Vista",
+          "project_picker": "(manual / new project_name)",
+          "mode": "load_or_create",
+          "shot_count": 0,
+          "apply_shot_override": false,
+          "override_shot_index": 0,
+          "script": "",
+          "override_prompt": ""
+        }
+      },
+      "widgets_values": [
+        "Two_Ref_In_A_Car_Hasta_La_Vista",
+        "(manual / new project_name)",
+        "load_or_create",
+        0,
+        false,
+        0,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "project_name": "Two_Ref_In_A_Car_Hasta_La_Vista",
+        "project_picker": "(manual / new project_name)",
+        "mode": "load_or_create",
+        "shot_count": 0,
+        "apply_shot_override": false,
+        "override_shot_index": 0,
+        "script": "",
+        "override_prompt": ""
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    }
+  ],
+  "links": [
+    [
+      2,
+      1,
+      1,
+      6,
+      1,
+      "CLIP"
+    ],
+    [
+      3,
+      1,
+      2,
+      6,
+      2,
+      "VAE"
+    ],
+    [
+      4,
+      1,
+      3,
+      6,
+      3,
+      "VAE"
+    ],
+    [
+      7,
+      3,
+      1,
+      4,
+      1,
+      "INT"
+    ],
+    [
+      9,
+      4,
+      0,
+      6,
+      19,
+      "INT"
+    ],
+    [
+      10,
+      4,
+      1,
+      6,
+      20,
+      "INT"
+    ],
+    [
+      11,
+      4,
+      2,
+      6,
+      21,
+      "INT"
+    ],
+    [
+      12,
+      4,
+      3,
+      6,
+      22,
+      "INT"
+    ],
+    [
+      13,
+      4,
+      4,
+      6,
+      23,
+      "INT"
+    ],
+    [
+      14,
+      4,
+      5,
+      6,
+      9,
+      "STRING"
+    ],
+    [
+      15,
+      4,
+      6,
+      6,
+      10,
+      "STRING"
+    ],
+    [
+      16,
+      3,
+      7,
+      5,
+      0,
+      "STRING"
+    ],
+    [
+      17,
+      6,
+      0,
+      7,
+      0,
+      "IMAGE"
+    ],
+    [
+      18,
+      6,
+      1,
+      7,
+      1,
+      "AUDIO"
+    ],
+    [
+      20,
+      1,
+      0,
+      8,
+      0,
+      "MODEL"
+    ],
+    [
+      21,
+      10,
+      0,
+      11,
+      0,
+      "MODEL"
+    ],
+    [
+      22,
+      8,
+      0,
+      10,
+      0,
+      "MODEL"
+    ],
+    [
+      24,
+      11,
+      0,
+      12,
+      0,
+      "MODEL"
+    ],
+    [
+      25,
+      12,
+      0,
+      6,
+      0,
+      "MODEL"
+    ],
+    [
+      26,
+      3,
+      6,
+      14,
+      0,
+      "STRING"
+    ],
+    [
+      27,
+      2,
+      0,
+      16,
+      0,
+      "IMAGE"
+    ],
+    [
+      28,
+      15,
+      0,
+      16,
+      1,
+      "IMAGE"
+    ],
+    [
+      29,
+      16,
+      0,
+      6,
+      7,
+      "IMAGE"
+    ],
+    [
+      30,
+      3,
+      5,
+      6,
+      24,
+      "STRING"
+    ],
+    [
+      31,
+      3,
+      2,
+      17,
+      0,
+      "MULTISHOT_ADVANCE_PROMPT_BUILDER_STATE"
+    ],
+    [
+      32,
+      3,
+      3,
+      17,
+      1,
+      "STRING"
+    ],
+    [
+      33,
+      3,
+      0,
+      17,
+      3,
+      "STRING"
+    ],
+    [
+      34,
+      17,
+      0,
+      6,
+      14,
+      "MULTISHOT_ADVANCE_PROJECT"
+    ],
+    [
+      35,
+      17,
+      1,
+      6,
+      17,
+      "STRING"
+    ],
+    [
+      36,
+      3,
+      1,
+      17,
+      2,
+      "INT"
+    ],
+    [
+      37,
+      17,
+      2,
+      6,
+      18,
+      "INT"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.7513148009015778,
+      "offset": [
+        3695.688021733418,
+        1791.0984587052383
+      ]
+    },
+    "ue_links": [],
+    "links_added_by_ue": [],
+    "frontendVersion": "1.49.6"
+  },
+  "version": 0.4
+}

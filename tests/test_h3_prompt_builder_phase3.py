@@ -12,6 +12,7 @@ from nodes.h3_prompt_contract import (
     FULL_REFERENCE_SECTION_ORDER,
     PromptContract,
     parse_prompt,
+    shot_declarations,
 )
 
 
@@ -29,6 +30,55 @@ def build_prompt(**overrides):
 
 
 class PromptBuilderClipSemanticsTests(unittest.TestCase):
+    def test_nonzero_first_shot_alias_is_rejected_before_header_rebuild(self):
+        with self.assertRaisesRegex(
+                RuntimeError, "Shot 1.*00:00.000"):
+            build_prompt(
+                shot_script="[Shot 1] At 5s, She is already walking.",
+            )
+
+    def test_time_first_and_seconds_aliases_survive_builder_entry_parsing(self):
+        result = build_prompt(
+            prompt_contract="full_reference",
+            reference_images=1,
+            reference_image_role="identity_reference",
+            shot_script=(
+                "[00:00–00:05] Shot 1 She is walking. "
+                "[Shot 2] At 5 seconds, Cut to her hands. "
+                "[Shot 3] 00:10-00:15 Cut to a wide view."
+            ),
+        )
+        description = parse_prompt(result[0]).sections[
+            "detailed_description"]
+        self.assertIn("[Shot 1] She is walking.", description)
+        self.assertIn("[Shot 2] At 00:05.000,", description)
+        self.assertIn("[Shot 3] At 00:10.000,", description)
+        self.assertNotIn("00:00–00:05", description)
+
+    def test_range_headers_compile_to_canonical_builder_shots(self):
+        result = build_prompt(
+            prompt_contract="full_reference",
+            reference_images=1,
+            reference_image_role="identity_reference",
+            shot_script=(
+                "[Shot 1 – 00:00.000 to 00:05.000] She is walking. "
+                "[Shot 2 – 00:05.000 to 00:10.000] Cut to her hands. "
+                "Continue the motion from [Shot 1]. "
+                "[Shot 3 – 00:10.000 to 00:15.000] Cut to a wide view."
+            ),
+        )
+        description = parse_prompt(result[0]).sections[
+            "detailed_description"]
+        self.assertIn("[Shot 1] She is walking.", description)
+        self.assertIn("[Shot 2] At 00:05.000,", description)
+        self.assertIn("[Shot 3] At 00:10.000,", description)
+        self.assertIn("from [Shot 1]", description)
+        self.assertEqual(
+            [int(match.group("number"))
+             for match in shot_declarations(description)],
+            [1, 2, 3],
+        )
+
     def test_every_independent_clip_restarts_at_shot_1(self):
         result = build_prompt(
             shot_script=(
@@ -59,6 +109,31 @@ class PromptBuilderClipSemanticsTests(unittest.TestCase):
         self.assertTrue(
             parsed.sections["integrated_multimodal_description"].startswith(
                 "[Shot 1]"))
+
+    def test_cross_references_are_not_renumbered_as_phantom_shots(self):
+        result = build_prompt(
+            prompt_contract="full_reference",
+            reference_images=1,
+            reference_image_role="identity_reference",
+            shot_script=(
+                "[Shot 1] A woman enters a workshop. "
+                "[Shot 2] At 00:03.000, Cut to a closer view. "
+                "Maintain continuity from [Shot 1]. "
+                "[Shot 3] At 00:06.000, Cut to the final view. "
+                "Preserve the transformation across [Shot 2] and [Shot 3]."
+            ),
+        )
+        description = parse_prompt(result[0]).sections[
+            "detailed_description"]
+        self.assertEqual(
+            [int(match.group("number"))
+             for match in shot_declarations(description)],
+            [1, 2, 3],
+        )
+        self.assertIn("from [Shot 1]", description)
+        self.assertIn("across [Shot 2] and [Shot 3]", description)
+        self.assertNotIn("[Shot 4]", description)
+        self.assertNotIn("[Shot 5]", description)
 
 
 class PromptBuilderReferenceContractTests(unittest.TestCase):
@@ -139,14 +214,38 @@ class PromptBuilderReferenceContractTests(unittest.TestCase):
 
 
 class PromptBuilderMigrationTests(unittest.TestCase):
-    def test_new_widgets_are_append_only(self):
+    def test_prompt_controls_are_grouped_before_multiline_text_fields(self):
         required = list(MultishotAdvancePromptBuilder.INPUT_TYPES()["required"])
-        import_hash_index = required.index("external_prompt_import_hash")
-        self.assertEqual(required[import_hash_index:import_hash_index + 4], [
-            "external_prompt_import_hash",
+        self.assertEqual(required, [
+            "project_name",
+            "project_picker",
+            "subject_name",
+            "identity_mode",
             "prompt_contract",
             "task_mode",
+            "reference_images",
+            "reference_image_groups",
+            "reference_image_role",
+            "reference_videos",
             "reference_video_role",
+            "reference_video_audio_role",
+            "reference_audios",
+            "global_placement",
+            "style_preset",
+            "shot_template",
+            "camera_preset",
+            "shot_count",
+            "speech_policy",
+            "subject_description",
+            "retention_focus",
+            "secondary_subjects",
+            "global_prompt",
+            "style_prompt",
+            "soundscape_prompt",
+            "music_prompt",
+            "shot_script",
+            "external_prompt_import_hash",
+            "external_prompt_import_payload",
         ])
 
     def test_legacy_preset_gains_safe_role_and_contract_defaults(self):
