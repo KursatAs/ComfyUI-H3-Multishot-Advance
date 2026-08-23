@@ -16,6 +16,13 @@ except Exception:
     from h3_upscale import _upscale_av_exact
 
 
+class H3MotionContextPreflightError(RuntimeError):
+    """A verified Motion-Context runtime incompatibility before sampling."""
+
+
+_H3_MC_LOOKUP_AT_USE = object()
+
+
 def _is_solattn_h3_layout_wrapper(fn):
     """Is PackedLayout.__init__ wrapped by ComfyUI-SolAttn_triton's H3 hook?"""
     where = str(getattr(fn, "__module__", ""))
@@ -143,6 +150,140 @@ def _motion_context_class_or_fail():
     print("[Multishot-Advance] WARNING: " + msg, flush=True)
     _h3_warning(msg, topic="context_pin", tag="MultishotAdvanceSampler")
     return None
+
+
+def _motion_context_patch_state(module, checker_name, marker_probe):
+    """Return True, False or None without treating private API drift as failure."""
+    observed = None
+    checker = getattr(module, checker_name, None)
+    if callable(checker):
+        try:
+            observed = bool(checker())
+        except Exception:
+            observed = None
+    try:
+        if marker_probe():
+            return True
+    except Exception:
+        pass
+    return observed
+
+
+def _motion_context_layout_marker():
+    try:
+        import comfy.ldm.minimax.model as mmodel
+        layout_cls = getattr(mmodel, "PackedLayout", None)
+        init = getattr(layout_cls, "__init__", None)
+        return bool(getattr(init, "_h3_motion_context_layout_patch", False)
+                    or getattr(layout_cls,
+                               "_h3_motion_context_layout_patch", False))
+    except Exception:
+        return False
+
+
+def _motion_context_payload_marker():
+    try:
+        import comfy.model_base as model_base
+        cls = getattr(model_base, "MiniMaxH3", None)
+        fn = getattr(cls, "extra_conds", None)
+        return bool(getattr(fn, "_h3_motion_context_payload_patch", False))
+    except Exception:
+        return False
+
+
+def _preflight_motion_context_hook(module, ensure_name, checker_name,
+                                   marker_probe, label):
+    """Run one idempotent Motion-Context hook and verify explicit failure."""
+    state = _motion_context_patch_state(module, checker_name, marker_probe)
+    if state is True:
+        return True
+
+    ensure = getattr(module, ensure_name, None)
+    if not callable(ensure):
+        return False
+
+    try:
+        ensure()
+    except Exception as err:
+        raise H3MotionContextPreflightError(
+            "continuity=context_pin cannot start because Motion-Context "
+            f"rejected its {label} compatibility hook before sampling: "
+            f"{err}. No new clip was sampled in this run. Update or disable "
+            "the conflicting H3 runtime patch, or use another continuity "
+            "mode.") from err
+
+    state = _motion_context_patch_state(module, checker_name, marker_probe)
+    if state is False:
+        raise H3MotionContextPreflightError(
+            "continuity=context_pin cannot start because Motion-Context's "
+            f"{label} preflight returned without activating its hook. No new "
+            "clip was sampled in this run. Update Motion-Context or use "
+            "another continuity mode.")
+    return True
+
+
+# KursatAs 2026-08-23: Resolve and validate lazy Motion-Context hooks once,
+# after cache restoration but before the first sampling call. A missing pack or
+# a changed private preflight API is recoverable; an explicit hook rejection is
+# not, because continuing would postpone the same failure to a later clip.
+def h3_preflight_context_pin(continuity, total_shots, render_start):
+    """Resolve early readiness while preserving recoverable fallback paths."""
+    if (continuity != "context_pin"
+            or int(total_shots) <= 1
+            or int(render_start) >= int(total_shots)):
+        return None
+
+    mc_cls = _motion_context_class_or_fail()
+    if mc_cls is None:
+        return None
+
+    # KursatAs 2026-08-23: Our neutral Sol-Attn composition must get first
+    # refusal. Motion-Context's stock foreign-wrapper guard then remains the
+    # final authority for every layout owner we do not explicitly recognise.
+    h3_motion_context_allow_solattn_layout(mc_cls)
+
+    try:
+        import sys as sys_mod
+        mc_module = sys_mod.modules.get(getattr(mc_cls, "__module__", ""))
+    except Exception:
+        mc_module = None
+
+    if mc_module is None:
+        msg = (
+            "Motion-Context is registered, but its runtime module could not be "
+            "resolved for an early compatibility check. Its own validation "
+            "will run when the continuation clip is prepared.")
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, topic="context_pin", tag="MultishotAdvanceSampler")
+        return _H3_MC_LOOKUP_AT_USE
+
+    missing_checks = []
+    if not _preflight_motion_context_hook(
+            mc_module, "_ensure_layout_patch", "_layout_patch_applied",
+            _motion_context_layout_marker, "layout"):
+        missing_checks.append("layout")
+    if not _preflight_motion_context_hook(
+            mc_module, "_ensure_payload_patch", "_payload_patch_applied",
+            _motion_context_payload_marker, "keyframe/reference payload"):
+        missing_checks.append("keyframe/reference payload")
+
+    if missing_checks:
+        msg = (
+            "Motion-Context does not expose an early %s compatibility hook in "
+            "this installed version. This is not proof of a conflict, so the "
+            "workflow will continue and the pack's own runtime validation "
+            "remains active." % " and ".join(missing_checks))
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, topic="context_pin", tag="MultishotAdvanceSampler")
+        # KursatAs 2026-08-23: Keep the original just-in-time lookup path when
+        # this installed version cannot be certified early. That preserves its
+        # own future/legacy setup logic instead of treating uncertainty as ready.
+        return _H3_MC_LOOKUP_AT_USE
+    else:
+        print("[Multishot-Advance] context_pin preflight: Motion-Context "
+              "layout and payload hooks are ready before sampling.",
+              flush=True)
+    return mc_cls
 
 
 def _renorm_context_pin(pin_src, pin_sig0):
@@ -276,14 +417,22 @@ def h3_apply_context_pin(cond, continuity, si, cp_prev, video_vae, latent,
                          two_pass_upscale, tp_tr, tp_lat_h1, tp_lat_w1,
                          pin_frames, pin_renorm, pin_sig0,
                          chain_gain_control, pin_hf0, cg_ref, cg_last_raw,
-                         pin_noise, shot_seed, audio_pin_frames):
+                         pin_noise, shot_seed, audio_pin_frames,
+                         motion_context_cls=_H3_MC_LOOKUP_AT_USE):
     if not (continuity == "context_pin" and si > 0 and cp_prev is not None):
         return cond, 0, pin_sig0, pin_hf0
 
-    mc_cls = _motion_context_class_or_fail()
+    if motion_context_cls is _H3_MC_LOOKUP_AT_USE:
+        mc_cls = _motion_context_class_or_fail()
+        if mc_cls is not None:
+            h3_motion_context_allow_solattn_layout(mc_cls)
+    else:
+        # KursatAs 2026-08-23: The sampler preflight already composed and
+        # validated this class. Reusing it avoids repeated private patch probes
+        # at every continuation boundary while preserving old direct callers.
+        mc_cls = motion_context_cls
     if mc_cls is None:
         return cond, 0, pin_sig0, pin_hf0
-    h3_motion_context_allow_solattn_layout(mc_cls)
 
     # The pin is raw latents from the PREVIOUS shot, sampled at full
     # resolution. Pass 1 runs on a smaller grid, so the pin has to be resampled

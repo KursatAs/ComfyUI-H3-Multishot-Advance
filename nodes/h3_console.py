@@ -11,7 +11,12 @@ PREFIX = "[Multishot-Advance]"
 CYAN = "\033[96m"
 RESET = "\033[0m"
 
-_LEGACY_PREFIX_RE = re.compile(r"^\s*(?:\x1b\[[0-9;]*m)*\[(?:H3|MiniMax-H3)[^\]]*\]\s*")
+# KursatAs 2026-08-23: Per-shot save helpers historically used the node tag
+# "MultishotAdvanceSampler" as their console prefix. Treat that tag family as
+# legacy output too, so every pack-owned line is normalised to the same cyan
+# Multishot-Advance prefix instead of leaking an uncoloured second identity.
+_LEGACY_PREFIX_RE = re.compile(
+    r"^\s*(?:\x1b\[[0-9;]*m)*\[(?:H3|MiniMax-H3|MultishotAdvance)[^\]]*\]\s*")
 _CURRENT_PREFIX_RE = re.compile(r"^\s*(?:\x1b\[[0-9;]*m)*\[Multishot-Advance\]\s*")
 _ORIGINAL_PRINT = None
 _ORIGINAL_RECORD_FACTORY = None
