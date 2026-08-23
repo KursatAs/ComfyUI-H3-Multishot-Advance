@@ -8,7 +8,7 @@ the more advanced source-video edit:
 3. Edit an existing source video by replacing one selected performer with one identity supplied by a reference image.
 4. Edit an existing source video by replacing two performers with two identities supplied by reference images.
 
-Last reviewed: 2026-08-22
+Last reviewed: 2026-08-23. Comes with absolutely NO warranty.
 
 Reference labels follow input order. The single-person workflow uses:
 
@@ -23,9 +23,45 @@ The two-person workflows extend the same mapping:
 <Picture 2> -> <Subject 2>
 ```
 
-`<Picture N>` identifies an input asset. `<Subject N>` identifies the reusable
-person represented in the generated video. In multi-image workflows, image-batch
-order therefore determines the numbering used by the prompt.
+`<Picture N>` identifies a source image asset, while `<Subject N>` identifies
+the reusable visible person or content unit represented in the generated video.
+For an identity-only image, `<Picture N>` is cited inside the corresponding
+`<Subject N>` definition as the source of the visible identity; it does not need
+a separate standalone definition or retention entry. A standalone `<Picture N>`
+definition is reserved for cases where the image itself acts as a concrete first
+frame, keyframe, last frame, edited keyframe, storyboard reference, or composition
+anchor. This distinction prevents the source file from being confused with the
+visible subject derived from it. In multi-image workflows, image-batch order
+therefore determines the Picture numbering and its intended Subject mapping.
+
+Claim only the identity and appearance attributes that are actually visible in
+the source image. A face-only portrait can establish facial identity, visible
+skin appearance, and visible hair or hairstyle, but it cannot supply unseen
+full-body proportions or wardrobe details. For generation without a source
+video, define those unseen attributes in the written scene and keep the
+resulting design consistent. For source-video editing, body proportions,
+wardrobe, blocking, and motion normally come from the mapped source performer
+unless the edit explicitly changes them.
+
+### Official Ref2VA capacity
+
+The official MiniMax-H3 model card defines the supported Ref2VA input capacity
+as up to 9 images, up to 3 video clips, and up to 3 audio clips. Each video or
+audio clip must be 2–15 seconds long, the total duration within each of those
+modalities must not exceed 15 seconds, and mixed multimodal input is limited to
+12 files in total. Treat these published values as the supported capacity for
+workflows in this guide. See the [official MiniMax-H3 model card](https://huggingface.co/MiniMaxAI/MiniMax-H3#model-variants-and-input-specifications).
+
+### Model choice in this project
+
+Ref2VA is the priority and recommended baseline for the workflows in this guide
+because it is the official checkpoint intended for multimodal reference images,
+videos, and audio. This is not treated as a hard project-level execution barrier:
+user testing has shown that the FL2VA checkpoint can sometimes produce
+unexpectedly good results with workflows originally authored around reference
+conditioning. Such FL2VA results are experimental and are not part of MiniMax's
+official Ref2VA support contract, so use Ref2VA when reproducibility and documented
+reference behavior matter, and treat FL2VA as an optional test path.
 
 When authoring more than one independently sampled target clip, separate the clips with `---`. Every new `---` clip restarts with `[Shot 1]`. Within one clip, `[Shot 2]`, `[Shot 3]`, and later labels represent real camera cuts inside that same clip.
 
@@ -43,9 +79,10 @@ The resulting task relationship must be:
 
 ### Step 1 — Load the correct model
 
-Use a Ref2VA checkpoint because the identity image is supplied through a
-reference row. An FL2VA checkpoint does not use Ref2VA identity-reference rows
-and is not a substitute for this workflow.
+Use a Ref2VA checkpoint as the recommended and officially supported baseline
+because the identity image is supplied through reference conditioning. The
+experimental FL2VA observation described in **Model choice in this project**
+does not replace this recommended setup.
 
 ### Step 2 — Prepare the identity image
 
@@ -108,9 +145,12 @@ For one newly generated clip, use:
 `reference_image_groups` is unnecessary for one image and one subject. Picture
 1 automatically supplies Subject 1. `secondary_subjects` must remain empty.
 
-`reference_images=1` is the declared prompt count; the actual image still comes
-from the Sampler's `reference_images` socket. The count and runtime payload must
-match.
+`reference_images=1` is the Builder's editable declared intent; the actual image
+still comes from the Sampler's `reference_images` socket. Keeping the declaration
+and runtime payload aligned produces the clearest preview and avoids mismatch
+warnings. If valid runtime tensors establish a different executable contract,
+the Sampler uses the runtime contract automatically and reports the stale
+Builder intent as a warning instead of stopping the workflow.
 
 ### Step 5 — Define the identity
 
@@ -126,7 +166,7 @@ and sentence structure.
 #### `subject_description`
 
 ```text
-the distinct person defined by the exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, skin appearance, hair, hairstyle, body proportions, and overall visual identity shown in <Picture 1>
+the distinct person defined by the exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 1>
 ```
 
 #### `secondary_subjects`
@@ -136,7 +176,7 @@ Leave this field completely empty. This workflow contains no Subject 2.
 #### `retention_focus`
 
 ```text
-the exact facial identity, facial structure, facial features, skin appearance, hair, hairstyle, body proportions, and unmistakable visual identity, with stable scale, perspective, lighting, and temporal consistency
+the exact facial identity, facial structure, facial features, visible skin appearance, visible hair and hairstyle, and every additional identity or appearance attribute visibly established by <Picture 1>, with stable generated anatomy, scale, perspective, lighting, and temporal consistency
 ```
 
 ### Step 6 — Fill the prompt body fields
@@ -149,7 +189,7 @@ Prompt Builder generates those six headers.
 #### `global_prompt`
 
 ```text
-The target video is a newly generated continuous H3 clip featuring <Subject 1>. <Picture 1> supplies the exact identity and appearance of <Subject 1>. Preserve that identity throughout the complete clip with stable facial geometry, body proportions, scale, lighting, and spatial continuity.
+The target video is a newly generated continuous H3 clip featuring <Subject 1>. <Picture 1> supplies the identity of <Subject 1> and only the appearance attributes actually visible in that image. Preserve those reference-supported attributes throughout the complete clip while keeping the generated anatomy, physical proportions, scale, lighting, and spatial continuity stable.
 ```
 
 #### `style_prompt`
@@ -173,7 +213,7 @@ N/A
 #### `shot_script`
 
 ```text
-[Shot 1] <Subject 1>, whose exact identity and appearance come from <Picture 1>, stands alone in a dim industrial corridor. <Subject 1> slowly looks toward a closed metal door, takes three measured steps forward, pauses, raises one hand toward the handle, and listens without speaking. Preserve <Subject 1>'s exact face, facial structure, skin appearance, hair, hairstyle, body proportions, and unmistakable identity from <Picture 1> through the complete motion. A slow camera push-in keeps the face readable while maintaining natural perspective, stable anatomy, consistent lighting, and coherent spatial continuity.
+[Shot 1] <Subject 1>, whose exact identity and visible appearance attributes come from <Picture 1>, stands alone in a dim industrial corridor. <Subject 1> slowly looks toward a closed metal door, takes three measured steps forward, pauses, raises one hand toward the handle, and listens without speaking. Preserve <Subject 1>'s exact face, facial structure, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 1> through the complete motion. Keep the generated anatomy and physical proportions stable. A slow camera push-in keeps the face readable while maintaining natural perspective, consistent lighting, and coherent spatial continuity.
 ```
 
 ### Step 7 — Add dialogue when needed
@@ -196,9 +236,9 @@ Low room ambience, soft ventilation hum, synchronized footsteps, and subtle clot
 Replace the silent `shot_script` with:
 
 ```text
-[Shot 1] <Subject 1> (S1), whose exact identity and appearance come from <Picture 1>, stands alone in a dim industrial corridor. <Subject 1> slowly looks toward a closed metal door, takes three measured steps forward, pauses, and raises one hand toward the handle. <Subject 1> turns slightly toward the camera and speaks with natural synchronized lip movement.
+[Shot 1] <Subject 1> (S1), whose exact identity and visible appearance attributes come from <Picture 1>, stands alone in a dim industrial corridor. <Subject 1> slowly looks toward a closed metal door, takes three measured steps forward, pauses, and raises one hand toward the handle. <Subject 1> turns slightly toward the camera and speaks with natural synchronized lip movement.
 (S1) <d>[English] There is something behind this door.</d>
-After speaking, <Subject 1> looks back at the door and listens. Preserve <Subject 1>'s exact face, facial structure, skin appearance, hair, hairstyle, body proportions, and unmistakable identity from <Picture 1> through the complete speaking performance. A slow camera push-in keeps the face and mouth readable while maintaining natural perspective, stable anatomy, consistent lighting, and coherent spatial continuity.
+After speaking, <Subject 1> looks back at the door and listens. Preserve <Subject 1>'s exact face, facial structure, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 1> through the complete speaking performance. Keep the generated anatomy and physical proportions stable. A slow camera push-in keeps the face and mouth readable while maintaining natural perspective, consistent lighting, and coherent spatial continuity.
 ```
 
 `(S1)` remains the stable speaker id for Subject 1. Replace `[English]` with the
@@ -219,9 +259,12 @@ non_diegetic_music:
 
 For this workflow:
 
-- `subject_definitions` establishes only Subject 1 and Picture 1.
+- `subject_definitions` establishes only Subject 1 and cites Picture 1 inside
+  that Subject definition as its identity source; it does not create a separate
+  standalone Picture 1 definition for an identity-only image.
 - `summary` contains `[reference generation]`.
-- `detailed_description` starts at `[Shot 1]`.
+- `detailed_description` begins with one or two English style or global-context
+  sentences, followed by the internal camera sequence beginning at `[Shot 1]`.
 - No section contains `<Subject 2>`, `<Picture 2>`, `<Video 1>`, video editing,
   or video continuation language.
 - In the dialogue variant, `(S1)` and its `<d>[Language] ...</d>` line remain in
@@ -239,7 +282,9 @@ The resulting task relationship must be:
 
 ### Step 1 — Load the correct model
 
-Use a Ref2VA checkpoint because the two identity images are supplied through reference rows. An FL2VA checkpoint does not use Ref2VA identity-reference rows and is not a substitute for this workflow.
+Use a Ref2VA checkpoint as the recommended and officially supported baseline
+because the two identity images are supplied through reference conditioning.
+FL2VA remains only the optional experimental test path described earlier.
 
 ### Step 2 — Prepare and order the two identity images
 
@@ -305,7 +350,12 @@ For one newly generated clip, use:
 
 `reference_videos=0` means `reference_video_role` has no active video to describe. Leave the role at its existing value, but do not mention `<Video 1>` anywhere in the prompt.
 
-`reference_images` is a declared prompt count; the actual images still come from the Sampler's `reference_images` socket. The declared count and runtime batch size must both be two.
+`reference_images=2` is the Builder's editable declared intent; the actual images
+still come from the Sampler's `reference_images` socket. Keep the declaration and
+runtime batch aligned for a clear preview and deterministic Picture ordering. A
+valid runtime batch remains authoritative if the persisted Builder count is stale,
+and the mismatch is reported as an automatic-correction warning rather than a
+hard failure.
 
 ### Step 5 — Define both identities
 
@@ -320,20 +370,23 @@ Do not write `<Subject 1> is` in this field. Prompt Builder creates the label an
 #### `subject_description`
 
 ```text
-the first distinct person, defined by the exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, skin appearance, hair, hairstyle, body proportions, and overall visual identity shown in <Picture 1>
+the first distinct person, defined by the exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 1>
 ```
 
 #### `secondary_subjects`
 
-For exactly two people, this field is required and must contain exactly one non-empty description line:
+For exactly two people, this field is strongly recommended so Subject 2 can be
+defined explicitly, editably, and reliably. Provide exactly one non-empty
+description line:
 
 ```text
-the second distinct person, defined by the exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, skin appearance, hair, hairstyle, body proportions, and overall visual identity shown in <Picture 2>
+the second distinct person, defined by the exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 2>
 ```
 
 That one line becomes `<Subject 2>`. Do not put `secondary_subjects:`, `subject_definitions:`, or `<Subject 2> is` inside the field.
 
-Both settings below are required for an explicit two-person mapping:
+The grouping is required for a two-person mapping; the editable Subject 2
+description is strongly recommended:
 
 ```text
 reference_image_groups = 1,1
@@ -345,7 +398,7 @@ secondary_subjects = one complete description line for the person in <Picture 2>
 #### `retention_focus`
 
 ```text
-the exact facial identity, facial structure, facial features, skin appearance, hair, hairstyle, body proportions, and unmistakably distinct visual identity, with stable scale, perspective, lighting, and temporal consistency
+the exact facial identity, facial structure, facial features, visible skin appearance, visible hair and hairstyle, and every additional identity or appearance attribute visibly established by the corresponding Picture, with distinct and stable generated anatomy, scale, perspective, lighting, and temporal consistency
 ```
 
 Prompt Builder applies this editable focus directly to Subject 1 and creates a fixed `fully_preserved` retention entry for each secondary subject. Repeat the most important identity-separation requirements in `shot_script` as well.
@@ -357,7 +410,7 @@ These fields accept body text only. Do not paste `subject_definitions:`, `summar
 #### `global_prompt`
 
 ```text
-The target video is a newly generated continuous H3 shot featuring <Subject 1> and <Subject 2> as two different people in the same scene. Preserve their separate identities throughout the complete clip: <Subject 1> keeps only the identity and appearance supplied by <Picture 1>, while <Subject 2> keeps only the different identity and appearance supplied by <Picture 2>. Maintain stable spatial continuity, action ownership, gaze direction, interpersonal distance, and consistent lighting across both people.
+The target video is a newly generated continuous H3 shot featuring <Subject 1> and <Subject 2> as two different people in the same scene. Preserve their separate identities throughout the complete clip: <Subject 1> keeps only the identity and visible appearance attributes supplied by <Picture 1>, while <Subject 2> keeps only the different identity and visible appearance attributes supplied by <Picture 2>. Maintain stable generated anatomy, spatial continuity, action ownership, gaze direction, interpersonal distance, and consistent lighting across both people.
 ```
 
 #### `style_prompt`
@@ -381,7 +434,7 @@ N/A
 #### `shot_script`
 
 ```text
-[Shot 1] <Subject 1>, whose exact identity and appearance come from <Picture 1>, stands on the left side of a dim industrial room facing <Subject 2>. <Subject 2>, whose different exact identity and appearance come from <Picture 2>, stands on the right side facing <Subject 1>. <Subject 1> slowly raises one hand and points toward a closed metal door. <Subject 2> follows the gesture with their eyes, turns toward the door, takes two measured steps forward, places one hand on the metal handle, pauses, and looks back at <Subject 1>. <Subject 1> remains in place and responds with a restrained nod. Preserve <Subject 1>'s exact face, facial structure, skin appearance, hair, hairstyle, body proportions, and unmistakable identity from <Picture 1>. Independently preserve <Subject 2>'s different exact face, facial structure, skin appearance, hair, hairstyle, body proportions, and unmistakable identity from <Picture 2>. Keep both identities visually separate when they face each other, move closer, overlap in depth, turn into profile, or become partially occluded. A slow lateral tracking camera keeps both people readable in frame while maintaining consistent screen direction, eyelines, scale, and spatial continuity.
+[Shot 1] <Subject 1>, whose exact identity and visible appearance attributes come from <Picture 1>, stands on the left side of a dim industrial room facing <Subject 2>. <Subject 2>, whose different exact identity and visible appearance attributes come from <Picture 2>, stands on the right side facing <Subject 1>. <Subject 1> slowly raises one hand and points toward a closed metal door. <Subject 2> follows the gesture with their eyes, turns toward the door, takes two measured steps forward, places one hand on the metal handle, pauses, and looks back at <Subject 1>. <Subject 1> remains in place and responds with a restrained nod. Preserve <Subject 1>'s exact face, facial structure, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 1>. Independently preserve <Subject 2>'s different exact face, facial structure, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 2>. Keep both generated anatomies stable and keep both identities visually separate when they face each other, move closer, overlap in depth, turn into profile, or become partially occluded. A slow lateral tracking camera keeps both people readable in frame while maintaining consistent screen direction, eyelines, scale, and spatial continuity.
 ```
 
 Give every important action an explicit owner. Prefer:
@@ -444,7 +497,9 @@ non_diegetic_music:
 
 For this workflow:
 
-- `subject_definitions` establishes Subject 1, Subject 2, Picture 1, and Picture 2.
+- `subject_definitions` establishes Subject 1 and Subject 2, citing Picture 1
+  inside the Subject 1 definition and Picture 2 inside the Subject 2 definition
+  as identity sources; identity-only pictures do not receive standalone entries.
 - `summary` contains `[reference generation]`.
 - `detailed_description` starts its internal camera sequence at `[Shot 1]`.
 - No section contains `<Video 1>`, video editing, or video continuation language.
@@ -468,8 +523,10 @@ It is not a video-continuation task.
 
 ### Step 1 — Load the correct model and prepare the sources
 
-Use a Ref2VA checkpoint. Prepare Picture 1 with an aspect-preserving crop or
-padding policy; do not stretch the face or body to the target dimensions.
+Use a Ref2VA checkpoint as the recommended baseline. FL2VA remains an optional
+experimental test path as described in **Model choice in this project**. Prepare
+Picture 1 with an aspect-preserving crop or padding policy; do not stretch the
+face or body to the target dimensions.
 
 Load the source video as an image-frame sequence. Before writing the prompt,
 identify exactly which source performer will be replaced.
@@ -560,7 +617,7 @@ the replacement person
 #### `subject_description`
 
 ```text
-the person whose exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, skin appearance, hair, hairstyle, body proportions, and overall visual identity come from <Picture 1>
+the person whose exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown come from <Picture 1>
 ```
 
 #### `secondary_subjects`
@@ -572,7 +629,7 @@ subjects.
 #### `retention_focus`
 
 ```text
-the exact face, facial structure, skin appearance, hair, hairstyle, body proportions, and unmistakable identity from <Picture 1>, with source-video-aligned scale, perspective, lighting, and temporal consistency
+the exact face, facial structure, visible skin appearance, visible hair and hairstyle, and every additional identity or appearance attribute actually shown in <Picture 1>, with body scale, physical proportions, wardrobe, perspective, lighting, and temporal motion inherited from the mapped source-video performer
 ```
 
 ### Step 6 — Fill the source-video prompt body fields
@@ -610,7 +667,7 @@ N/A
 #### `shot_script`
 
 ```text
-[Shot 1] Use <Video 1> as the exact source timeline. Preserve its complete composition, camera path, framing, environment, lighting, timing, pacing, wardrobe, props, secondary people, occlusions, and physical interactions. Replace only the original primary performer, identified at the opening by the foreground position and darker jacket, with <Subject 1> for the entire clip. <Subject 1> occupies precisely that source performer's screen position and scale and reproduces the same body motion, pose transitions, gestures, gaze direction, expression timing, object contact, and visibility through every occlusion, while retaining the exact facial identity, facial structure, skin appearance, hair, hairstyle, body proportions, and unmistakable identity supplied by <Picture 1> from every visible angle. Keep the source-performer-to-<Subject 1> assignment fixed through movement, turns, occlusions, exits, and re-entries. Match <Video 1>'s perspective, focus, motion blur, color, grain, and illumination so the replacement remains one coherent person native to the source footage. Preserve every secondary person and all other non-replaced visual content from <Video 1> without structural change.
+[Shot 1] Use <Video 1> as the exact source timeline. Preserve its complete composition, camera path, framing, environment, lighting, timing, pacing, wardrobe, props, secondary people, occlusions, and physical interactions. Replace only the original primary performer, identified at the opening by the foreground position and darker jacket, with <Subject 1> for the entire clip. <Subject 1> occupies precisely that source performer's screen position and scale and reproduces the same body proportions, body motion, pose transitions, gestures, gaze direction, expression timing, object contact, wardrobe, and visibility through every occlusion. At the same time, <Subject 1> retains the exact facial identity, facial structure, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 1> from every visible angle. Keep the source-performer-to-<Subject 1> assignment fixed through movement, turns, occlusions, exits, and re-entries. Match <Video 1>'s perspective, focus, motion blur, color, grain, and illumination so the replacement remains one coherent person native to the source footage. Preserve every secondary person and all other non-replaced visual content from <Video 1> without structural change.
 ```
 
 ### Step 7 — Add dialogue when needed
@@ -661,9 +718,11 @@ Do not write new dialogue that contradicts audio being copied from the source.
 The compiled preview must contain the official six sections in order. For this
 workflow:
 
-- `subject_definitions` establishes only Subject 1, Picture 1, and `<Video 1>`
+- `subject_definitions` establishes only Subject 1, cites Picture 1 inside that
+  Subject definition as its identity source, and defines `<Video 1>` separately
   as the source video being edited.
-- `summary` contains `[reference generation + video editing]`.
+- `summary` begins with `[reference generation + video editing] The target video
+  is an edited version of <Video 1>.`
 - `retention_analysis` preserves Subject 1's identity and Video 1's
   role-specific source structure.
 - `detailed_description` keeps the selected source-performer-to-Subject 1
@@ -689,9 +748,11 @@ It is not a video-continuation task.
 
 ### Step 1 — Load the correct model and prepare all sources
 
-Use a Ref2VA checkpoint. Prepare Picture 1 and Picture 2 independently: preserve
-their aspect ratios, use compatible batch dimensions, avoid stretching, and
-keep the intended Subject 1 image first.
+Use a Ref2VA checkpoint as the recommended baseline. FL2VA remains an optional
+experimental test path as described in **Model choice in this project**. Prepare
+Picture 1 and Picture 2 independently: preserve their aspect ratios, use
+compatible batch dimensions, avoid stretching, and keep the intended Subject 1
+image first.
 
 Load the source video as an image-frame sequence. Identify the two original performers before writing the prompt.
 
@@ -771,15 +832,16 @@ the first referenced person
 #### `subject_description`
 
 ```text
-the first distinct person, defined by the exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, skin appearance, hair, hairstyle, body proportions, and overall visual identity shown in <Picture 1>
+the first distinct person, defined by the exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 1>
 ```
 
 #### `secondary_subjects`
 
-Use exactly one non-empty line:
+For an explicit, editable, and reliable Subject 2 definition, it is strongly
+recommended to use exactly one non-empty line:
 
 ```text
-the second distinct person, defined by the exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, skin appearance, hair, hairstyle, body proportions, and overall visual identity shown in <Picture 2>
+the second distinct person, defined by the exact facial identity, facial structure, facial features, eyes, nose, mouth, jawline, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 2>
 ```
 
 Do not add `<Subject 2> is` or a section header. Prompt Builder turns this line into Subject 2.
@@ -793,7 +855,7 @@ reference_image_groups = 1,1
 For `retention_focus`, use source-video integration language:
 
 ```text
-the exact facial identity, facial structure, facial features, skin appearance, hair, hairstyle, body proportions, and unmistakably distinct visual identity, with source-video-aligned scale, perspective, lighting, and temporal consistency
+the exact facial identity, facial structure, facial features, visible skin appearance, visible hair and hairstyle, and every additional identity or appearance attribute visibly established by the corresponding Picture, with body scale, physical proportions, wardrobe, perspective, lighting, and temporal motion inherited from the corresponding mapped source-video performer
 ```
 
 Picture 1 still belongs only to Subject 1, and Picture 2 still belongs only to Subject 2. Video 1 supplies the editable timeline and structure; it does not replace the identity-source mapping.
@@ -833,7 +895,7 @@ N/A
 #### `shot_script`
 
 ```text
-[Shot 1] Use <Video 1> as the exact source timeline. Preserve its complete composition, camera path, framing, environment, lighting, timing, pacing, wardrobe, props, occlusions, and physical interactions. Replace Performer A, identified at the opening by the left-side position and darker outfit, with <Subject 1>. Replace Performer B, identified at the opening by the right-side position and lighter outfit, with <Subject 2>. <Subject 1> occupies precisely Performer A's source-video positions and scale and reproduces Performer A's body motion, pose transitions, gestures, gaze direction, expression timing, object contact, and visibility through every occlusion, while retaining the exact facial identity, facial structure, skin appearance, hair, hairstyle, body proportions, and unmistakable identity supplied by <Picture 1>. Independently, <Subject 2> occupies precisely Performer B's source-video positions and scale and reproduces Performer B's body motion, pose transitions, gestures, gaze direction, expression timing, object contact, and visibility through every occlusion, while retaining the different exact facial identity, facial structure, skin appearance, hair, hairstyle, body proportions, and unmistakable identity supplied by <Picture 2>. Keep the Performer A-to-<Subject 1> and Performer B-to-<Subject 2> assignments fixed when they approach, touch, overlap, cross positions, turn away, become partially hidden, leave the frame, or re-enter. Preserve their interpersonal spacing, eye lines, action-response timing, and physical contact exactly as established by <Video 1>. All non-replaced visual content follows <Video 1> without structural change.
+[Shot 1] Use <Video 1> as the exact source timeline. Preserve its complete composition, camera path, framing, environment, lighting, timing, pacing, wardrobe, props, occlusions, and physical interactions. Replace Performer A, identified at the opening by the left-side position and darker outfit, with <Subject 1>. Replace Performer B, identified at the opening by the right-side position and lighter outfit, with <Subject 2>. <Subject 1> occupies precisely Performer A's source-video positions and scale and reproduces Performer A's body proportions, body motion, pose transitions, gestures, gaze direction, expression timing, object contact, wardrobe, and visibility through every occlusion, while retaining the exact facial identity, facial structure, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 1>. Independently, <Subject 2> occupies precisely Performer B's source-video positions and scale and reproduces Performer B's body proportions, body motion, pose transitions, gestures, gaze direction, expression timing, object contact, wardrobe, and visibility through every occlusion, while retaining the different exact facial identity, facial structure, visible skin appearance, visible hair and hairstyle, and every other identity or appearance attribute actually shown in <Picture 2>. Keep the Performer A-to-<Subject 1> and Performer B-to-<Subject 2> assignments fixed when they approach, touch, overlap, cross positions, turn away, become partially hidden, leave the frame, or re-enter. Preserve their interpersonal spacing, eye lines, action-response timing, and physical contact exactly as established by <Video 1>. All non-replaced visual content follows <Video 1> without structural change.
 ```
 
 ### Step 7 — Add dialogue when needed
@@ -884,8 +946,11 @@ Do not write new dialogue that contradicts audio being copied from the source.
 
 The compiled preview must still contain the same six official sections in order. For this workflow:
 
-- `subject_definitions` establishes both subjects, both pictures, and `<Video 1>` as the source video being edited.
-- `summary` contains `[reference generation + video editing]`.
+- `subject_definitions` establishes both subjects, cites each identity-only
+  Picture inside its corresponding Subject definition, and defines `<Video 1>`
+  separately as the source video being edited.
+- `summary` begins with `[reference generation + video editing] The target video
+  is an edited version of <Video 1>.`
 - `retention_analysis` preserves the two independent identities and the role-specific source-video structure.
 - `detailed_description` keeps the Performer A-to-Subject 1 and Performer B-to-Subject 2 mapping fixed.
 - The prompt does not describe Video 1 as a continuation source.
@@ -894,6 +959,18 @@ The compiled preview must still contain the same six official sections in order.
   Performer A, while `(S2)` remains bound to Subject 2 and Performer B.
 
 ## 5. Common authoring rules
+
+### Full-reference language and description density
+
+Write all six full-reference sections in English. Preserve the original language
+only for dialogue and lyrics inside `<d>...</d>` and for text visibly present in
+the scene. For generation tasks, the official guide normally recommends a
+`detailed_description` of approximately 350–500 English words. Dialogue-heavy
+content should prioritize fitting the complete spoken timeline, while video-edit
+descriptions should scale with the complexity of the source rather than target a
+mechanical word count. These are not hard parser-validation requirements; they
+are quality and official-format compliance guidance. See the
+[official Full-Reference Mode guide](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md).
 
 ### Body fields must not contain section headers
 
@@ -925,6 +1002,8 @@ both a stable speaker event and an exact dialogue tag:
 - `[English]` or another appropriate language label identifies the spoken
   language.
 - Only the spoken words belong inside `<d>...</d>`; actions stay outside it.
+- Every complete statement, question, or exclamation inside `<d>...</d>` must
+  end with the appropriate `.`, `?`, or `!` immediately before `</d>`.
 - Quotation marks alone describe quoted text but do not reliably activate
   foreground speech or voice conditioning.
 - Do not combine `speech_policy=force_silent` or closed-mouth/no-speech wording
@@ -936,9 +1015,19 @@ both a stable speaker event and an exact dialogue tag:
 
 Use `<Subject 1>`, `<Subject 2>`, Performer A, or Performer B whenever identity tracking matters. Avoid ambiguous collective pronouns during contact, overlap, crossing, occlusion, and re-entry.
 
-### Declared counts must match runtime payloads
+### Declared counts should describe the intended runtime payloads
 
-Prompt Builder's `reference_images`, `reference_videos`, and `reference_audios` values declare which labels may appear in the prompt. The Sampler sockets carry the real tensors. A declared asset without a matching runtime payload, or a runtime payload without the corresponding declaration, creates invalid or misleading reference semantics.
+Prompt Builder's `reference_images`, `reference_videos`, and `reference_audios`
+values store editable authoring intent and determine the Builder preview. The
+Sampler sockets carry the real tensors and are the final authority for the
+executable runtime contract. Keep the declarations, asset order, grouping, and
+roles aligned with the connected payloads so the preview accurately represents
+the workflow. If persisted Builder intent disagrees with otherwise valid runtime
+tensors, the Sampler uses the runtime contract automatically and emits a warning.
+Count and role differences for the same image, video, or audio modality are
+combined into one warning for that modality. Missing required tensors, undefined
+reference labels, namespace conflicts, and malformed prompt or timeline contracts
+remain hard failures.
 
 ## 6. Troubleshooting
 
@@ -949,7 +1038,8 @@ The prompt uses Subject 2, but `subject_definitions` established only Subject 1.
 - `reference_images=2`;
 - the runtime batch contains exactly two images;
 - `reference_image_groups=1,1`;
-- `secondary_subjects` contains exactly one non-empty description line;
+- `secondary_subjects` preferably contains exactly one non-empty description
+  line so Subject 2 remains explicitly, editably, and reliably defined;
 - Picture 1 and Picture 2 are in the intended batch order.
 
 ### `nested_section_header: detailed_description ...`
@@ -962,7 +1052,13 @@ Confirm the image-batch order and `1,1` grouping. In a source-video edit, also e
 
 ### Prompt count and runtime batch disagree
 
-`reference_images` is a declared count, while the Sampler receives the actual tensor batch. Both must describe the same number of images in the same order. Apply the same rule to video and audio references.
+`reference_images` is editable Builder intent, while the Sampler receives the
+actual tensor batch. Align the count, order, grouping, and roles whenever
+possible. If the runtime payload is valid but the persisted Builder intent is
+stale, the Sampler automatically uses the runtime contract and reports a warning.
+This recoverable mismatch is different from missing tensors, undefined labels,
+namespace conflicts, or malformed prompt/timeline contracts, which still stop
+the workflow. Apply the same authoring principle to video and audio references.
 
 ### Faces appear stretched or compressed
 
@@ -971,6 +1067,7 @@ Prepare each source image independently before batching. Match tensor dimensions
 ## 7. Reference sources
 
 - Official MiniMax-H3 Full-Reference Mode Rewrite Output Format Guide: https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md
+- Official MiniMax-H3 model variants and Ref2VA input capacity: https://huggingface.co/MiniMaxAI/MiniMax-H3#model-variants-and-input-specifications
 - Prompt Builder image grouping and subject generation: `../nodes/h3_prompt_builder.py`
 - Sampler reference-image batch slot generation: `../nodes/h3_references.py`
 - Full-reference contract validation: `../nodes/h3_prompt_contract.py`

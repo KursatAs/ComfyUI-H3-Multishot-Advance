@@ -33,6 +33,7 @@ try:
         ReferenceKind as _H3ReferenceKind,
         ReferenceRegistry as _H3ReferenceRegistry,
         ReferenceRole as _H3ReferenceRole,
+        canonicalize_full_reference_summary_body as _h3_canonicalize_summary,
         compile_base_prompt as _h3_compile_base_prompt,
         compile_full_reference_prompt as _h3_compile_full_reference_prompt,
         renumber_shot_declarations as _h3_renumber_shot_declarations,
@@ -56,6 +57,7 @@ except ImportError:
         ReferenceKind as _H3ReferenceKind,
         ReferenceRegistry as _H3ReferenceRegistry,
         ReferenceRole as _H3ReferenceRole,
+        canonicalize_full_reference_summary_body as _h3_canonicalize_summary,
         compile_base_prompt as _h3_compile_base_prompt,
         compile_full_reference_prompt as _h3_compile_full_reference_prompt,
         renumber_shot_declarations as _h3_renumber_shot_declarations,
@@ -772,7 +774,6 @@ def _h3_pb_full_reference_sections(
     task_prefix = (registry.task_type_prefix() if registry.item_count
                    else "[reference generation]")
     summary_parts = [
-        task_prefix,
         "The target video is one continuous H3 clip featuring %s." % who,
     ]
     if pictures:
@@ -789,7 +790,8 @@ def _h3_pb_full_reference_sections(
             % ", ".join(binding.label for binding in audios))
     return (
         "\n".join(subject_lines),
-        " ".join(summary_parts),
+        task_prefix + " " + _h3_canonicalize_summary(
+            registry, " ".join(summary_parts)),
         "\n".join(retention_lines),
         image_groups,
         registry,

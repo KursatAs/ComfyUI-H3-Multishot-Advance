@@ -16,6 +16,7 @@ try:
         ReferenceKind,
         ReferenceRegistry,
         ReferenceRole,
+        canonicalize_full_reference_summary_body,
         compile_base_prompt,
         compile_full_reference_prompt,
         normalize_shot_declaration_syntax,
@@ -40,6 +41,7 @@ except ImportError:
         ReferenceKind,
         ReferenceRegistry,
         ReferenceRole,
+        canonicalize_full_reference_summary_body,
         compile_base_prompt,
         compile_full_reference_prompt,
         normalize_shot_declaration_syntax,
@@ -355,6 +357,8 @@ def _merge_registry_sections(registry: ReferenceRegistry,
             "The target video is one continuous H3 shot whose declared "
             f"reference roles are supplied by {labels}."
         )
+    summary_body = canonicalize_full_reference_summary_body(
+        registry, summary_body)
     return (
         definition_text,
         prefix + " " + summary_body,
@@ -493,6 +497,29 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
     def warn(code: str, message: str) -> None:
         warnings.append(PromptIssue(PromptIssueLevel.WARNING, code, message))
 
+    def role_names(roles) -> list[str]:
+        return [
+            role.value if isinstance(role, ReferenceRole) else "off"
+            for role in roles
+        ]
+
+    def warn_reference_mismatch(modality: str, code: str,
+                                declared_count: int, expected_roles,
+                                bindings) -> None:
+        """Report one recoverable count/role notice for one modality."""
+        expected = tuple(expected_roles)
+        actual = tuple(binding.role for binding in bindings)
+        if declared_count == len(bindings) and expected == actual:
+            return
+        warn(
+            code,
+            "Prompt Builder declared %d %s reference(s) with roles %s, but "
+            "the runtime registry resolved %d with roles %s; the runtime "
+            "references were used automatically."
+            % (declared_count, modality, role_names(expected), len(bindings),
+               role_names(actual)),
+        )
+
     contract_intent = str(
         builder_state.get("prompt_contract") or "auto").strip().casefold()
     if (contract_intent in ("base", "full_reference")
@@ -538,6 +565,8 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
             builder_state.get("reference_images") or 0))
         declared_videos = max(0, int(
             builder_state.get("reference_videos") or 0))
+        declared_audios = max(0, int(
+            builder_state.get("reference_audios") or 0))
     except (TypeError, ValueError):
         warn(
             "invalid_builder_reference_count_ignored",
@@ -560,17 +589,13 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
     elif image_role == "storyboard_reference":
         expected_picture_roles = [
             ReferenceRole.STORYBOARD_REFERENCE] * declared_pictures
-    actual_picture_roles = [
-        binding.role for binding in picture_bindings[:declared_pictures]
-    ]
-    if actual_picture_roles != expected_picture_roles:
-        warn(
-            "builder_picture_role_runtime_autocorrected",
-            "Prompt Builder picture roles %s do not match runtime roles %s; "
-            "the runtime roles were used automatically."
-            % ([role.value for role in expected_picture_roles],
-               [role.value for role in actual_picture_roles]),
-        )
+    warn_reference_mismatch(
+        "picture",
+        "builder_picture_runtime_autocorrected",
+        declared_pictures,
+        expected_picture_roles,
+        picture_bindings,
+    )
     video_bindings = [
         binding for binding in registry.bindings
         if binding.kind == ReferenceKind.VIDEO
@@ -583,18 +608,14 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
         str(builder_state.get("reference_video_role") or ""),
         ReferenceRole.VIDEO_STRUCTURE_REFERENCE,
     )
-    actual_video_roles = [
-        binding.role for binding in video_bindings[:declared_videos]
-    ]
     expected_video_roles = [expected_video_role] * declared_videos
-    if actual_video_roles != expected_video_roles:
-        warn(
-            "builder_video_role_runtime_autocorrected",
-            "Prompt Builder video roles %s do not match runtime roles %s; "
-            "the runtime roles were used automatically."
-            % ([role.value for role in expected_video_roles],
-               [role.value for role in actual_video_roles]),
-        )
+    warn_reference_mismatch(
+        "video",
+        "builder_video_runtime_autocorrected",
+        declared_videos,
+        expected_video_roles,
+        video_bindings,
+    )
     expected_audio_role = {
         "voice_timbre_reference": ReferenceRole.VOICE_TIMBRE_REFERENCE,
         "ambience_reference": ReferenceRole.AMBIENCE_REFERENCE,
@@ -606,19 +627,18 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
         str(builder_state.get("reference_video_audio_role") or ""),
         ReferenceRole.VOICE_TIMBRE_REFERENCE,
     )
-    runtime_video_audio = [
+    audio_bindings = [
         binding for binding in registry.bindings
-        if binding.source_key == "reference_video:audio"
+        if binding.kind == ReferenceKind.AUDIO
     ]
-    if runtime_video_audio and any(
-            binding.role != expected_audio_role for binding in runtime_video_audio):
-        warn(
-            "builder_audio_role_runtime_autocorrected",
-            "Prompt Builder reference-video audio role %s does not match "
-            "runtime role %s; the runtime role was used automatically."
-            % (getattr(expected_audio_role, "value", "off"),
-               runtime_video_audio[0].role.value),
-        )
+    expected_audio_roles = [expected_audio_role] * declared_audios
+    warn_reference_mismatch(
+        "audio",
+        "builder_audio_runtime_autocorrected",
+        declared_audios,
+        expected_audio_roles,
+        audio_bindings,
+    )
     return tuple(warnings)
 
 

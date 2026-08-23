@@ -18,21 +18,26 @@ iterative video work, not for storing final video outputs.
 ## Example Workflows
 
 - [Full-Ref](example_workflows/H3-Multishot-Adv_Full-Ref_Ex.json): Direct
-  single-reference workflow. It supports independent clip resampling through
-  the active session cache, but only during the current ComfyUI session.
+  single-reference workflow. It can reuse compatible cached work and resume
+  from the first changed clip, but only during the current ComfyUI session.
 - [Full-Ref With Project](example_workflows/H3-Multishot-Adv_Full-Ref_Ex_With_Project.json):
   Persistent single-reference workflow. It can be reopened after restarting
-  ComfyUI to continue, modify, or independently resample clips.
+  ComfyUI to continue or modify the sequence from the first changed clip.
 - [Two-Ref](example_workflows/H3-Multishot-Adv_Full-Ref_Two-Ref_Ex.json): Direct
-  two-reference workflow with `1,1` subject mapping. Independent clip
-  resampling is available only during the current ComfyUI session.
+  two-reference workflow with `1,1` subject mapping. Compatible cached work can
+  be reused from the first changed clip during the current ComfyUI session.
 - [Two-Ref With Project](example_workflows/H3-Multishot-Adv_Full-Ref_Two-Ref_Ex_With_Project.json):
   Persistent two-reference workflow. It can be loaded after restarting
-  ComfyUI and then continued, modified, or independently resampled.
+  ComfyUI and then continued or modified from the first changed clip.
+
+For complete setup instructions, Prompt Builder field guidance, reference-role
+examples, dialogue rules, video-editing workflows, and troubleshooting, see the
+[User Guide](user_guide/User%20Guide.md).
 
 ## What this node pack is for
 
-MiniMax-H3 is strongest in short clips. This pack chains those clips into a
+According to the [official MiniMax-H3 specifications](https://huggingface.co/MiniMaxAI/MiniMax-H3#system-overview),
+H3 generates 4–15-second clips at 24 FPS. This pack chains those clips into a
 longer sequence while keeping the workflow practical for prompt iteration:
 
 - write one script with independent target clips separated by `---`, using
@@ -56,7 +61,7 @@ Core nodes:
 | --- | --- |
 | `MultishotAdvanceMultiModelLoader` / Multishot Advance Multi Model Loader | Loads the H3 diffusion model, CLIP/text encoder, video VAE and audio VAE from one node. `clip_type` defaults to `minimax`. |
 | `MultishotAdvanceControls` / Multishot Advance Controls | Central render controls: aspect ratio, megapixels, snap multiple, frames per shot, seed, steps, sampler, scheduler and shot count. |
-| `MultishotAdvancePromptBuilder` / Multishot Advance Prompt Builder | Builds a project-ready multi-shot script from one reusable subject/retention/global prompt block plus per-shot actions. |
+| `MultishotAdvancePromptBuilder` / Multishot Advance Prompt Builder | Builds a reusable multi-shot script that can connect directly to the Sampler or pass through the optional Project node. |
 | `MultishotAdvanceSampler` / Multishot Advance Sampler | Main multi-shot sampler with continuity options, prompt splitting and shot cache support. |
 | `MultishotAdvanceVideoSavePlayer` / Multishot Advance Video Save/Player | Saves and previews H3 video output with codec/audio controls and embedded workflow metadata. |
 | `MultishotAdvanceProject` / Multishot Advance Project | Optional project/session node that lets users save a named multi-shot project, close ComfyUI, reopen it later, edit shots, and resume rendering from the first changed shot. |
@@ -195,6 +200,9 @@ Use stable speaker events and exact dialogue tags:
 (S1) <d>[English] The signal is stable.</d>
 ```
 
+Every complete statement, question, or exclamation inside `<d>...</d>` must end
+with `.`, `?`, or `!` immediately before `</d>`.
+
 Do not use quotation marks alone to indicate speech. Text such as a neon sign
 reading `"OPEN ALL NIGHT"` remains on-screen text and does not activate voice
 references. `speech_policy=force_silent` adds positive observable behavior to
@@ -204,28 +212,37 @@ CFG-style prose outside the official sections.
 
 ## Multishot Advance Prompt Builder
 
-Multishot Advance Prompt Builder is an optional authoring node that sits before the
-Project node. Put the reusable character/subject description, retention rules,
-global scene notes and visual style in the builder once, then write only the
-per-shot action beats in `shot_script`.
+Multishot Advance Prompt Builder is an optional authoring node that can connect
+directly to the Sampler for session-only work or pass through the Project node
+for persistent projects. Put the reusable character/subject description,
+retention rules, global scene notes and visual style in the builder once, then
+write only the per-clip action beats in `shot_script`.
 
-Basic wiring:
+Direct wiring without a Project:
+
+```text
+Multishot Advance Prompt Builder.script_out     -> Multishot Advance Sampler.script
+Multishot Advance Prompt Builder.shot_count_out -> Multishot Advance Sampler.shot_count
+Multishot Advance Prompt Builder.reference_subjects_out -> Multishot Advance Sampler.reference_subjects
+Multishot Advance Prompt Builder.compiled_preview -> Multishot Advance Markdown Preview.text
+```
+
+Persistent wiring through a Project:
 
 ```text
 Multishot Advance Prompt Builder.project_name_out -> Multishot Advance Project.project_name_override
 Multishot Advance Prompt Builder.script_out     -> Multishot Advance Project.script
 Multishot Advance Prompt Builder.shot_count_out -> Multishot Advance Project.shot_count
 Multishot Advance Prompt Builder.prompt_builder_state -> Multishot Advance Project.prompt_builder_state
+Multishot Advance Project.project        -> Multishot Advance Sampler.project
+Multishot Advance Project.script_out     -> Multishot Advance Sampler.script
+Multishot Advance Project.shot_count_out -> Multishot Advance Sampler.shot_count
 Multishot Advance Prompt Builder.reference_subjects_out -> Multishot Advance Sampler.reference_subjects
 Multishot Advance Prompt Builder.compiled_preview -> Multishot Advance Markdown Preview.text
 ```
 
-The builder stores editable intent and produces a preview, but the sampler is
-the final authority. It rebuilds each target clip only after the actual
-keyframe tensors and reference payloads are known, then validates section
-order, task mode and every Picture/Video/Audio label against the central
-runtime registry. This prevents duplicate identity blocks and labels that do
-not have a real conditioning item.
+The Builder creates an editable preview, while the Sampler automatically adapts
+the final prompt to the references and keyframes actually connected at render time.
 
 When a project is rendered with `prompt_builder_state` connected, `project.json`
 also stores the builder's editable fields. After reopening ComfyUI, add/open the
@@ -244,11 +261,11 @@ New Prompt Builder authoring helpers are optional and default-safe:
 - `camera_preset` adds a camera-language bank such as static, slow push-in,
   handheld follow, tracking, close-up, wide establishing, aerial or arc/orbit.
   `Off` leaves camera wording fully manual.
-- `reference_image_role` controls how `<Picture 1>` is interpreted beyond the
-  normal reference count. It defaults to `off`. `first_frame_anchor` adds the
-  official first-frame anchor wording to Shot 1; `storyboard_reference` uses the
-  image as composition/storyboard guidance; `identity + first_frame_anchor`
-  combines the identity note with the Shot 1 anchor.
+- `reference_image_role` controls how `<Picture 1>` is used: `off` adds no extra
+  role, `identity_reference` supplies identity, `first_frame_anchor` or
+  `last_frame_anchor` fixes the corresponding boundary, `storyboard_reference`
+  supplies composition guidance, and `identity + first_frame_anchor` combines
+  identity with the opening-frame anchor.
 - `prompt_contract` records `auto`, `base` or `full_reference` authoring
   intent. `auto` selects full-reference only when declared reference items are
   present; the sampler still validates the result against runtime payloads.
@@ -395,11 +412,12 @@ Some continuity/reference modes can print warnings when a workflow uses an
 warnings do not stop the workflow. They tell the user that certain
 reference-bank or identity-reference slots may be ignored by that model variant.
 
-This is not always a bad result in practice. Many users report that `fl2va` can
-produce equal or better visual quality in some scenes, even when the sampler
-prints reference-row warnings. If the render continues and the output looks
-better for the scene, using `fl2va` is a valid choice. Use `ref2va` when the
-workflow specifically depends on reference-row identity behavior.
+This is not always a bad result in practice. Some user testing in this project
+has produced unexpectedly good `fl2va` results in scenes that also print
+reference-row warnings. This is an experimental observation, not an official
+guarantee. `ref2va` remains the recommended choice when the workflow depends on
+reference-row identity behavior, while `fl2va` may still be tested when its
+rendered result is preferable for a particular scene.
 
 ## Shot cache
 
@@ -467,17 +485,30 @@ replacement for the `MiniMaxH3MotionContext` node id expected by `context_pin`.
 
 ## Notes
 
-- Important: Multishot Advance Project folders and shot cache files can become
-  large over time. They store raw reusable render state, not just small text
-  metadata. Users should periodically clean old projects/cache folders manually
-  when they no longer need them.
----
 - Model files are not included.
 - This is not a drop-in replacement for old upstream workflows. Node names and
   the workflow layout were intentionally cleaned up.
 - The older upstream prompt-writer bundle is not bundled here. Use the Advance
   Prompt Builder or supply a contract-valid prompt; the sampler performs final
   clip splitting, registry assignment and validation.
+
+## Caution
+
+Multishot Advance Project folders and shot cache files can become large over
+time. They store raw reusable render state, not just small text metadata. Users
+should periodically clean old projects/cache folders manually when they no
+longer need them.
+
+They are stored under:
+
+```text
+ComfyUI/user/multishot_advance_projects/<project_name>/
+ComfyUI/user/multishot_advance_shot_cache/
+```
+
+Project-owned cache files are kept inside the corresponding `<project_name>`
+folder. The standalone shot-cache folder is used by workflows that do not use
+Multishot Advance Project.
 
 ## Credits
 

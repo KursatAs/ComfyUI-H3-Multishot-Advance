@@ -9,7 +9,7 @@ from enum import Enum
 from typing import Iterable, Mapping
 
 
-H3_PROMPT_CONTRACT_REVISION = 7
+H3_PROMPT_CONTRACT_REVISION = 8
 
 
 class PromptContract(str, Enum):
@@ -183,6 +183,62 @@ class ReferenceRegistry:
                 "A task-type prefix cannot be built from an empty registry.",
             )
         return "[" + " + ".join(task_types) + "]"
+
+
+_VIDEO_EDIT_SUMMARY_RE = re.compile(
+    r"^The target video is an edited version of "
+    r"(?P<label><Video\s+\d+>)\.\s*",
+)
+_CONTINUOUS_CLIP_SUMMARY_RE = re.compile(
+    r"^The target video is one continuous H3 clip featuring "
+    r"(?P<subjects>.+?)\.\s*",
+    re.DOTALL,
+)
+_CONTINUOUS_SHOT_SUMMARY_RE = re.compile(
+    r"^The target video is one continuous H3 shot whose declared "
+    r"reference roles are supplied by (?P<labels>.+?)\.\s*",
+    re.DOTALL,
+)
+
+
+def canonicalize_full_reference_summary_body(
+        registry: ReferenceRegistry,
+        summary_body: str) -> str:
+    """Apply role-specific official wording to a prefix-free summary body."""
+    body = str(summary_body or "").strip()
+    edit_source = next(
+        (binding for binding in registry.bindings
+         if binding.role == ReferenceRole.VIDEO_EDIT_SOURCE),
+        None,
+    )
+    if edit_source is None:
+        return body
+
+    opening = (
+        "The target video is an edited version of %s." % edit_source.label)
+    existing = _VIDEO_EDIT_SUMMARY_RE.match(body)
+    if existing:
+        if existing.group("label") == edit_source.label:
+            return body
+        body = body[existing.end():].strip()
+
+    generated = _CONTINUOUS_CLIP_SUMMARY_RE.match(body)
+    if generated:
+        subjects = generated.group("subjects").strip()
+        tail = body[generated.end():].strip()
+        body = "It features %s." % subjects
+        if tail:
+            body += " " + tail
+    else:
+        generated = _CONTINUOUS_SHOT_SUMMARY_RE.match(body)
+        if generated:
+            labels = generated.group("labels").strip()
+            tail = body[generated.end():].strip()
+            body = "Its declared reference roles are supplied by %s." % labels
+            if tail:
+                body += " " + tail
+
+    return opening + ((" " + body) if body else "")
 
 
 BASE_SECTION_ORDER = (
@@ -1404,6 +1460,7 @@ __all__ = [
     "ReferenceRegistry",
     "ReferenceRole",
     "VISIBLE_RETENTION_MARKERS",
+    "canonicalize_full_reference_summary_body",
     "collect_prompt_issues",
     "compile_base_prompt",
     "compile_full_reference_prompt",
