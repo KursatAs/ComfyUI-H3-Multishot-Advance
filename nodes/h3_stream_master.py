@@ -24,6 +24,96 @@ a single black placeholder frame.
 import json
 import os
 import subprocess
+import threading
+import time
+
+
+_MASTER_STALL_TIMEOUT_SECONDS = 180.0
+_MASTER_WATCH_INTERVAL_SECONDS = 5.0
+
+
+def _kill_process(process):
+    """Best-effort termination used only when master assembly cannot progress."""
+    if process is None:
+        return
+    try:
+        if process.poll() is None:
+            process.kill()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class _MasterAssemblyWatchdog:
+    """Stops active FFmpeg processes when the byte pump stops making progress."""
+
+    def __init__(self, timeout=_MASTER_STALL_TIMEOUT_SECONDS,
+                 interval=_MASTER_WATCH_INTERVAL_SECONDS):
+        self.timeout = max(0.01, float(timeout))
+        self.interval = max(0.01, min(float(interval), self.timeout))
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._thread = None
+        self._processes = ()
+        self._last_progress = time.monotonic()
+        self._timed_out = False
+
+    @property
+    def timed_out(self):
+        with self._lock:
+            return self._timed_out
+
+    def start(self, *processes):
+        with self._lock:
+            if self._thread is not None:
+                raise RuntimeError("master assembly watchdog already started")
+            self._processes = tuple(p for p in processes if p is not None)
+            self._last_progress = time.monotonic()
+            self._thread = threading.Thread(
+                target=self._monitor,
+                daemon=True,
+                name="multishot-advance-master-watchdog")
+            thread = self._thread
+        thread.start()
+
+    def track(self, *processes):
+        """Replace the active process set and start a fresh progress window."""
+        with self._lock:
+            if self._timed_out:
+                return
+            self._processes = tuple(p for p in processes if p is not None)
+            self._last_progress = time.monotonic()
+
+    def touch(self):
+        """Record a successful read or write through the assembly pipeline."""
+        with self._lock:
+            if not self._timed_out:
+                self._last_progress = time.monotonic()
+
+    def abort(self):
+        with self._lock:
+            processes = self._processes
+        for process in processes:
+            _kill_process(process)
+
+    def stop(self):
+        self._stop_event.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
+        with self._lock:
+            self._processes = ()
+
+    def _monitor(self):
+        while not self._stop_event.wait(self.interval):
+            with self._lock:
+                stalled = time.monotonic() - self._last_progress > self.timeout
+                if not stalled:
+                    continue
+                self._timed_out = True
+                processes = self._processes
+            for process in processes:
+                _kill_process(process)
+            return
 
 
 def _ffmpeg():
@@ -241,40 +331,89 @@ class ShotStreamAssembler:
                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "320k",
                "-shortest", master_path]
         enc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        watchdog = _MasterAssemblyWatchdog()
+        watchdog.start(enc)
         off = 0
-        for s in self.shots:
-            dec = subprocess.Popen(
-                [_ffmpeg(), "-v", "error", "-i", s["path"],
-                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-                stdout=subprocess.PIPE)
-            frame_bytes = s["w"] * s["h"] * 3
-            fi = 0
-            while True:
-                buf = dec.stdout.read(frame_bytes * 16)
-                if not buf:
-                    break
-                nfr = len(buf) // frame_bytes
-                x = torch.frombuffer(bytearray(buf), dtype=torch.uint8)
-                x = x.reshape(nfr, s["h"], s["w"], 3).float() / 255.0
-                if gains is not None:
-                    s_ = slice(off + fi, off + fi + nfr)
-                    g = lg_all[s_].view(-1, 1, 1, 1)
-                    if cg_all is not None:
-                        # the ORIGINAL formula: contrast about the frame's own
-                        # pre-normalize mean, luma gain applied to the mean
-                        # only - never to the deviations.
-                        c = cg_all[s_].view(-1, 1, 1, 1)
-                        m = luma_all[s_].view(-1, 1, 1, 1)
-                        x = (x - m) * c + m * g
-                    else:
-                        x = x * g
-                enc.stdin.write((x.clamp(0, 1) * 255).round()
-                                .to(torch.uint8).numpy().tobytes())
-                fi += nfr
-            dec.wait()
-            off += s["frames"]
-        enc.stdin.close()
-        if enc.wait() != 0:
+        encoder_rc = None
+        failure = None
+        try:
+            for s in self.shots:
+                dec = subprocess.Popen(
+                    [_ffmpeg(), "-v", "error", "-i", s["path"],
+                     "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                    stdout=subprocess.PIPE)
+                watchdog.track(enc, dec)
+                try:
+                    frame_bytes = s["w"] * s["h"] * 3
+                    fi = 0
+                    while True:
+                        buf = dec.stdout.read(frame_bytes * 16)
+                        if not buf:
+                            break
+                        watchdog.touch()
+                        nfr = len(buf) // frame_bytes
+                        x = torch.frombuffer(bytearray(buf), dtype=torch.uint8)
+                        x = x.reshape(nfr, s["h"], s["w"], 3).float() / 255.0
+                        if gains is not None:
+                            s_ = slice(off + fi, off + fi + nfr)
+                            g = lg_all[s_].view(-1, 1, 1, 1)
+                            if cg_all is not None:
+                                # the ORIGINAL formula: contrast about the frame's own
+                                # pre-normalize mean, luma gain applied to the mean
+                                # only - never to the deviations.
+                                c = cg_all[s_].view(-1, 1, 1, 1)
+                                m = luma_all[s_].view(-1, 1, 1, 1)
+                                x = (x - m) * c + m * g
+                            else:
+                                x = x * g
+                        payload = ((x.clamp(0, 1) * 255).round()
+                                   .to(torch.uint8).numpy().tobytes())
+                        enc.stdin.write(payload)
+                        watchdog.touch()
+                        fi += nfr
+                    decoder_rc = dec.wait()
+                    if watchdog.timed_out:
+                        raise RuntimeError("master assembly watchdog interrupted "
+                                           "a stalled decoder")
+                    if decoder_rc != 0:
+                        raise RuntimeError(
+                            "master decode failed on %s (exit code %s) - "
+                            "shot temps kept in %s"
+                            % (s["path"], decoder_rc, self.dir))
+                    watchdog.touch()
+                    off += s["frames"]
+                finally:
+                    try:
+                        dec.stdout.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                watchdog.track(enc)
+
+            enc.stdin.close()
+            encoder_rc = enc.wait()
+        except BaseException as exc:  # cleanup must also cover interrupts
+            failure = exc
+        finally:
+            if failure is not None or watchdog.timed_out:
+                watchdog.abort()
+                try:
+                    enc.stdin.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            watchdog.stop()
+
+        if watchdog.timed_out:
+            raise RuntimeError(
+                "master assembly stalled: no video bytes moved for %.0f "
+                "seconds; FFmpeg was stopped and shot temps were kept in %s"
+                % (watchdog.timeout, self.dir)) from failure
+        if failure is not None:
+            if isinstance(failure, (BrokenPipeError, OSError)):
+                raise RuntimeError(
+                    "master assembly pipe failed - shot temps kept in %s"
+                    % self.dir) from failure
+            raise failure.with_traceback(failure.__traceback__)
+        if encoder_rc != 0:
             raise RuntimeError("master encode failed - shot temps kept in %s"
                                % self.dir)
         # Container tags (same keys SaveVideo writes) so the master itself

@@ -79,12 +79,14 @@ except Exception:
 
 try:
     from .h3_model_runtime import (
+        _auto_begin_sampling_run,
         _auto_measure_begin,
         _auto_measure_end,
         _auto_set_payload,
     )
 except Exception:
     from h3_model_runtime import (
+        _auto_begin_sampling_run,
         _auto_measure_begin,
         _auto_measure_end,
         _auto_set_payload,
@@ -735,7 +737,7 @@ class MultishotAdvanceSampler:
                      "on" if speech_active else "off", speech_reason),
                   flush=True)
 
-            h3_evict_dit_before_text_encoder(si)
+            h3_evict_dit_before_text_encoder(si, model)
 
             prompt, cond, cond_hi = h3_build_shot_conditioning(
                 clip, node_helpers, mmh3, video_vae, prompt, si,
@@ -760,6 +762,20 @@ class MultishotAdvanceSampler:
                 chain_gain_control, state.pin_hf0, state.cg_ref,
                 state.cg_last_raw, pin_noise, shot_seed, audio_pin_frames)
 
+            # Payload identity must be set before anything can ask the model
+            # for memory_required(). Guider construction is normally lazy, but
+            # keeping this boundary explicit also protects future ComfyUI
+            # versions that may preflight the model earlier.
+            _audio_ref_count = sum(
+                1 for item in ref_items if item["type"] == "audio")
+            _auto_set_payload(
+                "%s%d_k%dr%da%d%s%s%s" % (
+                    continuity[:4], 1 if si > 0 else 0,
+                    len(keyframes), len(ref_blocks), _audio_ref_count,
+                    "sp" if speech_active else "sl",
+                    "s" if _spine is not None else "",
+                    "2p" if two_pass_upscale else ""))
+            _auto_begin_sampling_run(model)
             h3_prepare_sampling_memory(
                 si, clip, model, video_vae, audio_vae, _mm)
 
@@ -772,21 +788,7 @@ class MultishotAdvanceSampler:
                 audio_lock, _HO_R0, handoff_taper, state.ho_taper_src,
                 handoff_release)
             noise = ncs.RandomNoise().get_noise(shot_seed)[0]
-            # payload signature: continuity mode + position + bank/spine
-            # decide the conditioning payload, and with it the real pool
-            # KursatAs 2026-08-19: speech guard changes the number and
-            # type of audio refs, so reserve/cache payload signatures must not
-            # collapse silent and speaking shots into the same bucket.
-            _audio_ref_count = sum(
-                1 for item in ref_items if item["type"] == "audio")
-            _auto_set_payload(
-                "%s%d_k%dr%da%d%s%s%s" % (
-                    continuity[:4], 1 if si > 0 else 0,
-                    len(keyframes), len(ref_blocks), _audio_ref_count,
-                    "sp" if speech_active else "sl",
-                    "s" if _spine is not None else "",
-                    "2p" if two_pass_upscale else ""))
-            _mb = _auto_measure_begin()
+            _mb = _auto_measure_begin(model)
             try:
                 if two_pass_upscale:
                     out1, _d1 = ncs.SamplerCustomAdvanced().sample(

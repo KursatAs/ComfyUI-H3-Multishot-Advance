@@ -43,12 +43,27 @@ def _cells(width, height, frames):
     return 24.0 * t_lat * (height / 16.0) * (width / 16.0)
 
 
-def _card_total_gb():
+def _model_device(model, model_management):
+    device = getattr(model, "load_device", None)
+    return device if device is not None else model_management.get_torch_device()
+
+
+def _card_total_gb(model=None):
     try:
         import comfy.model_management as mm
-        return mm.get_total_memory(mm.get_torch_device()) / 2**30
+        return mm.get_total_memory(_model_device(model, mm)) / 2**30
     except Exception:
         return 24.0
+
+
+def _card_keepout_gb():
+    """Match AUTO reserve's baseline or a larger ComfyUI reserve_vram value."""
+    try:
+        import comfy.model_management as mm
+        configured = float(mm.extra_reserved_memory()) / 2**30
+    except Exception:
+        configured = 0.0
+    return max(_KEEPOUT_GB, configured)
 
 
 def _weights_gb(model):
@@ -63,14 +78,24 @@ def _weights_gb(model):
 def _rate_gb_per_mcell(model):
     """Pool per million latent cells: the card's own measurements when it has
     any, else the family default. Family from the model's stem when wired."""
-    fam = "gguf"
     try:
-        name = getattr(getattr(model, "model", None), "__class__", None)
-        # ModelPatcher does not carry the file name; the reserve system does,
-        # via its cache keys - use those to pick a measured rate.
-        from .h3_model_runtime import _auto_cache_load, _model_family
-        import torch
-        dev = torch.cuda.get_device_name(0)
+        try:
+            from .h3_model_runtime import (
+                _auto_cache_load,
+                _auto_device_name,
+                _model_family,
+            )
+        except ImportError:
+            from h3_model_runtime import (
+                _auto_cache_load,
+                _auto_device_name,
+                _model_family,
+            )
+        import comfy.model_management as mm
+        dev = _auto_device_name(_model_device(model, mm))
+        checkpoint = getattr(getattr(model, "model", None),
+                             "h3_checkpoint_name", "")
+        family = _model_family(checkpoint) if checkpoint else "gguf"
         rates = []
         for k, v in _auto_cache_load().items():
             try:
@@ -80,7 +105,7 @@ def _rate_gb_per_mcell(model):
                 continue
             if d2 != dev or not v or not c2:
                 continue
-            if _model_family(m2) == "gguf":
+            if _model_family(m2) == family:
                 rates.append(v / 2**30 / (c2 / 1e6))
         if rates:
             rates.sort()
@@ -95,7 +120,7 @@ def plan_take(take_seconds, window, width, height, fps, pin_frames, model=None):
     want = int(round(float(take_seconds) * int(fps)))
     why = ""
     if window == "auto":
-        total = _card_total_gb()
+        total = _card_total_gb(model)
         w_gb, w_src = _weights_gb(model)
         rate, r_src = _rate_gb_per_mcell(model)
         # "Fits" = the activation pool fits with at least ~60% of the
@@ -103,7 +128,7 @@ def plan_take(take_seconds, window, width, height, fps, pin_frames, model=None):
         # rule - streamed weights are cheap, a paged pool is fatal).
         # Demanding fully-resident weights would hand a 24 GB card 90-
         # frame windows when 141-192f is measured fine there.
-        margins = _KEEPOUT_GB + total * _WDDM_FRAC
+        margins = _card_keepout_gb() + total * _WDDM_FRAC
         budget = total - margins - _RESIDENT_TARGET * w_gb
         chosen = None
         for cand in _WINDOWS:

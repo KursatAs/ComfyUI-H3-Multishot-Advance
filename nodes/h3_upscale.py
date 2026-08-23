@@ -158,10 +158,11 @@ def _upscale_frames(imgs, scale, model, tag):
         # (full load) against 349 s/it on shot 2 (431 MB offloaded), a 19x
         # collapse from ~65 MB of upscaler weights holding the door open.
         try:
-            _mm.free_memory(_mm.get_total_memory(_mm.get_torch_device()),
-                            _mm.get_torch_device(), [getattr(model, "patcher", None)])
-            if hasattr(model, "patcher"):
-                model.patcher.model.to(_mm.unet_offload_device())
+            _upscale_device = (getattr(model, "load_device", None)
+                               or _mm.get_torch_device())
+            # Device-scoped model-management eviction also tears down Dynamic
+            # VRAM arenas. A bare module.to(cpu) can leave those pages behind.
+            _mm.free_memory(1e30, _upscale_device)
             _mm.soft_empty_cache()
         except Exception as _e:
             print("[%s] upscale: could not free the upscaler (%s) - the next "

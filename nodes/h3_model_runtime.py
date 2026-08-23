@@ -62,7 +62,9 @@ _AUTO_FLOOR = 8 * 1024**3          # never reserve less: workspaces + margin
 _AUTO_FRACTION = 0.88              # unmeasured shapes: fraction of free VRAM
 _AUTO_WEIGHT_NUCLEUS = 2 * 1024**3  # always leave a little room for weights
 _AUTO_MARGIN = 1.25                # measured pool -> reserve headroom
-_AUTO_KEEPOUT = 1024 * 1024**2     # left free beyond weights+pool. 384 MB was
+_AUTO_KEEPOUT = 1024 * 1024**2     # baseline left free beyond weights+pool;
+                                   # ComfyUI's larger --reserve-vram setting
+                                   # takes precedence at runtime. 384 MB was
                                    # too small: ComfyUI reserves its own ~117 MB
                                    # buffer and counts 'usable' differently from
                                    # get_free_memory, so a clamp computed to keep
@@ -70,8 +72,91 @@ _AUTO_KEEPOUT = 1024 * 1024**2     # left free beyond weights+pool. 384 MB was
                                    # 401 MB and then aborted in a CUDA kernel.
 _AUTO_MIN_POOL = 1536 * 1024**2    # below this, prefer a loud OOM to a silent crawl
 _auto_cache = None                 # lazy {key: pool_bytes}
-_auto_last = {"key": None, "model": None}   # what the next sampling run is
+_auto_last = {"key": None, "model": None, "device": None}
 _auto_session = {}                 # key -> reserve pinned for this session
+
+
+def _auto_device(patcher=None):
+    """Resolve the real DiT load device instead of assuming CUDA device 0."""
+    device = getattr(patcher, "load_device", None)
+    if device is None:
+        base_model = getattr(patcher, "model", None)
+        device = getattr(base_model, "load_device", None)
+    if device is None:
+        try:
+            import comfy.model_management as model_management
+            device = model_management.get_torch_device()
+        except Exception:
+            device = None
+    return device
+
+
+def _auto_device_name(device=None):
+    """Return the cache namespace for a specific accelerator."""
+    try:
+        import torch
+        if device is None:
+            device = torch.cuda.current_device()
+        return torch.cuda.get_device_name(device)
+    except Exception:
+        return str(device or "cpu")
+
+
+def _auto_effective_keepout(model_management):
+    """Honor ComfyUI's configured reserve when it exceeds our safe baseline."""
+    try:
+        configured = int(model_management.extra_reserved_memory())
+    except Exception:
+        configured = 0
+    return max(_AUTO_KEEPOUT, configured)
+
+
+# KursatAs 2026-08-23: Reserve modes must not share an active AUTO cache key.
+def _auto_clear_active_plan():
+    """Prevent a non-AUTO run from inheriting another run's cache key."""
+    previous = _auto_last.get("key")
+    _auto_last["key"] = None
+    _auto_last["model"] = None
+    _auto_last["device"] = None
+    return previous
+
+
+# KursatAs 2026-08-23: Preserve ComfyUI's callbacks before any H3 override.
+def _auto_remember_stock_estimator(patcher):
+    """Keep clone-safe handles to ComfyUI's estimator before overriding it."""
+    base_model = getattr(patcher, "model", None)
+    try:
+        if not hasattr(base_model, "h3_stock_memory_required"):
+            base_model.h3_stock_memory_required = base_model.memory_required
+    except Exception:
+        pass
+    try:
+        if not hasattr(patcher, "h3_stock_memory_required"):
+            patcher.h3_stock_memory_required = patcher.memory_required
+    except Exception:
+        pass
+
+
+# KursatAs 2026-08-23: Negative reserve mode must restore stock estimation.
+def _auto_restore_stock_estimator(patcher):
+    """Restore ComfyUI callbacks when activation_reserve_gb is negative."""
+    base_model = getattr(patcher, "model", None)
+    restored = False
+    try:
+        stock = getattr(base_model, "h3_stock_memory_required", None)
+        if callable(stock):
+            base_model.memory_required = stock
+            restored = True
+    except Exception:
+        pass
+    try:
+        stock = getattr(patcher, "h3_stock_memory_required", None)
+        if callable(stock):
+            patcher.memory_required = stock
+            restored = True
+    except Exception:
+        pass
+    return restored
 
 
 def _auto_cache_path():
@@ -222,12 +307,8 @@ def _model_family(stem):
 _CROSS_FAMILY_MULT = 1.8   # w4a8/gguf per-cell ratio measured on the 3090 cache
 
 
-def _auto_key(model_name, cells, sig=None):
-    try:
-        import torch
-        dev = torch.cuda.get_device_name(0)
-    except Exception:
-        dev = "cpu"
+def _auto_key(model_name, cells, sig=None, device=None):
+    dev = _auto_device_name(device)
     import os
     stem = os.path.splitext(os.path.basename(model_name))[0]
     s = _auto_payload["sig"] if sig is None else sig
@@ -237,6 +318,8 @@ def _auto_key(model_name, cells, sig=None):
 def _install_auto_reserve(patcher, model_name):
     """Shape-aware memory_required on the BaseModel (clone-safe)."""
 
+    _auto_remember_stock_estimator(patcher)
+
     def memory_required(input_shape, *args, **kwargs):
         cells = 1
         try:
@@ -244,8 +327,10 @@ def _install_auto_reserve(patcher, model_name):
                 cells *= int(d)
         except Exception:
             cells = 0
-        key = _auto_key(model_name, cells)
+        device = _auto_device(patcher)
+        key = _auto_key(model_name, cells, device=device)
         _auto_last["key"] = key
+        _auto_last["device"] = device
         # comfy (and DynamicVRAM) call memory_required repeatedly - per load
         # AND per sampling step. The answer must be STABLE for a shape:
         # recomputing "60% of free" as free shrinks is a feedback loop
@@ -350,7 +435,7 @@ def _install_auto_reserve(patcher, model_name):
                 else:
                     try:
                         import comfy.model_management as mm
-                        free = mm.get_free_memory(mm.get_torch_device())
+                        free = mm.get_free_memory(device)
                     except Exception:
                         free = 24 * 1024**3
                     reserve = max(int(min(free * _AUTO_FRACTION,
@@ -374,10 +459,31 @@ def _install_auto_reserve(patcher, model_name):
         # so past that line the weights yield instead.
         try:
             import comfy.model_management as _cm
-            _dev = _cm.get_torch_device()
+            _dev = device or _cm.get_torch_device()
             _free = _cm.get_free_memory(_dev)
             _w = int(patcher.model_size())
-            _cap = int(_free - _w - _AUTO_KEEPOUT)
+            _keepout = _auto_effective_keepout(_cm)
+            _cap = int(_free - _w - _keepout)
+            _headroom_pool = None
+            if _cap <= 0:
+                # A cancelled or failed workflow can leave the previous model
+                # resident. Re-plan only after a device-scoped sweep. Unlike
+                # unload_all_models(), this does not evict a TE on another GPU.
+                try:
+                    _before_sweep = _free
+                    _cm.free_memory(1e30, _dev)
+                    _cm.soft_empty_cache()
+                    _free = _cm.get_free_memory(_dev)
+                    _cap = int(_free - _w - _keepout)
+                    if _free - _before_sweep > 1024**3:
+                        print("[Multishot-Advance] cleared %.1f GB of leftovers "
+                              "on %s before activation-reserve planning "
+                              "(%.1f -> %.1f GB free)."
+                              % ((_free - _before_sweep) / 2**30, _dev,
+                                 _before_sweep / 2**30, _free / 2**30),
+                              flush=True)
+                except Exception:
+                    pass
             if _cap <= 0:
                 # The weights alone exceed free VRAM. Reserving the measured
                 # pool here is the WORST possible move: every byte of reserve
@@ -402,7 +508,7 @@ def _install_auto_reserve(patcher, model_name):
                 # bumped sibling) is what asks for 16 GB and does not fit.
                 reserve = (max(int(_known_need), _AUTO_MIN_POOL)
                            if _known_need else _AUTO_MIN_POOL)
-                reserve = max(min(reserve, int(_free - _AUTO_KEEPOUT)),
+                reserve = max(min(reserve, int(_free - _keepout)),
                               _AUTO_MIN_POOL)
                 how += (" | TIGHT %.1f -> %.1f GB: weights %.1f GB vs "
                         "%.1f GB reported free"
@@ -432,7 +538,7 @@ def _install_auto_reserve(patcher, model_name):
                     _total_t = _cm.get_total_memory(_dev)
                 except Exception:
                     _total_t = _free
-                _bump = max(0, int(_total_t * 0.09) - _AUTO_KEEPOUT)
+                _bump = max(0, int(_total_t * 0.09) - _keepout)
                 if _bump:
                     reserve += _bump
                     how += (" | +driver headroom (tight) +%.1f GB"
@@ -444,7 +550,7 @@ def _install_auto_reserve(patcher, model_name):
                           % (_bump / 2**30), flush=True)
             elif reserve > _cap:
                 _was = reserve
-                _card_max = max(int(_free - _AUTO_KEEPOUT), _AUTO_MIN_POOL)
+                _card_max = max(int(_free - _keepout), _AUTO_MIN_POOL)
                 if _known_need and _cap < _known_need:
                     # The cut would land below the measured need. Weight
                     # residency is not achievable in this regime - the
@@ -463,7 +569,7 @@ def _install_auto_reserve(patcher, model_name):
                     # 14.7 leaves 7.0).
                     reserve = min(max(int(_known_need), _AUTO_MIN_POOL),
                                   _card_max)
-                    _resid = max(0, int(_free - _AUTO_KEEPOUT) - reserve)
+                    _resid = max(0, int(_free - _keepout) - reserve)
                     how += (" | NEED %.1f -> %.1f GB (bare need, margin "
                             "yielded to weights): ~%.1f GB of weights can stay "
                             "resident"
@@ -485,13 +591,49 @@ def _install_auto_reserve(patcher, model_name):
                               flush=True)
                 else:
                     # No measurement says the cut goes below need, so this is
-                    # margin-trimming: keep the weights resident. Measured
-                    # 2026-08-12: a 399 MB weight shortfall cost 15x.
-                    reserve = max(_cap, _AUTO_MIN_POOL)
-                    how += (" | CLAMPED %.1f -> %.1f GB to keep the weights "
-                            "(%.1f GB) resident out of %.1f GB free"
-                            % (_was / 2**30, reserve / 2**30, _w / 2**30,
-                               _free / 2**30))
+                    # margin-trimming. A tiny weight shortfall measured 15x
+                    # slower, but squeezing the activation pool into the last
+                    # few percent of the card measured even worse. Full weight
+                    # residency is accepted only when the clamped pool still
+                    # leaves the normal driver headroom above its bare need.
+                    try:
+                        _total_margin = _cm.get_total_memory(_dev)
+                    except Exception:
+                        _total_margin = _free
+                    _full_bump = max(0, int(_total_margin * 0.09) - _keepout)
+                    _clamp_res = max(_cap, _AUTO_MIN_POOL)
+                    # A first-run percentage is a safety placeholder, not an
+                    # observed need. Do not turn reserve/1.25 into fabricated
+                    # evidence above the resident clamp; cap that estimate so
+                    # an unseen shape streams only the headroom slice.
+                    _bare = (int(_known_need) if _known_need else
+                             min(int(_was / _AUTO_MARGIN), _clamp_res))
+                    _slack = max(0, _clamp_res - _bare)
+                    _headroom_pool = _bare
+                    if _slack < _full_bump:
+                        reserve = min(max(_bare + _full_bump,
+                                          _AUTO_MIN_POOL), _card_max)
+                        _clamped_resident = False
+                        _streamed = max(
+                            0, _w - max(0, _free - reserve - _keepout))
+                        how += (" | resident clamp refused: %.1f GB slack < "
+                                "%.1f GB driver headroom"
+                                % (_slack / 2**30, _full_bump / 2**30))
+                        print("[Multishot-Advance] keeping all %.1f GB of "
+                              "weights resident would leave %.1f GB of "
+                              "activation slack, below the %.1f GB driver "
+                              "headroom. Reserving %.1f GB and streaming "
+                              "about %.1f GB of weights instead."
+                              % (_w / 2**30, _slack / 2**30,
+                                 _full_bump / 2**30, reserve / 2**30,
+                                 _streamed / 2**30), flush=True)
+                    else:
+                        reserve = _clamp_res
+                        _clamped_resident = True
+                        how += (" | CLAMPED %.1f -> %.1f GB to keep the "
+                                "weights (%.1f GB) resident out of %.1f GB "
+                                "free" % (_was / 2**30, reserve / 2**30,
+                                          _w / 2**30, _free / 2**30))
                     # Only shout when the pre-clamp figure came from EVIDENCE.
                     # On a first run at an unseen shape there is no
                     # measurement, and `_was` is the placeholder from the
@@ -509,7 +651,8 @@ def _install_auto_reserve(patcher, model_name):
                     # 11.4 GB - less than half the figure being warned about.
                     # A warning that cries wolf on every new resolution teaches
                     # people to cancel jobs that would have worked.
-                    if _was > reserve * 1.35 and _known_need:
+                    if (_clamped_resident and _was > reserve * 1.35
+                            and _known_need):
                         print("[Multishot-Advance] WARNING: this shape previously "
                               "MEASURED a %.1f GB activation pool and only "
                               "%.1f GB is available after the %.1f GB of "
@@ -519,7 +662,7 @@ def _install_auto_reserve(patcher, model_name):
                               "load a smaller quantisation of the DiT."
                               % (_known_need / 2**30, reserve / 2**30,
                                  _w / 2**30), flush=True)
-                    elif _was > reserve * 1.35:
+                    elif _clamped_resident and _was > reserve * 1.35:
                         print("[Multishot-Advance] first run at this shape - the "
                               "%.1f GB figure is a placeholder (%.0f%% of "
                               "free), not a measurement, and has been clamped "
@@ -546,12 +689,13 @@ def _install_auto_reserve(patcher, model_name):
                 except Exception:
                     _total = _free
                 _wddm = int(_total * 0.09)
-                _pool_real = int(_known_need) if _known_need else reserve
-                _target = _pool_real + max(0, _wddm - _AUTO_KEEPOUT)
-                if (_w + _pool_real + _AUTO_KEEPOUT + _wddm > _free
+                _pool_real = (_headroom_pool if _headroom_pool is not None
+                              else (int(_known_need) if _known_need else reserve))
+                _target = _pool_real + max(0, _wddm - _keepout)
+                if (_w + _pool_real + _keepout + _wddm > _free
                         and reserve < _target):
                     _target = min(_target,
-                                  max(int(_free - _AUTO_KEEPOUT),
+                                  max(int(_free - _keepout),
                                       _AUTO_MIN_POOL))
                     how += (" | +driver headroom %.1f -> %.1f GB"
                             % (reserve / 2**30, _target / 2**30))
@@ -560,8 +704,8 @@ def _install_auto_reserve(patcher, model_name):
                           "stream instead of riding the last few percent "
                           "of VRAM (that zone measured 2-12x slower)."
                           % (reserve / 2**30, _target / 2**30,
-                             max(0.0, (_w + _pool_real + _AUTO_KEEPOUT
-                                       + _wddm - _free)) / 2**30),
+                              max(0.0, (_w + _pool_real + _keepout
+                                        + _wddm - _free)) / 2**30),
                           flush=True)
                     reserve = _target
         except Exception:
@@ -573,18 +717,56 @@ def _install_auto_reserve(patcher, model_name):
 
     patcher.model.memory_required = memory_required
     patcher.memory_required = memory_required
+    try:
+        patcher.model.h3_auto_reserve_enabled = True
+        patcher.model.h3_auto_reserve_model_name = str(model_name)
+    except Exception:
+        # Older/custom BaseModel implementations may restrict extra fields.
+        # AUTO reserve still works; only failed-shot pin invalidation degrades
+        # to its historical session behavior.
+        pass
     _auto_last["model"] = model_name
 
 
-def _auto_measure_begin():
+def _auto_begin_sampling_run(patcher):
+    """Start a fresh, stable reserve plan for one sampler shot.
+
+    memory_required() must stay pinned while ComfyUI repeatedly calls it inside
+    a shot.  The pin must not, however, survive a cancelled or failed shot and
+    hide the next run's newly reclaimed free-memory state.
+    """
+    base_model = getattr(patcher, "model", None)
+    if not getattr(base_model, "h3_auto_reserve_enabled", False):
+        _auto_clear_active_plan()
+        return 0
+    model_name = getattr(base_model, "h3_auto_reserve_model_name", None)
+    if not model_name:
+        _auto_clear_active_plan()
+        return 0
+    device = _auto_device(patcher)
+    prefix = _auto_key(model_name, 0, sig="", device=device).rsplit("|", 2)[0] + "|"
+    removed = 0
+    for key in list(_auto_session):
+        if not str(key).startswith("sit|") and str(key).startswith(prefix):
+            _auto_session.pop(key, None)
+            removed += 1
+    _auto_last["key"] = None
+    _auto_last["model"] = model_name
+    _auto_last["device"] = device
+    return removed
+
+
+def _auto_measure_begin(patcher=None):
     """Call right before sampling: snapshot the allocator + clock."""
     import time as _t
+    device = _auto_device(patcher)
     try:
         import torch
-        torch.cuda.reset_peak_memory_stats()
-        return {"res": torch.cuda.memory_reserved(), "t0": _t.time()}
+        torch.cuda.reset_peak_memory_stats(device)
+        return {"res": torch.cuda.memory_reserved(device), "t0": _t.time(),
+                "device": device}
     except Exception:
-        return {"res": None, "t0": _t.time()}
+        return {"res": None, "t0": _t.time(), "device": device}
 
 
 def _auto_measure_end(before, patcher=None, steps=None):
@@ -595,7 +777,11 @@ def _auto_measure_end(before, patcher=None, steps=None):
     import time as _t
     if not isinstance(before, dict):
         before = {"res": before, "t0": None}
+    # KursatAs 2026-08-23: The active key belongs to this completed sampling
+    # run only. Consume it before any early return so a later manual/stock run
+    # can never publish a measurement under this AUTO identity.
     key = _auto_last["key"]
+    _auto_clear_active_plan()
     if key is None:
         return
     # ---- step-time tracking (works even when CUDA stats are unavailable)
@@ -618,8 +804,9 @@ def _auto_measure_end(before, patcher=None, steps=None):
         return
     try:
         import torch
-        peak = torch.cuda.max_memory_reserved()
-        total = torch.cuda.get_device_properties(0).total_memory
+        device = before.get("device") or _auto_device(patcher)
+        peak = torch.cuda.max_memory_reserved(device)
+        total = torch.cuda.get_device_properties(device).total_memory
         if peak >= total * 0.97:
             print(f"[Multishot-Advance] WARNING: peak reserved "
                   f"{peak/2**30:.1f} GB of {total/2**30:.1f} GB - the "
@@ -682,7 +869,7 @@ def _auto_measure_end(before, patcher=None, steps=None):
         _total = 0
         try:
             import torch as _t
-            _total = int(_t.cuda.get_device_properties(0).total_memory)
+            _total = int(_t.cuda.get_device_properties(device).total_memory)
         except Exception:
             _total = 0
         _ceiling_bound = bool(_total) and peak > _total * 0.94
@@ -865,13 +1052,28 @@ class _MultishotAdvanceModelLoaderSupport:
             patcher.model.h3_checkpoint_name = str(model_name)
         except Exception:
             pass
+        _auto_remember_stock_estimator(patcher)
+        # KursatAs 2026-08-23: Loader nodes may switch modes without restarting
+        # ComfyUI. No mode may inherit the previous active measurement identity.
+        _auto_clear_active_plan()
         # KursatAs 2026-08-21: negative = untouched ComfyUI estimator,
         # zero = H3 AUTO, positive = a manually pinned reserve in GiB.
         reserve_gb = float(activation_reserve_gb or 0.0)
         if reserve_gb < 0:
+            _auto_restore_stock_estimator(patcher)
+            try:
+                patcher.model.h3_auto_reserve_enabled = False
+                patcher.model.h3_auto_reserve_model_name = None
+            except Exception:
+                pass
             print("[Multishot-Advance] activation reserve: ComfyUI stock "
                   "estimator (H3 override disabled)", flush=True)
         elif reserve_gb > 0:
+            try:
+                patcher.model.h3_auto_reserve_enabled = False
+                patcher.model.h3_auto_reserve_model_name = None
+            except Exception:
+                pass
             _cap = int(reserve_gb * (1024 ** 3))
             # Must live on the inner BaseModel, not the ModelPatcher: LoRA
             # stacks and guiders clone() the patcher before sampling and an

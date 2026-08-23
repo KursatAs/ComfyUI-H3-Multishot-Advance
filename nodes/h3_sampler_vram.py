@@ -2,7 +2,27 @@
 """VRAM/model residency helpers for the H3 Multishot sampler."""
 
 
-def h3_evict_dit_before_text_encoder(si):
+def _h3_model_device(model, model_management):
+    """Return the device that will actually host the H3 DiT."""
+    device = getattr(model, "load_device", None)
+    if device is None:
+        device = model_management.get_torch_device()
+    return device
+
+
+def _h3_reclaim_device(model_management, device):
+    """Unload finished models from one device without disturbing other GPUs."""
+    before = model_management.get_free_memory(device)
+    # free_memory is device-scoped.  A deliberately unreachable target asks
+    # ComfyUI to detach every managed model on this device, including Dynamic
+    # VRAM arenas, while leaving a text encoder on another GPU resident.
+    model_management.free_memory(1e30, device)
+    model_management.soft_empty_cache()
+    after = model_management.get_free_memory(device)
+    return before, after
+
+
+def h3_evict_dit_before_text_encoder(si, model=None):
     # Symmetric eviction: free the DiT before the encoder loads.
     # Without this the previous shot's DiT is still resident when a 15.69 GB
     # encoder is requested, and on a 24 GB card it cannot fit beside it -
@@ -13,14 +33,11 @@ def h3_evict_dit_before_text_encoder(si):
         return
     try:
         import comfy.model_management as model_management
-        device = model_management.get_torch_device()
-        before = model_management.get_free_memory(device) / (1024 ** 3)
-        model_management.free_memory(
-            model_management.get_total_memory(device) * 0.9, device)
-        model_management.soft_empty_cache()
-        after = model_management.get_free_memory(device) / (1024 ** 3)
+        device = _h3_model_device(model, model_management)
+        before, after = _h3_reclaim_device(model_management, device)
         print("[Multishot-Advance] DiT evicted before the text encoder; %.1f -> %.1f "
-              "GB free" % (before, after), flush=True)
+              "GB free on %s" % (before / 2**30, after / 2**30, device),
+              flush=True)
     except Exception as err:
         print("[Multishot-Advance] could not evict before the encoder (%s) - if the "
               "encoder streams from disk this is why" % err, flush=True)
@@ -28,14 +45,27 @@ def h3_evict_dit_before_text_encoder(si):
 
 def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
                                model_management):
-    # issue #8: separate TE device -> nothing to reclaim, keep it hot
+    # A remote TE should stay hot, but its absence from the DiT device also
+    # means nothing naturally evicts leftovers there before shot 1. Sweep only
+    # the DiT device once; unload_all_models() would also evict the remote TE.
     te_dev = getattr(clip.patcher, "load_device", None)
-    dit_dev = getattr(model, "load_device", None)
+    dit_dev = _h3_model_device(model, model_management)
     if (te_dev is not None and dit_dev is not None
             and str(te_dev) != str(dit_dev)):
         if si == 0:
             print(f"[Multishot-Advance] TE on {te_dev}, DiT on {dit_dev} - separate "
                   f"devices, TE stays resident.", flush=True)
+            try:
+                before, after = _h3_reclaim_device(model_management, dit_dev)
+                reclaimed = after - before
+                if reclaimed > 512 * 1024**2:
+                    print("[Multishot-Advance] cleared %.1f GB of leftovers "
+                          "from the DiT device before its first load; the "
+                          "remote TE was not touched."
+                          % (reclaimed / 2**30), flush=True)
+            except Exception as err:
+                print("[Multishot-Advance] could not clear first-shot DiT "
+                      "leftovers (%s)" % err, flush=True)
         return
 
     try:
@@ -56,7 +86,7 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
             vaes_freed += 1
 
     try:
-        device = model_management.get_torch_device()
+        device = dit_dev
         # Unload through model management, NOT module.to(). On the DynamicVRAM
         # path (0.33+) weights live in a comfy_aimdo vbar arena; a bare
         # .to(cpu) moves the module and leaves the arena's pages resident
@@ -66,10 +96,10 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
         # not loaded yet, and TE/VAEs are re-requested every shot anyway, so
         # this costs nothing extra.
         try:
-            model_management.unload_all_models()
+            _h3_reclaim_device(model_management, device)
         except Exception as unload_err:
-            print("[Multishot-Advance] unload_all_models failed (%s) - falling back to "
-                  "module moves" % unload_err, flush=True)
+            print("[Multishot-Advance] device-scoped model eviction failed (%s) - "
+                  "falling back to module moves" % unload_err, flush=True)
             try:
                 clip.patcher.model.to(
                     model_management.text_encoder_offload_device())
@@ -81,10 +111,10 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
                         model_management.vae_offload_device())
                 except Exception:
                     pass
-
-        model_management.free_memory(
-            model_management.get_total_memory(device) * 0.9, device)
-        model_management.soft_empty_cache()
+            try:
+                model_management.soft_empty_cache()
+            except Exception:
+                pass
 
         # Name whoever is still holding the card. This is the instrument that
         # settles the "mystery 8 GB": if the vbar theory is right this prints
@@ -92,8 +122,7 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
         # instead of guessed.
         try:
             import torch
-            free_bytes, total_bytes = torch.cuda.mem_get_info(
-                device.index if hasattr(device, "index") else 0)
+            free_bytes, total_bytes = torch.cuda.mem_get_info(device)
             if (total_bytes - free_bytes) > total_bytes * 0.25:
                 print("[Multishot-Advance] post-evict residents: driver %.1f GB held "
                       "| torch alloc %.1f reserved %.1f"
@@ -105,6 +134,8 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
                         getattr(model_management, "current_loaded_models",
                                 [])):
                     try:
+                        if getattr(loaded_model, "device", device) != device:
+                            continue
                         size = loaded_model.model.loaded_size()
                         if size > 256 * 1024**2:
                             print("[Multishot-Advance] resident: %s  %.2f GB"
