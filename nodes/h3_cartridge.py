@@ -1,26 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Multishot Advance Cartridge Loader - character cartridges for MiniMax-H3.
-
-Reads compatible .riftcast cartridge files (spec v1.0:
-manifest.json with name / speaker_tag / voice / refs / dna, optional accent
-line, rooms, environment stills). Nothing about the format changes; only the
-consumer is new. Existing cartridges load as-is.
-
-Mapping to H3's reference system:
-  refs (images)  -> up to 9 SEPARATE IMAGE outputs (a batch would silently
-                    collapse to one reference - core resizes img[:1])
-  voice anchor   -> AUDIO output for ref_audio_0. Wire it through
-                    H3 Reference Audio (the stereo guard): the audio VAE
-                    encodes [B, 2, L] and a mono clip dies deep in the model.
-  dna text       -> dna_text plus a subject-only compatibility fragment.
-  typed metadata -> identity prose and role intent without fixed Picture/Audio
-                    labels; Prompt Builder and the runtime registry assign them.
-  speaker_tag / accent_line / rooms -> STRING outputs for prompt assembly.
-
-Kept from the reference implementation: path-traversal rejection and the
-sha256 integrity check on the voice anchor. LoRA entries are ignored (H3
-identity comes from references, not LoRAs) and noted in the report.
-"""
+"""Load safe .riftcast identity, voice and reference-image cartridges."""
 import hashlib
 import io
 import json
@@ -62,15 +41,7 @@ def _cache_slug(text):
 
 
 def _safe_cache_dir(cache_root, manifest_name):
-    """Return a cache path guaranteed to stay below cache_root.
-
-    KursatAs 2026-08-17: Protect the manifest-level character name before
-    it becomes the extraction directory/delete target.
-
-    Archive members already go through _safe_name(); this protects the
-    manifest-level character name, which becomes the extraction directory and is
-    therefore also part of the delete target during re-extraction.
-    """
+    """Return a manifest-derived path confined below the cache root."""
     raw = str(manifest_name or "").strip()
     if not raw:
         raise H3CartridgeError("manifest name must be a non-empty string")
@@ -122,13 +93,8 @@ def extract_for_h3(pack_path, cache_root):
         with io.open(stamp, encoding="utf-8") as _f:
             with_stamp = _f.read()
     if with_stamp != mtime:
-        # rmtree(ignore_errors=True) silently leaves the old tree in place when
-        # Windows has a handle open or a delete is still pending. The extract
-        # below then writes ON TOP, the stamp is written regardless, and refs
-        # are rebuilt from os.listdir() - so the previous cartridge's refs get
-        # merged into this one and, because the stamp now matches, it never
-        # re-extracts. Verify the removal and fall back to a fresh directory
-        # rather than merging two cartridges' identities.
+        # KursatAs 2026-08-23: Verify Windows removal before extraction so a
+        # locked cache cannot merge references from two cartridges.
         shutil.rmtree(dst, ignore_errors=True)
         if os.path.isdir(dst) and os.listdir(dst):
             import tempfile
@@ -161,9 +127,7 @@ def extract_for_h3(pack_path, cache_root):
                 raise H3CartridgeError("voice anchor failed sha256 verification")
             for r in manifest["refs"]:
                 ext(r, "refs")
-            # context managers, not bare io.open(...).write(...): a handle left
-            # open inside dst is exactly what makes the NEXT run's rmtree fail
-            # and merge two cartridges (see above).
+            # KursatAs 2026-08-23: Close cache handles before the next removal.
             with io.open(os.path.join(dst, "dna.txt"), "w",
                          encoding="utf-8") as _f:
                 _f.write(z.read(_safe_name(manifest["dna"]))
@@ -273,13 +237,7 @@ class MultishotAdvanceCartridgeLoader:
 
     @staticmethod
     def _load_audio(path, cache_dir):
-        """Decode with PyAV, which ComfyUI bundles - no external ffmpeg needed.
-
-        The cartridge voice anchors are .mp4; a subprocess-ffmpeg dependency
-        would silently require ffmpeg on PATH on every rig. av 18 decodes the
-        real anchors (verified on WREN: stereo, 48 kHz). Falls back to
-        torchaudio for plain wav only if av is somehow absent.
-        """
+        """Decode cartridge audio with PyAV and a WAV fallback."""
         import numpy as np
         import torch
         try:

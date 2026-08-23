@@ -45,9 +45,8 @@ def _h3_encode_keyframes(mmh3, video_vae, keyframes, target_width,
                 keyframe.pop("image"), target_width, target_height,
                 "disabled"))
         if join_anchor_noise > 0:
-            # noised clean condition: the model must not treat its own output
-            # as pristine (that is the 1.2x ratchet). Seeded so same-seed A/B
-            # arms stay clean.
+            # KursatAs 2026-08-23: Seeded noise prevents self-reference from
+            # compounding texture while preserving reproducible comparisons.
             import torch
             generator = torch.Generator(device=z.device).manual_seed(
                 (shot_seed ^ 0x5EED) + keyframe_index)
@@ -158,8 +157,8 @@ def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
     cond_hi = cond if two_pass_upscale else None
 
     if keyframes:
-        # two-pass pins the SAME pixels on both grids - encoding twice is
-        # cheap and exact, where resampling a latent is neither.
+        # KursatAs 2026-08-23: Encode pins independently on each grid instead
+        # of resampling latent values.
         keyframes_hi = (
             [dict(item) for item in keyframes]
             if two_pass_upscale else None)

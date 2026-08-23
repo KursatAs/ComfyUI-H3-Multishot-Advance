@@ -16,6 +16,13 @@ except Exception:
     from h3_upscale import _upscale_av_exact
 
 
+class H3MotionContextPreflightError(RuntimeError):
+    """A verified Motion-Context runtime incompatibility before sampling."""
+
+
+_H3_MC_LOOKUP_AT_USE = object()
+
+
 def _is_solattn_h3_layout_wrapper(fn):
     """Is PackedLayout.__init__ wrapped by ComfyUI-SolAttn_triton's H3 hook?"""
     where = str(getattr(fn, "__module__", ""))
@@ -39,13 +46,7 @@ def _solattn_inner_layout_init(fn):
 
 
 def h3_motion_context_allow_solattn_layout(mc_cls):
-    """Allow H3 Motion-Context to compose with Sol-Attn's neutral layout hook.
-
-    Motion-Context normally refuses any foreign PackedLayout wrapper. Sol-Attn's
-    H3 wrapper is different: it calls the original constructor unchanged and
-    only records the target video span for its attention hook. Letting
-    Motion-Context install over that wrapper preserves both behaviors.
-    """
+    """Compose Motion-Context with Sol-Attn's neutral H3 layout wrapper."""
     try:
         import comfy.ldm.minimax.model as mmodel
         import sys as sys_mod
@@ -118,9 +119,8 @@ def _motion_context_class_or_fail():
     if mc_cls is not None:
         return mc_cls
 
-    # ethanfel's ComfyUI-MiniMaxH3-Contex-Loop is a fork of the same project,
-    # but it deliberately does NOT re-register MiniMaxH3MotionContext - that id
-    # stays with upstream, by its own design.
+    # KursatAs 2026-08-23: The complementary Context-Loop fork intentionally
+    # leaves MiniMaxH3MotionContext registration to the upstream pack.
     fork = any(
         key in core_nodes.NODE_CLASS_MAPPINGS
         for key in ("MiniMaxH3ChainLoopStart",
@@ -145,9 +145,138 @@ def _motion_context_class_or_fail():
     return None
 
 
+def _motion_context_patch_state(module, checker_name, marker_probe):
+    """Return True, False or None without treating private API drift as failure."""
+    observed = None
+    checker = getattr(module, checker_name, None)
+    if callable(checker):
+        try:
+            observed = bool(checker())
+        except Exception:
+            observed = None
+    try:
+        if marker_probe():
+            return True
+    except Exception:
+        pass
+    return observed
+
+
+def _motion_context_layout_marker():
+    try:
+        import comfy.ldm.minimax.model as mmodel
+        layout_cls = getattr(mmodel, "PackedLayout", None)
+        init = getattr(layout_cls, "__init__", None)
+        return bool(getattr(init, "_h3_motion_context_layout_patch", False)
+                    or getattr(layout_cls,
+                               "_h3_motion_context_layout_patch", False))
+    except Exception:
+        return False
+
+
+def _motion_context_payload_marker():
+    try:
+        import comfy.model_base as model_base
+        cls = getattr(model_base, "MiniMaxH3", None)
+        fn = getattr(cls, "extra_conds", None)
+        return bool(getattr(fn, "_h3_motion_context_payload_patch", False))
+    except Exception:
+        return False
+
+
+def _preflight_motion_context_hook(module, ensure_name, checker_name,
+                                   marker_probe, label):
+    """Run one idempotent Motion-Context hook and verify explicit failure."""
+    state = _motion_context_patch_state(module, checker_name, marker_probe)
+    if state is True:
+        return True
+
+    ensure = getattr(module, ensure_name, None)
+    if not callable(ensure):
+        return False
+
+    try:
+        ensure()
+    except Exception as err:
+        raise H3MotionContextPreflightError(
+            "continuity=context_pin cannot start because Motion-Context "
+            f"rejected its {label} compatibility hook before sampling: "
+            f"{err}. No new clip was sampled in this run. Update or disable "
+            "the conflicting H3 runtime patch, or use another continuity "
+            "mode.") from err
+
+    state = _motion_context_patch_state(module, checker_name, marker_probe)
+    if state is False:
+        raise H3MotionContextPreflightError(
+            "continuity=context_pin cannot start because Motion-Context's "
+            f"{label} preflight returned without activating its hook. No new "
+            "clip was sampled in this run. Update Motion-Context or use "
+            "another continuity mode.")
+    return True
+
+
+# KursatAs 2026-08-23: Validate uncached context_pin hooks before sampling.
+def h3_preflight_context_pin(continuity, total_shots, render_start):
+    """Resolve early readiness while preserving recoverable fallback paths."""
+    if (continuity != "context_pin"
+            or int(total_shots) <= 1
+            or int(render_start) >= int(total_shots)):
+        return None
+
+    mc_cls = _motion_context_class_or_fail()
+    if mc_cls is None:
+        return None
+
+    # KursatAs 2026-08-23: Our neutral Sol-Attn composition must get first
+    # refusal. Motion-Context's stock foreign-wrapper guard then remains the
+    # final authority for every layout owner we do not explicitly recognise.
+    h3_motion_context_allow_solattn_layout(mc_cls)
+
+    try:
+        import sys as sys_mod
+        mc_module = sys_mod.modules.get(getattr(mc_cls, "__module__", ""))
+    except Exception:
+        mc_module = None
+
+    if mc_module is None:
+        msg = (
+            "Motion-Context is registered, but its runtime module could not be "
+            "resolved for an early compatibility check. Its own validation "
+            "will run when the continuation clip is prepared.")
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, topic="context_pin", tag="MultishotAdvanceSampler")
+        return _H3_MC_LOOKUP_AT_USE
+
+    missing_checks = []
+    if not _preflight_motion_context_hook(
+            mc_module, "_ensure_layout_patch", "_layout_patch_applied",
+            _motion_context_layout_marker, "layout"):
+        missing_checks.append("layout")
+    if not _preflight_motion_context_hook(
+            mc_module, "_ensure_payload_patch", "_payload_patch_applied",
+            _motion_context_payload_marker, "keyframe/reference payload"):
+        missing_checks.append("keyframe/reference payload")
+
+    if missing_checks:
+        msg = (
+            "Motion-Context does not expose an early %s compatibility hook in "
+            "this installed version. This is not proof of a conflict, so the "
+            "workflow will continue and the pack's own runtime validation "
+            "remains active." % " and ".join(missing_checks))
+        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_warning(msg, topic="context_pin", tag="MultishotAdvanceSampler")
+        # KursatAs 2026-08-23: Preserve just-in-time setup when early private
+        # hook verification is unavailable.
+        return _H3_MC_LOOKUP_AT_USE
+    else:
+        print("[Multishot-Advance] context_pin preflight: Motion-Context "
+              "layout and payload hooks are ready before sampling.",
+              flush=True)
+    return mc_cls
+
+
 def _renorm_context_pin(pin_src, pin_sig0):
-    # BEFORE the noise: pin_noise is scaled to sigma, so the renorm has to land
-    # first or it would be measuring a sigma the noise is about to change.
+    # KursatAs 2026-08-23: Renormalize before sigma-scaled pin noise.
     zr = pin_src["samples"]
     v0 = zr.unbind()[0] if getattr(zr, "is_nested", False) else zr
     sigma = float(v0.float().std())
@@ -172,11 +301,8 @@ def _renorm_context_pin(pin_src, pin_sig0):
 
 
 def _flatten_context_pin(pin_src, pin_hf0, cg_ref, cg_last_raw):
-    # THE OTHER HALF OF FLATTEN. chain_gain_control=flatten levels decoded
-    # frames and the bank, but context_pin carries the previous shot's RAW
-    # LATENTS - and their accreted fine detail is what the next shot conditions
-    # on. Level the pin's high-frequency energy to shot 1's tail before it is
-    # pinned. Video half only. After renorm, before pin_noise.
+    # KursatAs 2026-08-23: Match the raw video pin's high-frequency energy to
+    # shot 1 before applying pin noise.
     import torch.nn.functional as functional
 
     zr = pin_src["samples"]
@@ -232,18 +358,15 @@ def _flatten_context_pin(pin_src, pin_hf0, cg_ref, cg_last_raw):
 
 
 def _noise_context_pin(pin_src, pin_noise, shot_seed):
-    # noised clean condition, applied to the carrier. The pin is this model's
-    # own output; left pristine the model treats it as ground truth and adds
-    # detail on top of detail, once per hop. Seeded so same-seed A/B arms are
-    # comparable. Only the VIDEO half is noised; noising the audio component
-    # dulls the voice.
+    # KursatAs 2026-08-23: Add reproducible variance-preserving noise only to
+    # the video carrier, preventing texture ratchet without dulling audio.
     import torch
 
     t = float(pin_noise)
     sigmas = []
 
     def noise_one(z):
-        # Variance-preserving, scaled to the latent's OWN standard deviation.
+        # KursatAs 2026-08-23: Scale noise to the latent's own deviation.
         generator = torch.Generator(device=z.device).manual_seed(
             shot_seed ^ 0x91EE)
         sigma = z.float().std()
@@ -276,18 +399,24 @@ def h3_apply_context_pin(cond, continuity, si, cp_prev, video_vae, latent,
                          two_pass_upscale, tp_tr, tp_lat_h1, tp_lat_w1,
                          pin_frames, pin_renorm, pin_sig0,
                          chain_gain_control, pin_hf0, cg_ref, cg_last_raw,
-                         pin_noise, shot_seed, audio_pin_frames):
+                         pin_noise, shot_seed, audio_pin_frames,
+                         motion_context_cls=_H3_MC_LOOKUP_AT_USE):
     if not (continuity == "context_pin" and si > 0 and cp_prev is not None):
         return cond, 0, pin_sig0, pin_hf0
 
-    mc_cls = _motion_context_class_or_fail()
+    if motion_context_cls is _H3_MC_LOOKUP_AT_USE:
+        mc_cls = _motion_context_class_or_fail()
+        if mc_cls is not None:
+            h3_motion_context_allow_solattn_layout(mc_cls)
+    else:
+        # KursatAs 2026-08-23: The sampler preflight already composed and
+        # validated this class. Reusing it avoids repeated private patch probes
+        # at every continuation boundary while preserving old direct callers.
+        mc_cls = motion_context_cls
     if mc_cls is None:
         return cond, 0, pin_sig0, pin_hf0
-    h3_motion_context_allow_solattn_layout(mc_cls)
 
-    # The pin is raw latents from the PREVIOUS shot, sampled at full
-    # resolution. Pass 1 runs on a smaller grid, so the pin has to be resampled
-    # onto that grid or the shapes do not meet.
+    # KursatAs 2026-08-23: Match a previous full-resolution pin to pass 1's grid.
     pin_src = cp_prev
     if two_pass_upscale and cp_prev is not None:
         pin_src = _upscale_av_exact(tp_tr, cp_prev, tp_lat_h1, tp_lat_w1)
@@ -336,9 +465,8 @@ def h3_patch_handoff_guider(guider, model, latent, spine, si, frames_per_shot,
             or (continuity == "latent_handoff" and ho_v is not None)):
         return guider
 
-    # one denoise trajectory: every model call sees the previous shot's tail
-    # latents, renoised to the CURRENT sigma, sitting in the overlap slots of
-    # both streams. The prediction then continues that state.
+    # KursatAs 2026-08-23: Inject the previous tail at current sigma throughout
+    # one denoise trajectory.
     import torch
     from comfy.ldm.minimax.model import time_shift_sigma as time_shift_sigma
 
@@ -364,9 +492,7 @@ def h3_patch_handoff_guider(guider, model, latent, spine, si, frames_per_shot,
     audio_shape = tuple(comps0[1].shape) if len(comps0) > 1 else None
     spine_segment = None
     if spine is not None and audio_shape is not None:
-        # this shot's time-slice of the spine: shots advance by
-        # (frames_per_shot - trim) in output time, and the trim depends on the
-        # continuity mode.
+        # KursatAs 2026-08-23: Slice the spine on the delivered output timeline.
         audio_start = int(round(si * (frames_per_shot - trim) / 24.0 * 40.0))
         audio_start = max(0, min(
             audio_start, max(0, spine.shape[-1] - 1)))
@@ -415,9 +541,7 @@ def h3_patch_handoff_guider(guider, model, latent, spine, si, frames_per_shot,
                     xv[:, :, _r0:_r0 + tv.shape[2]] = _ms.noise_scaling(
                         step_video, torch.randn_like(tv), tv)
                     if _tp > 0 and _tsrc is not None:
-                        # graded taper: bias the rows AFTER the hard lock
-                        # toward the previous tail at linearly decaying
-                        # strength, so the pose has a ramp instead of a cliff.
+                        # KursatAs 2026-08-23: Taper pose influence after the lock.
                         t0 = _r0 + tv.shape[2]
                         tn = min(_tp, xv.shape[2] - t0)
                         if tn > 0:
@@ -431,12 +555,9 @@ def h3_patch_handoff_guider(guider, model, latent, spine, si, frames_per_shot,
                                     (1.0 - weight) * xv[:, :, t0 + index]
                                     + weight * target)
 
-                # AUDIO stays locked through EVERY step: video release exists
-                # so detail steps can reconcile texture, but audio content must
-                # be exact.
+                # KursatAs 2026-08-23: Keep audio locked after video release.
                 if _Na and _hs is not None:
-                    # spine mode: the WHOLE audio stream is a locked slice of
-                    # one continuous track - nothing left for the model to plan.
+                    # KursatAs 2026-08-23: Spine mode supplies the full audio slice.
                     xa = x[:, 0, _Nv:_Nv + _Na].reshape(
                         (x.shape[0],) + _as[1:])
                     ts = _hs.to(device=x.device, dtype=x.dtype) * _asc

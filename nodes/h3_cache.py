@@ -235,8 +235,7 @@ class _H3ShotCacheSession:
                 os.remove(path)
                 deleted += 1
             except Exception:
-                # Stale-cache pruning is best-effort; a locked file must not
-                # break the render because restore/save still validate keys.
+                # KursatAs 2026-08-23: A locked stale file must not block rendering.
                 continue
 
         if deleted:
@@ -253,14 +252,12 @@ class _H3ShotCacheSession:
     def configure(self, base_obj):
         import os
         import torch as _torch
-        _torch  # preserve the old early torch dependency check for cache runs
+        # KursatAs 2026-08-23: Preserve the early dependency check on cache runs.
+        _torch
         self.base_key = _h3_cache_key(base_obj)
         root = _h3_cache_root()
         if self.override_cache_dir:
-            # KursatAs 2026-08-19: project cache writes directly under
-            # user/multishot_advance_projects/<project>/cache so the project
-            # folder owns the
-            # editable render state; completed videos are not archived here.
+            # KursatAs 2026-08-23: Keep reusable state in the owning project.
             self.cache_dir = self.override_cache_dir
             delete_root = os.path.dirname(self.cache_dir)
         else:

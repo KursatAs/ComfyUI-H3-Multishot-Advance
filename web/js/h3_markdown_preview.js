@@ -17,8 +17,7 @@ function ensureStyle() {
         style.id = STYLE_ID;
         document.head?.appendChild(style);
     }
-    // KursatAs 2026-08-22: keep Markdown Preview on the shared product theme,
-    // including frontend hot-reload sessions.
+    // KursatAs 2026-08-23: Keep Markdown Preview on the shared theme.
     style.textContent = `
         .h3-md-preview-root {
             --h3-theme-main: ${H3_FLAT_THEME.title};
@@ -251,9 +250,7 @@ function install(node) {
     const widget = node.addDOMWidget?.("h3_markdown_preview", "preview", root, {
         serialize: false,
         hideOnZoom: false,
-        // Keep the DOM widget tied to the current node body height. Returning
-        // "100%" here can be retained by ComfyUI as the previous allocated
-        // height, which makes the node grow-only after a manual resize.
+        // KursatAs 2026-08-23: Avoid persisted 100% heights and grow-only resize.
         getHeight: () => markdownPreviewHeight(node),
         getMinHeight: () => MIN_PREVIEW_HEIGHT,
     });

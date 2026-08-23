@@ -20,60 +20,21 @@ def _h3_fail(message, exc_type=RuntimeError,
     _h3_error(msg, title=title, tag=tag)
     return exc_type(msg)
 
-# ---------------------------------------------------------------------------
-# AUTO ACTIVATION RESERVE
-#
-# VRAM has two tenants with opposite tolerance for being remote. WEIGHTS
-# stream well: sequential, known order, prefetched behind ~50s of compute per
-# step, so 20GB offloaded costs well under a second. The ALLOCATOR POOL
-# (activations) does not stream: it is random-access and re-touched all step,
-# and when it does not fit, the driver evicts blind mid-step. Measured on a
-# 3090: starving the pool by ~3GB = 533 s/it vs 99 s/it. Measured on a 5090:
-# 168W at "99% utilisation" - a card waiting, not computing.
-#
-# So the correct split is reserve >= pool, and stream whatever weights do not
-# fit - overshooting is nearly free, undershooting is 5-10x. The pool scales
-# with the render shape, which is why any hand-set number (a GB figure, a
-# memory_usage_factor) is correct for exactly one resolution and a trap at
-# every other: LOWER the resolution with a fixed factor and the reserve
-# shrinks below the pool - the render gets SLOWER, the opposite of what any
-# person expects.
-#
-# This engine removes the knob:
-#   - memory_required(input_shape) is overridden with a function of the
-#     ACTUAL shape comfy passes at load time - never a constant.
-#   - Unmeasured shapes reserve 60% of currently-free VRAM: generous enough
-#     to be cliff-proof at any resolution, and only slightly slower than
-#     optimal (a few more GB of weights stream).
-#   - Our samplers measure the true allocator peak of every run and cache it
-#     per (GPU, model, shape-cells) in the user dir. From the second run at
-#     a shape, the reserve is measured * 1.25 - per machine, no telemetry to
-#     read, no number to know.
-# ---------------------------------------------------------------------------
+# KursatAs 2026-08-23: AUTO reserves the random-access activation pool first
+# and lets sequential weights stream when necessary. Estimates are keyed by
+# GPU, model, shape and payload, then refined from measured allocator peaks.
 
-_AUTO_FLOOR = 8 * 1024**3          # never reserve less: workspaces + margin
-# First-run fraction of free VRAM. Deliberately HIGH: over-reserving merely
-# streams more weights (<1s/step behind 50-100s of compute), while
-# under-reserving is the 5-10x cliff. 0.60 was calibrated on a 32GB card and
-# proved WRONG on a 24GB one: 60% of the 3090's 21.9GB free = 13.2GB against
-# a ~17.5GB pool -> max_reserved 25.06GB on a 24GB card -> 492 s/it. At 0.88
-# the same card reserves 19.3GB and streams the difference. Measurement then
-# tightens DOWN from the safe side.
-_AUTO_FRACTION = 0.88              # unmeasured shapes: fraction of free VRAM
-_AUTO_WEIGHT_NUCLEUS = 2 * 1024**3  # always leave a little room for weights
-_AUTO_MARGIN = 1.25                # measured pool -> reserve headroom
-_AUTO_KEEPOUT = 1024 * 1024**2     # baseline left free beyond weights+pool;
-                                   # ComfyUI's larger --reserve-vram setting
-                                   # takes precedence at runtime. 384 MB was
-                                   # too small: ComfyUI reserves its own ~117 MB
-                                   # buffer and counts 'usable' differently from
-                                   # get_free_memory, so a clamp computed to keep
-                                   # 20.3 GB of weights resident still offloaded
-                                   # 401 MB and then aborted in a CUDA kernel.
-_AUTO_MIN_POOL = 1536 * 1024**2    # below this, prefer a loud OOM to a silent crawl
-_auto_cache = None                 # lazy {key: pool_bytes}
+_AUTO_FLOOR = 8 * 1024**3
+# KursatAs 2026-08-23: Unseen shapes start conservatively because a small
+# overestimate streams weights, while an underestimate can trigger WDDM paging.
+_AUTO_FRACTION = 0.88
+_AUTO_WEIGHT_NUCLEUS = 2 * 1024**3
+_AUTO_MARGIN = 1.25
+_AUTO_KEEPOUT = 1024 * 1024**2
+_AUTO_MIN_POOL = 1536 * 1024**2
+_auto_cache = None
 _auto_last = {"key": None, "model": None, "device": None}
-_auto_session = {}                 # key -> reserve pinned for this session
+_auto_session = {}
 
 
 def _auto_device(patcher=None):
@@ -170,7 +131,8 @@ def _auto_cache_path():
     return os.path.join(base, "h3_auto_reserve.json")
 
 
-_AUTO_SCHEMA = 2  # bumped when the pool measurement changed meaning
+# KursatAs 2026-08-23: Bump when cached pool accounting changes meaning.
+_AUTO_SCHEMA = 2
 
 
 def _auto_cache_load():
@@ -184,10 +146,8 @@ def _auto_cache_load():
                 _auto_cache = json.load(_io.open(p, encoding="utf-8"))
             except Exception:
                 _auto_cache = {}
-        # Entries written before the full-weights fix can be too large by
-        # however much the DiT had been offloaded that shot, and the store
-        # keeps the largest value forever - so one bad shot poisons a shape
-        # permanently. Drop pre-schema caches once instead of carrying them.
+        # KursatAs 2026-08-23: Discard cache schemas whose measurements used
+        # different residency accounting.
         if _auto_cache.pop("_schema", None) != _AUTO_SCHEMA:
             _stale = len(_auto_cache)
             if _stale:
@@ -204,8 +164,7 @@ def _auto_cache_store(key, pool_bytes):
     """Record a pool measurement. Returns True if it raised the stored value."""
     cache = _auto_cache_load()
     prev = cache.get(key, 0)
-    # keep the largest pool ever seen for the shape; shrinking on a lucky
-    # run risks the cliff on the next unlucky one
+    # KursatAs 2026-08-23: Keep the largest observed pool for each key.
     if pool_bytes <= prev:
         return False
     cache[key] = int(pool_bytes)
@@ -222,15 +181,7 @@ def _auto_cache_store(key, pool_bytes):
 
 
 def _auto_cache_floor(key, pool_bytes):
-    """Record a LOWER BOUND from a run whose peak was truncated by the card.
-
-    Same ratchet as _auto_cache_store - it only ever raises - but named
-    separately at the call site so it is obvious that the number is known to
-    understate the real need. Without this a ceiling-bound shot contributes
-    nothing at all, which is how the chained shots deadlocked: their payload key
-    stayed empty, the fallback reserve was too small for them, and every attempt
-    to measure was thrown away for being too small.
-    """
+    """Record a lower bound from a card-limited allocator peak."""
     return _auto_cache_store(key, pool_bytes)
 
 
@@ -238,30 +189,17 @@ _auto_payload = {"sig": ""}
 
 
 def _auto_set_payload(sig):
-    """Samplers call this before each shot with a conditioning-payload
-    signature (keyframes / reference blocks / audio refs). Two shots with
-    the same latent shape but different payloads need DIFFERENT pools -
-    render-verified 2026-08-10: shot 1 (bare) measured a 4.9 GB pool,
-    shot 2 (chain keyframe + 10s self-anchor audio ref) then spilled to
-    system RAM at that reserve and ran 5x slower per step."""
+    """Select the conditioning-payload namespace for reserve measurements."""
     _auto_payload["sig"] = str(sig or "")
 
 
 def _payload_scheme(sig):
-    """Which sampler wrote a payload signature: legacy non-memory sampler
-    signatures start with "kf"; memory-sampler signatures use continuity names. The two
-    namespaces never compare equal, so a raw string mismatch is NOT evidence
-    of a heavier payload (24 GB test-lab finding F008, 2026-08-16)."""
+    """Return the legacy-keyframe or continuity payload namespace."""
     return "kf" if str(sig or "").startswith("kf") else "cont"
 
 
 def _payload_mult(src_sig, dst_sig):
-    """Bare->payload scale when borrowing across signatures. Same string or
-    different sampler scheme -> 1.0 (equal-cells evidence taken as-is);
-    within one scheme the measured x1.6 bare->payload jump stands. The old
-    flat "1.6 unless identical" fired on every CORE run against a
-    Memory-sampler cache: 12.4 GB became a 19.8 GB request, 129 MB of DiT
-    stayed resident, 66 s/it (24 GB lab, S1)."""
+    """Return the reserve multiplier between compatible payload signatures."""
     if src_sig == dst_sig:
         return 1.0
     if _payload_scheme(src_sig) != _payload_scheme(dst_sig):
@@ -269,22 +207,12 @@ def _payload_mult(src_sig, dst_sig):
     return 1.6
 
 
-_PAYLOAD_ADD_BYTES = 4 * 1024**3    # a keyframe + an audio ref, in GB, roughly fixed
+# KursatAs 2026-08-23: Payload overhead is bounded by a roughly fixed 4 GiB.
+_PAYLOAD_ADD_BYTES = 4 * 1024**3
 
 
 def _payload_need(bare, src_sig, dst_sig):
-    """Pool NEED for a payload signature, from a bare (or other) measurement.
-
-    24 GB test-lab finding F010 (2026-08-16/17): the flat x1.6 was above the
-    93rd percentile of 16 measured bare->payload pairs (median 1.40x, max
-    1.73x) and the cost is ADDITIVE, not multiplicative - a largely fixed
-    number of GB, so a big relative jump on a 6 GB pool and negligible on a
-    15 GB one. Measured: 6 GB bare -> ~1.5x; 11 GB -> +3.1..+4.0 GB;
-    15 GB -> ~1.1x. A flat multiplier therefore over-reserved worst at large
-    geometry - exactly where a 24 GB card evicts weights instead (S3 run 3
-    reserved 20.6 GB for a 15.4 GB need). Model it as +4 GB capped at the old
-    x1.6, so it can only ask for less than before, never more.
-    """
+    """Estimate a payload pool as a bounded additive increase."""
     m = _payload_mult(src_sig, dst_sig)
     if m <= 1.0:
         return int(bare)
@@ -292,19 +220,15 @@ def _payload_need(bare, src_sig, dst_sig):
 
 
 def _model_family(stem):
-    """Coarse quant family for the reserve borrow. The pool tracks geometry
-    WITHIN a family, not across: comfy-native quant paths (w4a8/int8/nvfp4)
-    carry dequant scratch that GGUF does not - the same card's cache rates
-    read 3.0-5.7 GB/Mcell for w4a8 against 2.2-2.5 for GGUF, and a GGUF-
-    based borrow under-reserved a w4a8 first run into WDDM paging (the 24 GB lab box lab
-    F009, 2026-08-16). Under-reserving is the fatal direction."""
+    """Group native-quant and GGUF models for reserve borrowing."""
     s = str(stem or "").lower()
     if re.search(r"q\d|gguf|curve|k_[msl]|_q[0-9]", s):
         return "gguf"
     return "native"
 
 
-_CROSS_FAMILY_MULT = 1.8   # w4a8/gguf per-cell ratio measured on the 3090 cache
+# KursatAs 2026-08-23: Conservative native/GGUF cross-family scale.
+_CROSS_FAMILY_MULT = 1.8
 
 
 def _auto_key(model_name, cells, sig=None, device=None):
@@ -331,29 +255,22 @@ def _install_auto_reserve(patcher, model_name):
         key = _auto_key(model_name, cells, device=device)
         _auto_last["key"] = key
         _auto_last["device"] = device
-        # comfy (and DynamicVRAM) call memory_required repeatedly - per load
-        # AND per sampling step. The answer must be STABLE for a shape:
-        # recomputing "60% of free" as free shrinks is a feedback loop
-        # (reserving memory reduces free, which reduces the next answer).
-        # Pin the first computation per (model, shape) for the session;
-        # a fresh measurement invalidates the pin.
+        # KursatAs 2026-08-23: Pin each plan because ComfyUI repeatedly calls
+        # memory_required while free VRAM changes during the same shot.
         pinned = _auto_session.get(key)
         if pinned is not None:
             return pinned
         cache = _auto_cache_load()
         measured = cache.get(key) or 0
-        _known_need = int(measured)   # best evidence of true pool need
+        _known_need = int(measured)
         if measured:
-            # a real measurement carries its own x1.25 margin - the old
-            # 8 GB floor here overrode good small measurements and forced
-            # weight offload on 24 GB cards for nothing
+            # KursatAs 2026-08-23: Do not let the fallback floor override a
+            # valid small-shape measurement.
             reserve = max(int(measured * _AUTO_MARGIN), 2 * 1024**3)
             how = f"measured pool {measured/2**30:.1f} GB x {_AUTO_MARGIN}"
         else:
-            # unmeasured payload variant of a measured shape: estimate from
-            # the sibling instead of guessing from free VRAM. Reference and
-            # keyframe tokens ride every step; x1.6 covered the measured
-            # bare->payload jump with margin.
+            # KursatAs 2026-08-23: Derive unseen payload variants from the same
+            # shape before falling back to free-VRAM estimation.
             sib = sib_sig = None
             prefix = key.rsplit("|", 1)[0] + "|"
             mysig = key.rsplit("|", 1)[1]
@@ -367,33 +284,13 @@ def _install_auto_reserve(patcher, model_name):
                        f"{sib/2**30:.1f} GB -> need {_known_need/2**30:.1f} GB "
                        f"(payload +4 GB capped x1.6) x {_AUTO_MARGIN}")
             else:
-                # FIRST RUN at an unseen (model, shape). The pool tracks the
-                # GEOMETRY, not the checkpoint - measured 2026-08-16: a Q8
-                # GGUF and a mixed-precision file wanted the same ~11-13 GB
-                # at the same cells. So borrow the nearest measurement on
-                # this card from ANY model and shape, scaled by cell count,
-                # before falling back to the free-VRAM placeholder - which
-                # planned 3.3 GB for an 11 GB pool twice in one afternoon
-                # and produced a crawl on a 5090 and a dead CUDA context on
-                # a 3090. Max over candidates: over-reserving streams a few
-                # GB of weights (cheap); under-reserving pages (fatal).
+                # KursatAs 2026-08-23: For unseen shapes, borrow the nearest
+                # compatible geometry measurement before using a placeholder.
                 borrowed = bfrom = None
                 try:
                     mydev, _, _, mysig = key.split("|", 3)
-                    # same-payload siblings first; only if none exist, other
-                    # payloads with the bare->payload x1.6 on top. Otherwise a
-                    # bare shot 1 borrows a pinned shot's pool times 1.6 and
-                    # over-reserves by double.
-                    # nearest shape wins, NOT the largest estimate: pools are
-                    # not purely linear in cells (fixed overhead fattens the
-                    # per-cell rate of small shapes), so extrapolating far
-                    # overshoots - a real cache here scaled small w4a8 shapes
-                    # to 26 GB while two same-cells entries said 14-15.
-                    # rank: shape distance first, then same payload, then the
-                    # larger estimate. A same-cells measurement beats a
-                    # same-payload one from a distant shape - a real cache
-                    # extrapolated distant small shapes to 26-31 GB while
-                    # same-cells entries said 15.
+                    # KursatAs 2026-08-23: Rank by quant family, shape distance,
+                    # payload match and conservative estimate, in that order.
                     best = None
                     myfam = _model_family(key.split("|", 3)[1])
                     for k2, v2 in cache.items():
@@ -406,12 +303,12 @@ def _install_auto_reserve(patcher, model_name):
                             continue
                         ratio = cells / c2
                         if not (0.4 <= ratio <= 2.5):
-                            continue   # no wild-scale extrapolation
+                            # KursatAs 2026-08-23: Reject distant extrapolation.
+                            continue
                         fam_miss = 0 if _model_family(m2) == myfam else 1
                         est = int(_payload_need(v2 * ratio, s2, mysig)
                                   * (_CROSS_FAMILY_MULT if fam_miss else 1.0))
-                        # same quant family first (F009), then nearest shape,
-                        # then same payload, then the fatter estimate
+                        # KursatAs 2026-08-23: Prefer compatible, nearby evidence.
                         rank = (fam_miss, abs(ratio - 1.0),
                                 0 if s2 == mysig else 1, -est)
                         if best is None or rank < best:
@@ -443,20 +340,8 @@ def _install_auto_reserve(patcher, model_name):
                                   _AUTO_FLOOR)
                     how = (f"first run at this shape: "
                            f"{_AUTO_FRACTION:.0%} of free")
-        # CLAMP AGAINST THE CARD. Every GB reserved here comes out of the
-        # weights budget, and a DiT that misses a FULL load streams the
-        # remainder over PCIe every step. Measured 2026-08-12 at 960x544:
-        # shot 1 reserved 7.8 GB and loaded completely at 18.8 s/it; shot 2's
-        # larger payload reserved 9.4 GB, left the DiT 399 MB short, and ran
-        # at 283 s/it - a 15x collapse bought by 1.6 GB of headroom the
-        # measurement said was not needed. The failure modes are asymmetric:
-        # too small OOMs loudly and you fix it, too large silently costs 15x.
-        # So the pool yields to the weights - but ONLY while the cut stays at
-        # or above the measured need. Cutting below it does not keep the
-        # weights resident (the allocator evicts them for real allocations
-        # regardless - measured on a 3090: clamped to 1.5 GB "to keep weights
-        # resident" and the shot's own measurement then read resident 0.0),
-        # so past that line the weights yield instead.
+        # KursatAs 2026-08-23: Clamp reserve only above the known pool need;
+        # below that boundary, streaming weights is safer than paging activations.
         try:
             import comfy.model_management as _cm
             _dev = device or _cm.get_torch_device()
@@ -466,9 +351,8 @@ def _install_auto_reserve(patcher, model_name):
             _cap = int(_free - _w - _keepout)
             _headroom_pool = None
             if _cap <= 0:
-                # A cancelled or failed workflow can leave the previous model
-                # resident. Re-plan only after a device-scoped sweep. Unlike
-                # unload_all_models(), this does not evict a TE on another GPU.
+                # KursatAs 2026-08-23: Clear same-device leftovers before
+                # declaring a tight plan; remote text encoders remain resident.
                 try:
                     _before_sweep = _free
                     _cm.free_memory(1e30, _dev)
@@ -485,27 +369,11 @@ def _install_auto_reserve(patcher, model_name):
                 except Exception:
                     pass
             if _cap <= 0:
-                # The weights alone exceed free VRAM. Reserving the measured
-                # pool here is the WORST possible move: every byte of reserve
-                # pushes another byte of weights out, and the old `_cap > 0`
-                # guard skipped the clamp entirely in exactly this case. A
-                # 3090 with 10.3 GB free and 20.3 GB of weights reserved
-                # 22.1 GB and loaded "0.00 MB usable, 0.00 MB loaded,
-                # 20796.43 MB offloaded" - every layer streamed off disk on
-                # every step, 128 s/it against ~29 s/it resident, and after
-                # four hours the file-reader gave out with
-                # hostbuf_file_reader_read failed.
+                # KursatAs 2026-08-23: When weights alone exceed free VRAM,
+                # bound the reserve instead of forcing a fully offloaded DiT.
                 _was = reserve
-                # NOT the floor. Reserving the minimum guarantees the weights
-                # load but starves the activation pool, and the allocator then
-                # spills ACTIVATIONS instead - measured worse than the problem
-                # it replaced: 36 -> 55 -> 331 s/it across three shots while
-                # every shot still reported 'loaded completely, full load:
-                # True'. Use the measured pool when a sibling shot has given
-                # us one: shot 2 measured 8.1 GB and peaked at 22.6 with 14.5
-                # GB of weights, which fits a 24 GB card exactly. The inflated
-                # payload estimate (x1.6 x1.25 compounding off an already
-                # bumped sibling) is what asks for 16 GB and does not fit.
+                # KursatAs 2026-08-23: Prefer the known bare need over a
+                # compounded payload estimate or an activation-starving floor.
                 reserve = (max(int(_known_need), _AUTO_MIN_POOL)
                            if _known_need else _AUTO_MIN_POOL)
                 reserve = max(min(reserve, int(_free - _keepout)),
@@ -524,16 +392,8 @@ def _install_auto_reserve(patcher, model_name):
                       "render crawls, lower frames_per_shot or resolution, free "
                       "the other ComfyUI instance, or load a smaller DiT."
                       % (_w / 2**30, _free / 2**30, reserve / 2**30), flush=True)
-                # Driver headroom applies HERE too. Reported free is misleading
-                # in this branch (resident weights count as used but get
-                # reused), so the peak still lands wherever weights+pool put
-                # it - measured 2026-08-16 on a 5090: the tight requeue of a
-                # shape whose first run peaked at a healthy 29.4/32.6 sat at
-                # 31.5/32.6 and crawled at 142 W. The main headroom block below
-                # is gated on _cap > 0 and its clamp uses reported free, both
-                # wrong for this regime, so bump against TOTAL directly:
-                # streaming ~2 GB more weights is cheap, the last few percent
-                # of VRAM are not.
+                # KursatAs 2026-08-23: Tight plans use total-card headroom
+                # because reported free VRAM already excludes resident weights.
                 try:
                     _total_t = _cm.get_total_memory(_dev)
                 except Exception:
@@ -552,21 +412,9 @@ def _install_auto_reserve(patcher, model_name):
                 _was = reserve
                 _card_max = max(int(_free - _keepout), _AUTO_MIN_POOL)
                 if _known_need and _cap < _known_need:
-                    # The cut would land below the measured need. Weight
-                    # residency is not achievable in this regime - the
-                    # allocator evicts weights to satisfy the sampler's real
-                    # allocations no matter what is reserved (3090: clamped to
-                    # 1.5 GB "to keep weights resident", measurement then read
-                    # resident 0.0, 24.3 GB driver spill, ~2x step time). So
-                    # give the pool its need, bounded by the card, and let the
-                    # weights stream: that is the cheaper side here.
-                    # Bare need, not need*margin. The x1.25 margin guards a
-                    # pool overrun against PINNED weights; here the weights
-                    # stream regardless, so an overrun just evicts a little
-                    # more of them - graceful. Every GB of margin trimmed is a
-                    # GB of weights that stays resident instead of streaming
-                    # every step (measured: 18.4 reserve left 3.3 GB resident,
-                    # 14.7 leaves 7.0).
+                    # KursatAs 2026-08-23: If the resident-weight clamp would
+                    # undercut measured need, reserve the bare pool and stream
+                    # weights without the normal pinned-weight margin.
                     reserve = min(max(int(_known_need), _AUTO_MIN_POOL),
                                   _card_max)
                     _resid = max(0, int(_free - _keepout) - reserve)
@@ -590,22 +438,16 @@ def _install_auto_reserve(patcher, model_name):
                               % (_card_max / 2**30, _known_need / 2**30),
                               flush=True)
                 else:
-                    # No measurement says the cut goes below need, so this is
-                    # margin-trimming. A tiny weight shortfall measured 15x
-                    # slower, but squeezing the activation pool into the last
-                    # few percent of the card measured even worse. Full weight
-                    # residency is accepted only when the clamped pool still
-                    # leaves the normal driver headroom above its bare need.
+                    # KursatAs 2026-08-23: Keep weights fully resident only when
+                    # the clamped pool retains normal driver headroom.
                     try:
                         _total_margin = _cm.get_total_memory(_dev)
                     except Exception:
                         _total_margin = _free
                     _full_bump = max(0, int(_total_margin * 0.09) - _keepout)
                     _clamp_res = max(_cap, _AUTO_MIN_POOL)
-                    # A first-run percentage is a safety placeholder, not an
-                    # observed need. Do not turn reserve/1.25 into fabricated
-                    # evidence above the resident clamp; cap that estimate so
-                    # an unseen shape streams only the headroom slice.
+                    # KursatAs 2026-08-23: Never treat a first-run percentage as
+                    # measured need when calculating clamp slack.
                     _bare = (int(_known_need) if _known_need else
                              min(int(_was / _AUTO_MARGIN), _clamp_res))
                     _slack = max(0, _clamp_res - _bare)
@@ -634,23 +476,8 @@ def _install_auto_reserve(patcher, model_name):
                                 "weights (%.1f GB) resident out of %.1f GB "
                                 "free" % (_was / 2**30, reserve / 2**30,
                                           _w / 2**30, _free / 2**30))
-                    # Only shout when the pre-clamp figure came from EVIDENCE.
-                    # On a first run at an unseen shape there is no
-                    # measurement, and `_was` is the placeholder from the
-                    # "%.0f%% of free" branch - a fraction of whatever happens
-                    # to be free, not an estimate of this shot's need. It is
-                    # therefore always far above the clamp, so this warning
-                    # fired on every new shape and predicted a server-killing
-                    # crash for renders that were fine.
-                    #
-                    # Field log 2026-08-15, 5090, two different shapes:
-                    #   cells=6384960  "asked for 26.5 GB"
-                    #   cells=6993216  "asked for 26.5 GB"   <- 10% more pixels
-                    # Identical, because both are 88% of the same 30.1 GB free.
-                    # Both clamped, both rendered clean, and both then MEASURED
-                    # 11.4 GB - less than half the figure being warned about.
-                    # A warning that cries wolf on every new resolution teaches
-                    # people to cancel jobs that would have worked.
+                    # KursatAs 2026-08-23: Emit severe clamp warnings only when
+                    # backed by a measurement, never by a first-run placeholder.
                     if (_clamped_resident and _was > reserve * 1.35
                             and _known_need):
                         print("[Multishot-Advance] WARNING: this shape previously "
@@ -674,15 +501,8 @@ def _install_auto_reserve(patcher, model_name):
                 if measured and reserve < measured:
                     how += (" [tight: below the measured pool %.1f GB]"
                             % (measured / 2**30))
-            # DRIVER HEADROOM (measured 2026-08-16). Five identical runs
-            # at ~96% VRAM took 27-175 minutes - same shape, same seed, a
-            # lottery. The same run with the reserve raised so ~3.6 GB of
-            # weights streamed instead peaked at 29.5/32.6 and took 15
-            # minutes, faster than every resident run. WDDM demotes
-            # unpredictably in the last few percent of VRAM, and streamed
-            # weights are cheap (core prefetch overlaps them) - so when
-            # weights + pool would land in that zone, RAISE the reserve:
-            # it is the one lever that pushes weights off and peak down.
+            # KursatAs 2026-08-23: Preserve WDDM headroom by raising reserve
+            # enough to stream weights before the card reaches its final 9%.
             if _cap > 0:
                 try:
                     _total = _cm.get_total_memory(_dev)
@@ -721,20 +541,14 @@ def _install_auto_reserve(patcher, model_name):
         patcher.model.h3_auto_reserve_enabled = True
         patcher.model.h3_auto_reserve_model_name = str(model_name)
     except Exception:
-        # Older/custom BaseModel implementations may restrict extra fields.
-        # AUTO reserve still works; only failed-shot pin invalidation degrades
-        # to its historical session behavior.
+        # KursatAs 2026-08-23: Restricted BaseModel variants lose only the
+        # failed-shot pin reset; AUTO estimation itself remains available.
         pass
     _auto_last["model"] = model_name
 
 
 def _auto_begin_sampling_run(patcher):
-    """Start a fresh, stable reserve plan for one sampler shot.
-
-    memory_required() must stay pinned while ComfyUI repeatedly calls it inside
-    a shot.  The pin must not, however, survive a cancelled or failed shot and
-    hide the next run's newly reclaimed free-memory state.
-    """
+    """Reset stale plans while keeping one reserve stable within a shot."""
     base_model = getattr(patcher, "model", None)
     if not getattr(base_model, "h3_auto_reserve_enabled", False):
         _auto_clear_active_plan()
@@ -784,11 +598,12 @@ def _auto_measure_end(before, patcher=None, steps=None):
     _auto_clear_active_plan()
     if key is None:
         return
-    # ---- step-time tracking (works even when CUDA stats are unavailable)
+# KursatAs 2026-08-23: Track step time even without CUDA allocator statistics.
     sit = None
     if before.get("t0") and steps:
         sit = (_t.time() - before["t0"]) / max(1, int(steps))
-        base_key = "sit|" + key.rsplit("|", 1)[0]   # same shape, any payload
+        # KursatAs 2026-08-23: Compare payload variants of the same shape.
+        base_key = "sit|" + key.rsplit("|", 1)[0]
         best = _auto_session.get(base_key)
         if best is None or sit < best:
             _auto_session[base_key] = sit
@@ -827,45 +642,13 @@ def _auto_measure_end(before, patcher=None, steps=None):
             full = int(patcher.model_size()) if patcher is not None else 0
         except Exception:
             full = 0
-        # `peak` is max_memory_reserved() - VRAM. Weights that were offloaded
-        # to the host were never in VRAM and so were never in peak. Subtract
-        # the RESIDENT bytes, not the full model size.
-        #
-        # Whether the sample is usable depends on residency, in three cases:
-        #
-        #   fully offloaded  peak IS the pool, nothing to subtract. This is the
-        #                    cleanest sample available - record it. On a 24 GB
-        #                    card at production shapes this is the NORMAL mode,
-        #                    not a fault, so discarding it stops all learning.
-        #   partial          peak is bounded by what fit on the card rather than
-        #                    by what the shot wanted. Measures the ceiling, not
-        #                    the need. Discard.
-        #   fully resident   subtract the weights and record, as always.
-        #
-        # An earlier version of this collapsed the first two cases and discarded
-        # both, which wiped the cache and then left every shot reporting "first
-        # run at this shape" - 1.5 GB reserves, 24.3 GB of driver spill and ~2x
-        # step time on the 3090. Diagnosed there with before/after logs.
+        # KursatAs 2026-08-23: Allocator peak contains only resident weights;
+        # subtract loaded bytes so fully streamed runs still yield a valid pool.
         pool = peak - before["res"] - loaded
         _frac = (loaded / float(full)) if full else 1.0
         _partial = bool(full) and 0.02 < _frac < 0.98
-        # 2.2.5: a blanket discard on every partial load DEADLOCKS the chained
-        # shots. Field log 2026-08-14, 5090, Q8_0 at 736x1280x243: shot 1 loads
-        # completely and measures fine, shots 2-4 carry the context pin plus the
-        # self-anchor audio ref, cannot fit the 20.8 GB DiT beside them, load
-        # partially - and are then discarded. Their payload key therefore never
-        # receives a single measurement, so it keeps the fallback reserve, so it
-        # keeps loading partially. Learning requires a full load; a full load
-        # requires the knowledge the rule refuses to record. Every shot after the
-        # first ran 57 s/it against shot 1's 39.
-        #
-        # The discard is only actually justified when the peak was CEILING-BOUND
-        # - i.e. the run pressed against the card and the pool got truncated. If
-        # peak sits well below total VRAM the activations completed normally and
-        # the pool figure is honest, even though some weights were streaming. So
-        # gate the discard on proximity to the ceiling instead of on residency
-        # alone, and when we do discard, still keep the observation as a FLOOR so
-        # the estimate can only ratchet toward the truth rather than never move.
+        # KursatAs 2026-08-23: Partial residency invalidates a measurement only
+        # when the allocator peak is card-limited; otherwise the pool is sound.
         _total = 0
         try:
             import torch as _t
@@ -883,7 +666,8 @@ def _auto_measure_end(before, patcher=None, steps=None):
                   f"{' (raised)' if _floor else ''}; not treating it as the "
                   f"full need.", flush=True)
         elif _partial:
-            # streaming weights, but the pool itself was never squeezed
+            # KursatAs 2026-08-23: Streaming weights do not invalidate a pool
+            # that remained clear of the device ceiling.
             if pool > 512 * 1024**2:
                 _auto_cache_store(key, pool)
                 _auto_session.pop(key, None)
@@ -895,14 +679,8 @@ def _auto_measure_end(before, patcher=None, steps=None):
                       f"the sample chained shots could never contribute before.",
                       flush=True)
         elif bool(full) and _frac <= 0.02 and pool > 512 * 1024**2:
-            # ~0% of the weights were resident: the run streamed everything,
-            # and with the whole card to itself the pool inflates to fill
-            # whatever reserve it was handed (allocator caches). If the
-            # figure hugs the reserve it is an artifact OF the reserve, and
-            # storing it locks the shape into all-streaming forever -
-            # measured 2026-08-16 on the 3090: a cancelled 21.8 GB-reserve
-            # run recorded a "21.7 GB pool" at a shape two healthy runs had
-            # measured at 14-15.
+            # KursatAs 2026-08-23: Reject fully streamed measurements that hug
+            # their pinned reserve because they describe allocator caching.
             _pinned = _auto_session.get(key) or 0
             if _pinned and pool >= _pinned * 0.85:
                 print(f"[Multishot-Advance] discarding this shot's pool figure "
@@ -915,9 +693,9 @@ def _auto_measure_end(before, patcher=None, steps=None):
                 print(f"[Multishot-Advance] measured pool {pool/2**30:.1f} GB "
                       f"with all weights streaming - it sits well under the "
                       f"reserve, so the figure is real need.", flush=True)
-        elif pool > 512 * 1024**2:          # ignore no-op runs
+        elif pool > 512 * 1024**2:          # KursatAs 2026-08-23: Ignore no-op runs.
             _auto_cache_store(key, pool)
-            _auto_session.pop(key, None)     # re-pin from measured
+            _auto_session.pop(key, None)     # KursatAs 2026-08-23: Re-pin measured data.
             print(f"[Multishot-Advance] measured pool {pool/2**30:.1f} GB for "
                   f"this shape+payload (peak {peak/2**30:.1f} - resident "
                   f"weights {loaded/2**30:.1f}) - next run reserves "
@@ -932,13 +710,7 @@ class _MultishotAdvanceModelLoaderSupport:
 
     @staticmethod
     def _list_names(folder="diffusion_models"):
-        """Every model file the dropdown offers: core's list plus a RECURSIVE
-        walk for .gguf, which is not in supported_pt_extensions so
-        get_filename_list never returns it (and a flat listdir misses
-        anything filed under diffusion_models/gguf/). Shared by INPUT_TYPES
-        and _resolve_name - the resolver used to consult get_filename_list
-        alone, so its "moved into a gguf/ subfolder" fallback could never
-        find a gguf (2.6.0, found on the 24 GB box)."""
+        """List stock model entries plus recursively stored GGUF files."""
         import folder_paths
         import os
         try:
@@ -979,13 +751,7 @@ class _MultishotAdvanceModelLoaderSupport:
 
     @staticmethod
     def _resolve_name(model_name):
-        """F007 (24 GB lab): a saved combo value stops matching the moment the
-        model tree is reorganised (a file moved into a gguf/ subfolder, or a
-        workflow saved on a box that keeps it at the root). Rather than fail
-        the whole queue with value_not_in_list, fall back to a UNIQUE basename
-        match across the folders this loader reads, and say what was resolved.
-        Ambiguous (two files, same basename) stays an error - guessing wrong
-        is worse than stopping."""
+        """Resolve a moved model only when its basename remains unique."""
         import folder_paths
         import os
         want = os.path.basename(str(model_name)).lower()
@@ -997,7 +763,7 @@ class _MultishotAdvanceModelLoaderSupport:
                         cands.append((folder, f))
             except Exception:
                 pass
-        # exact match wins silently
+        # KursatAs 2026-08-23: Preserve exact saved paths without a warning.
         for folder, f in cands:
             if f == model_name:
                 return model_name
@@ -1011,14 +777,7 @@ class _MultishotAdvanceModelLoaderSupport:
 
     @staticmethod
     def _warn_quant_backend(model_name):
-        """24 GB lab finding, 2026-08-17: on torch < cu130 comfy-kitchen's cuda
-        backend is disabled and triton is off unless --enable-triton-backend, so
-        every comfy-native quantised op (w4a8/int8/nvfp4/fp8) runs the EAGER
-        fallback - weights dequantised to bf16 before each matmul. Measured
-        A/B, one flag, same seed: 36.7 -> 17.6 s/it (-52%), and ~1.6x the
-        activation pool. GGUF bypasses comfy-kitchen entirely and is unaffected.
-        Say it once at load so nobody pays 2x for a checkpoint they chose for
-        speed."""
+        """Warn when native quantization has only the eager backend."""
         n = str(model_name).lower()
         if n.endswith(".gguf"):
             return
@@ -1045,9 +804,8 @@ class _MultishotAdvanceModelLoaderSupport:
         self._warn_quant_backend(model_name)
         out = self._load_inner(model_name)
         patcher = out[0]
-        # stash the checkpoint name so samplers can check task compatibility
-        # (fl2va = first/last-frame hand-off, ref2va = reference rows). The
-        # wrong pairing does not error - it silently underperforms.
+        # KursatAs 2026-08-23: Persist the checkpoint identity for sampler
+        # compatibility checks after ModelPatcher cloning.
         try:
             patcher.model.h3_checkpoint_name = str(model_name)
         except Exception:
@@ -1075,10 +833,8 @@ class _MultishotAdvanceModelLoaderSupport:
             except Exception:
                 pass
             _cap = int(reserve_gb * (1024 ** 3))
-            # Must live on the inner BaseModel, not the ModelPatcher: LoRA
-            # stacks and guiders clone() the patcher before sampling and an
-            # instance attribute does not survive the clone, silently
-            # restoring comfy's estimate. Clones share this BaseModel.
+            # KursatAs 2026-08-23: Store the override on the shared BaseModel
+            # so ModelPatcher clones retain the manual reserve.
             patcher.model.memory_required = lambda *a, _c=_cap, **k: _c
             patcher.memory_required = lambda *a, _c=_cap, **k: _c
             print(f"[Multishot-Advance] activation reserve PINNED at "
@@ -1090,10 +846,8 @@ class _MultishotAdvanceModelLoaderSupport:
 
     def _load_inner(self, model_name):
         import folder_paths
-        # With VALIDATE_INPUTS accepting any name, the not-found case lands
-        # here instead of at queue time - so say it clearly, with the folder
-        # ComfyUI actually searched, before either loader path gets a chance
-        # to fail obscurely.
+        # KursatAs 2026-08-23: Report searched folders before loader-specific
+        # code can replace a missing model with an opaque failure.
         try:
             _found = folder_paths.get_full_path("diffusion_models", model_name)
         except Exception:
@@ -1115,22 +869,16 @@ class _MultishotAdvanceModelLoaderSupport:
                 raise _h3_fail(_msg, RuntimeError, "H3 model missing",
                                tag="MultishotAdvanceMultiModelLoader")
         if model_name.lower().endswith(".gguf"):
-            # resolve the live UnetLoaderGGUF from the global registry -
-            # custom node packages load under mangled module names, so the
-            # registry is the only stable handle.
+            # KursatAs 2026-08-23: Resolve GGUF through ComfyUI's registry;
+            # custom-node module names are not stable.
             import nodes as core_nodes
             cls = core_nodes.NODE_CLASS_MAPPINGS.get("UnetLoaderGGUF")
             if cls is None:
                 _msg = "ComfyUI-GGUF not loaded - install/enable it and restart."
                 raise _h3_fail(_msg, RuntimeError, "H3 GGUF missing",
                                tag="MultishotAdvanceMultiModelLoader")
-            # ComfyUI-GGUF rejects unknown architectures before reading any
-            # tensor, and upstream does not know minimax_h3. Import-time
-            # patching covers the packaged install; re-assert here in case
-            # ComfyUI-GGUF loaded after us. The relative import only exists
-            # in the packaged install - LOOSE-FILE installs (this file
-            # dropped straight into custom_nodes/) have no parent package,
-            # so fall back to doing the patch inline.
+            # KursatAs 2026-08-23: Reassert MiniMax H3 registration for late
+            # GGUF loads, with an inline fallback for loose-file installs.
             try:
                 from .h3_gguf_arch import ensure_minimax_arch
                 ensure_minimax_arch()

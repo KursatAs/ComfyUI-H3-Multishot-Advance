@@ -327,15 +327,9 @@ def _h3_project_make_manifest(project_name, project_slug, source_script_text,
             "directory": "cache",
             "safe_prefix_shots": int(safe_prefix_shots),
             "first_changed_shot": first_changed_shot,
-            # KursatAs 2026-08-19: prefix metadata is project state;
-            # it tracks sampler-state cache files, not exported videos.
-            # KursatAs 2026-08-19: keep a compact editor-style render
-            # state so reopening a project can immediately say complete,
-            # partial, empty, or dirty without inspecting every .pt blob.
+            # KursatAs 2026-08-23: Summarize reusable state without reading blobs.
             "render_state": summary["render_state"],
-            # KursatAs 2026-08-19: dirty state needs a reason; editor
-            # decisions later should know whether the cause was a prompt edit,
-            # explicit rebuild, new project, shot_count, or sampler config.
+            # KursatAs 2026-08-23: Preserve the reason for invalidated state.
             "dirty_reason": summary["dirty_reason"],
             "cached_prefix_shots": summary["cached_prefix_shots"],
             "total_shots": summary["total_shots"],
@@ -468,10 +462,7 @@ def h3_advance_project_record_sampler_config(project, base_key, cache_base):
     base_key = str(base_key or "")
     base_changed = bool(previous_base_key and previous_base_key != base_key)
     if base_changed:
-        # KursatAs 2026-08-19: a changed sampler/cache base means the
-        # old prefix .pt files represent a different render configuration.
-        # The sampler would refuse them anyway; clearing metadata keeps the
-        # project report honest.
+        # KursatAs 2026-08-23: Drop metadata for incompatible render prefixes.
         cache = manifest.setdefault("cache", {})
         cache["prefixes"] = []
         cache["last_completed_prefix"] = 0
@@ -646,9 +637,8 @@ class MultishotAdvanceProject:
         source_script_text = str(input_script or "")
         script_text = _h3_project_script_from_shots(shots)
         if override_applied:
-            # The edited effective script is now the canonical project script.
-            # Keeping the pre-edit source would lose overrides on reopen,
-            # especially for repeated shot_count-expanded prompts.
+            # KursatAs 2026-08-23: Persist the edited effective script so shot
+            # overrides survive project reopen.
             source_script_text = script_text
         script_hash = _h3_project_sha256_text(script_text)
         effective_shot_count = len(shots)

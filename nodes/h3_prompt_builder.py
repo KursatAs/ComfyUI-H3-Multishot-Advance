@@ -1353,11 +1353,7 @@ class MultishotAdvancePromptBuilder:
         if (external_text and external_fingerprint
                 and external_fingerprint != str(
                     external_prompt_import_hash or "")):
-            # KursatAs 2026-08-21: only a genuinely connected, non-empty
-            # external STRING can enter this branch. The first Run fills the
-            # visible fields and blocks every downstream output. The frontend
-            # stores the fingerprint; the user's second Run then follows the
-            # unchanged normal build/render path below.
+            # KursatAs 2026-08-23: Import once, then require a reviewed second Run.
             imported_state = _h3_pb_import_external_prompt(external_text)
             if _H3ExecutionBlocker is not None:
                 return {

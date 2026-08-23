@@ -18,10 +18,7 @@ def _h3_apply_scene_color(frames_parts, color_level, keyframe_images):
 
     import torch
 
-    # SCENE-WIDE match: ONE reference for the whole piece, applied once at the
-    # end. The per-shot mode matched each shot to a rolling "house" and still
-    # left a hard step at every join. Driving every shot to a single scene-wide
-    # median removes the step, because all shots are pulled to the same target.
+    # KursatAs 2026-08-23: Match every shot to one scene-wide color target.
     if keyframe_images is not None:
         scene_mu, _scene_cov = _cc_stats(keyframe_images)
         source = "boundary keyframes"
@@ -33,8 +30,7 @@ def _h3_apply_scene_color(frames_parts, color_level, keyframe_images):
     before = [float(_cc_stats(p)[0][0] / _cc_stats(p)[0][2]
                     .clamp_min(1e-6)) for p in frames_parts]
     for idx in range(len(frames_parts)):
-        # PER-FRAME: a per-shot gain cannot fix a shot with a warm head and a
-        # cool body - it scales the head too
+        # KursatAs 2026-08-23: Correct per frame to handle within-shot drift.
         frames_parts[idx] = _cc_apply_perframe(frames_parts[idx], scene_mu)
     after = [float(_cc_stats(p)[0][0] / _cc_stats(p)[0][2]
                    .clamp_min(1e-6)) for p in frames_parts]
@@ -88,9 +84,8 @@ def _h3_finalize_streaming_output(stream_assembler, master_normalize,
 def _h3_assemble_master_frames(frames_parts):
     import torch
 
-    # Assemble in place. torch.cat allocated a second full timeline while the
-    # first was still alive - 2x peak, and a 33.8 GB contiguous request that a
-    # 64 GB box cannot satisfy. Same bytes, one buffer.
+    # KursatAs 2026-08-23: Copy into one allocation to avoid torch.cat's second
+    # full-timeline peak.
     total_frames = sum(int(part.shape[0]) for part in frames_parts)
     master = torch.empty((total_frames,) + tuple(frames_parts[0].shape[1:]),
                          dtype=frames_parts[0].dtype)
@@ -112,10 +107,7 @@ def h3_finalize_sampler_outputs(frames_parts, audio_parts, lat_v_parts,
     frames_parts = _h3_apply_scene_color(
         frames_parts, color_level, keyframe_images)
 
-    # issue #12: batch the raw per-shot latents along dim 0. Shapes match when
-    # every shot shares one grid, which is the normal case; if a run ever mixes
-    # grids the batch is impossible, and saying so beats returning something
-    # that silently is not what it claims to be.
+    # KursatAs 2026-08-23: Batch raw shot latents only when their grids match.
     lat_v = _h3_batch_latents(lat_v_parts, "video_latents")
     lat_a = _h3_batch_latents(lat_a_parts, "audio_latents")
     print("[Multishot-Advance] latents out: video %s, audio %s, head_frames=%d "
@@ -124,8 +116,7 @@ def h3_finalize_sampler_outputs(frames_parts, audio_parts, lat_v_parts,
              tuple(lat_a["samples"].shape) if lat_a_parts else "none",
              cp_trim), flush=True)
 
-    # always the short 40ms weld: a long crossfade CONSUMES its overlap, which
-    # shortened audio 375ms per join and walked lip sync off from shot 2 onward.
+    # KursatAs 2026-08-23: Keep a fixed 40 ms weld to prevent cumulative A/V drift.
     waveform = _xfade_audio(audio_parts, sr, ms=40)
 
     if stream_assembler is not None:

@@ -127,8 +127,7 @@ def _normalize_shots(description: str, base_contract: bool) -> str:
                 "independent_shot_numbering",
                 "An independent target clip with internal cuts must begin at [Shot 1].",
             )
-        # Preserve an optional range header while resetting an independent
-        # clip's local shot number.
+        # KursatAs 2026-08-23: Preserve range syntax while resetting local order.
         text = (text[:first.start("number")] + "1"
                 + text[first.end("number"):])
         matches = list(shot_declarations(text))
@@ -483,13 +482,7 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
                                builder_state: dict | None,
                                registry: ReferenceRegistry | None = None
                                ) -> tuple[PromptIssue, ...]:
-    """Compare advisory Builder metadata with authoritative runtime inputs.
-
-    Builder state is persisted UI intent and can legitimately become stale when
-    a user rewires tensors without revisiting the Builder. Runtime tensors and
-    the registry already define an executable contract, so these mismatches are
-    recoverable notices rather than prompt-contract failures.
-    """
+    """Warn when advisory Builder intent differs from runtime inputs."""
     if not isinstance(builder_state, dict):
         return ()
     warnings: list[PromptIssue] = []
@@ -521,10 +514,7 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
         )
 
     def builder_comparable_bindings(kind: ReferenceKind):
-        # KursatAs 2026-08-23: Rolling-bank video/audio bindings are created by
-        # the sampler after earlier clips exist. They remain authoritative
-        # runtime references, but are not external references the Builder could
-        # declare, so they must not create a false count/role mismatch warning.
+        # KursatAs 2026-08-23: Exclude sampler-created bank refs from Builder counts.
         return [
             binding for binding in registry.bindings
             if binding.kind == kind

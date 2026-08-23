@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import mimetypes
 import os
 import re
@@ -96,6 +97,49 @@ def _token_path(token):
     return real if os.path.isfile(real) else None
 
 
+# KursatAs 2026-08-23: persisted players may outlive process-local tokens, so
+# re-resolve only files that remain inside ComfyUI's known media roots.
+def _rooted_video_path(filename, subfolder, output_type):
+    """Resolve a ComfyUI-rooted video without accepting arbitrary paths."""
+    import folder_paths
+
+    roots = {
+        "output": folder_paths.get_output_directory,
+        "temp": folder_paths.get_temp_directory,
+    }
+    get_input = getattr(folder_paths, "get_input_directory", None)
+    if callable(get_input):
+        roots["input"] = get_input
+    root_getter = roots.get(str(output_type or ""))
+    safe_filename = os.path.basename(str(filename or ""))
+    if root_getter is None or not safe_filename:
+        return None
+
+    raw_subfolder = str(subfolder or "").replace("\\", "/")
+    parts = [part for part in raw_subfolder.split("/") if part and part != "."]
+    if any(part == ".." for part in parts):
+        return None
+    root = os.path.realpath(root_getter())
+    candidate = os.path.realpath(os.path.join(root, *parts, safe_filename))
+    try:
+        if os.path.commonpath([root, candidate]) != root:
+            return None
+    except (ValueError, OSError):
+        return None
+    return candidate if os.path.isfile(candidate) else None
+
+
+def _frame_source(payload):
+    path = _token_path(payload.get("token", ""))
+    if path:
+        return path
+    return _rooted_video_path(
+        payload.get("filename", ""),
+        payload.get("subfolder", ""),
+        payload.get("type", ""),
+    )
+
+
 try:
     from aiohttp import web
     from server import PromptServer
@@ -169,6 +213,104 @@ try:
         finally:
             await proc.wait()
         return response
+
+    @PromptServer.instance.routes.post("/h3_multishot_advance/video_frame")
+    async def _h3_video_frame(request):
+        # KursatAs 2026-08-23: export the exact paused source-video frame on
+        # the server so browser preview scaling never reduces PNG resolution.
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response(
+                {"ok": False, "error": "Invalid frame export request."},
+                status=400,
+            )
+        if not isinstance(payload, dict):
+            return web.json_response(
+                {"ok": False, "error": "Invalid frame export request."},
+                status=400,
+            )
+
+        path = _frame_source(payload)
+        ffmpeg = _resolve_ffmpeg()
+        if not path:
+            return web.json_response(
+                {"ok": False, "error": "The source video is no longer available."},
+                status=404,
+            )
+        if not ffmpeg:
+            return web.json_response(
+                {"ok": False, "error": "FFmpeg is unavailable."},
+                status=503,
+            )
+
+        try:
+            timestamp = float(payload.get("timestamp", 0.0))
+            frame_number = int(payload.get("frame_number", 1))
+        except (TypeError, ValueError):
+            timestamp = -1.0
+            frame_number = 0
+        if not math.isfinite(timestamp) or timestamp < 0.0 or frame_number < 1:
+            return web.json_response(
+                {"ok": False, "error": "Invalid frame time or frame number."},
+                status=400,
+            )
+
+        stem = os.path.splitext(os.path.basename(path))[0]
+        filename = "%s_frame_%06d.png" % (stem, frame_number)
+        target = os.path.join(os.path.dirname(path), filename)
+        temp_target = os.path.join(
+            os.path.dirname(path),
+            ".%s.%s.tmp.png" % (filename, uuid.uuid4().hex),
+        )
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            path,
+            "-ss",
+            "%.9f" % timestamp,
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-an",
+            "-y",
+            temp_target,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _stdout, stderr = await proc.communicate()
+        if proc.returncode != 0 or not os.path.isfile(temp_target):
+            try:
+                if os.path.exists(temp_target):
+                    os.remove(temp_target)
+            except OSError:
+                pass
+            detail = (stderr or b"").decode("utf-8", errors="replace").strip()
+            return web.json_response(
+                {
+                    "ok": False,
+                    "error": detail[-600:] or "FFmpeg could not export the frame.",
+                },
+                status=500,
+            )
+        try:
+            os.replace(temp_target, target)
+        except OSError as exc:
+            try:
+                os.remove(temp_target)
+            except OSError:
+                pass
+            return web.json_response(
+                {"ok": False, "error": "The frame could not be saved: %s" % exc},
+                status=500,
+            )
+        return web.json_response(
+            {"ok": True, "filename": filename, "path": target},
+        )
 except Exception:
     pass
 
@@ -606,9 +748,8 @@ def _build_command(
         meta_index = 1 + (1 if audio_path else 0)
         cmd += ["-map_metadata", str(meta_index), "-metadata", "creation_time=now"]
     if container == "MP4":
-        # ComfyUI's ISOBMFF drag-drop parser reads custom mdta keys from
-        # udta.meta.keys/ilst. use_metadata_tags is what makes FFmpeg emit
-        # prompt/workflow there instead of collapsing them into comment.
+                # KursatAs 2026-08-23: Emit custom mdta keys where ComfyUI's
+                # drag-drop parser expects prompt and workflow metadata.
         cmd += ["-movflags", "use_metadata_tags+faststart"]
     elif container == "MOV":
         cmd += ["-movflags", "use_metadata_tags"]
@@ -911,6 +1052,7 @@ class MultishotAdvanceVideoSavePlayer:
                 existing,
                 meta={
                     "source": "video_path",
+                    "fps": float(fps),
                     "preview_height": int(preview_height),
                     "autoplay": False,
                     "muted": True,

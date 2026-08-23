@@ -77,10 +77,8 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
         "audio_partial_copy": ReferenceRole.AUDIO_PARTIAL_COPY,
     }.get(str(reference_video_audio_role))
 
-    # operator-supplied refs go FIRST and never move: the bank grows from shot
-    # to shot, so anything appended after it would change <Picture n> /
-    # <Audio n> numbering mid-chain and break the prompt's bindings. Items and
-    # blocks stay in the same sequence.
+    # KursatAs 2026-08-23: Keep operator references first so rolling-bank growth
+    # cannot renumber prompt labels.
     for ref_index, (item, block) in enumerate(
             zip(ref_image_items, ref_image_blocks), 1):
         ref_items.append(item)
@@ -101,8 +99,7 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
             "voice_ref",
         )
 
-    # identity reference image(s): seed identity early, then let the bank carry
-    # it afterwards.
+    # KursatAs 2026-08-23: Seed identity once, then let the bank carry it.
     if start_image is not None and anchor_frames > 0:
         img = start_image[:1]
         ih, iw = int(img.shape[1]), int(img.shape[2])
@@ -121,12 +118,8 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
             "start_image",
         )
 
-    # KursatAs 2026-08-21: bank slots use core-compatible video_audio refs.
-    # KursatAs 2026-08-21: first_frame continuity bypasses the rolling bank;
-    # KursatAs 2026-08-21: explicit refs can still form one full-reference
-    # KursatAs 2026-08-21: registry with its concrete hand-off keyframe.
-    # KursatAs 2026-08-21: A user-supplied reference_video is prepended as a
-    # KursatAs 2026-08-21: (frames, audio) pair so it follows the proven path.
+    # KursatAs 2026-08-23: Use core-compatible video_audio bank slots; explicit
+    # reference video precedes the rolling bank, which first_frame bypasses.
     extra_clips = []
     if reference_video is not None and int(reference_video.shape[0]):
         rv_audio = reference_video_audio
@@ -214,8 +207,7 @@ def _load_interior_keyframe_patch():
                                            ensure_interior_keyframes)
             return _motion_context_status, ensure_interior_keyframes
         except ImportError:
-            # loose install: the module sits beside this file but is not
-            # importable by name.
+            # KursatAs 2026-08-23: Load the sibling module for loose installs.
             import importlib.util as _ilu
             import os as _os
             path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
@@ -303,10 +295,8 @@ def h3_build_shot_keyframes(mmh3, si, continuity, keyframe_images,
     keyframes = []
 
     if continuity == "flf_chain":
-        # TRUE FFLF: shot i runs between boundary image i and i+1.
-        # The join is ONE shared picture used as the end of one shot and the
-        # start of the next, so there is nothing to drift and nothing to
-        # colour-correct at the boundary.
+        # KursatAs 2026-08-23: Each FLF shot shares its boundary image with the
+        # neighboring shot, eliminating boundary drift.
         a = keyframe_images[si:si + 1]
         kf_a = mmh3._resize(a, width, height, "disabled")
         kf_vision.append(kf_a)
@@ -363,19 +353,8 @@ def h3_build_shot_keyframes(mmh3, si, continuity, keyframe_images,
         keyframes.append({"resolved_frame_index": 0, "image": kf_img})
     elif (continuity != "flf_chain" and last_tail is not None
           and continuity == "seamless_tail"):
-        # tail bracket: previous pixel frames -9/-5/-1 pinned at keyframe
-        # indices 0/4/8 (one per latent block on the 4x temporal grid). The
-        # join is over-determined: position, exposure and velocity are all
-        # specified by real frames.
-        #
-        # Indices 4 and 8 are INTERIOR anchors, which stock comfy rejects. Our
-        # layout patch generalises the math.
-        #
-        # KursatAs 2026-08-17: only an ACTIVE Motion-Context layout patch
-        # owns this site. A registered node alone should not block
-        # seamless_tail; a live MC layout patch should, since it only serves
-        # rows carrying its own marker and these raw keyframes would fall
-        # through to stock mid-render.
+        # KursatAs 2026-08-23: Bracket the previous -9/-5/-1 frames at 0/4/8;
+        # only an active foreign layout patch blocks these interior anchors.
         motion_context_status, ensure_interior_keyframes = (
             _load_interior_keyframe_patch())
         mc_status = motion_context_status()
@@ -418,7 +397,7 @@ def h3_build_shot_keyframes(mmh3, si, continuity, keyframe_images,
             keyframes.append({"resolved_frame_index": 0, "image": kf_img})
         else:
             for j in range(tail_k + 1):
-                pi = -(1 + 4 * (tail_k - j))      # -9, -5, -1
+                pi = -(1 + 4 * (tail_k - j))
                 src = last_tail[pi:pi + 1] if pi != -1 else last_tail[-1:]
                 kf_img = mmh3._resize(src, width, height, "disabled")
                 dbg_pins.append((4 * j, kf_img[0].detach().cpu().clone()))
@@ -427,18 +406,14 @@ def h3_build_shot_keyframes(mmh3, si, continuity, keyframe_images,
 
     if (last_tail is not None and continuity == "latent_handoff"
             and handoff_depth == "bootstrap"):
-        # bootstrap depth: the 2-row latent lock is a weak video anchor - back
-        # it with a frame-0 keyframe pin of the previous last frame (soft, but
-        # end_anchor and the bank carry the rest)
+        # KursatAs 2026-08-23: Reinforce a shallow bootstrap lock at frame zero.
         kf_img = mmh3._resize(last_tail[-1:], width, height, "disabled")
         keyframes.append({"resolved_frame_index": 0, "image": kf_img})
 
     if (end_anchor and continuity == "first_frame" and si > 0
             and house_frame is not None):
-        # fl2va reads first+last as "travel from A to B" and invents a camera
-        # move to fill the middle (render-verified: shot 2 pushed into an
-        # extreme close-up and back out). Hand it ONLY the first frame and let
-        # it continue.
+        # KursatAs 2026-08-23: Avoid a last-frame pin that makes FL2VA invent
+        # travel between two anchors.
         if si == 1:
             msg = ("end_anchor ignored in first_frame mode: a last-frame pin "
                    "makes fl2va plan a camera MOVE between the two frames. "
@@ -449,13 +424,8 @@ def h3_build_shot_keyframes(mmh3, si, continuity, keyframe_images,
           and not any(
               item.get("reference_role") == "concrete_last_frame"
               for item in keyframes)):
-        # return-to-house DOUBLE pin at the shot's tail: closes the compounding
-        # push-in creep so the next join inherits a tail the text agrees with.
-        # One pin at the last frame gets outvoted by committed motion
-        # (render-verified: a tail lean-in ran straight through it); a second
-        # pin half a second earlier makes the hold bracket-strength and reads
-        # as her settling for the beat. Rides through the same encode loop
-        # below, so join_anchor_noise applies too.
+        # KursatAs 2026-08-23: Two tail pins provide a stronger return-to-house
+        # bracket than a single final-frame anchor.
         kf_img = mmh3._resize(house_frame, width, height, "disabled")
         keyframes.append({"resolved_frame_index": frames_per_shot - 1,
                           "image": kf_img})

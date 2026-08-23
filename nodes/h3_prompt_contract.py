@@ -725,8 +725,7 @@ def _format_cut_time(value: float) -> str:
 
 def _canonical_shot_marker(number: int, timestamp: float | None) -> str:
     marker = f"[Shot {int(number)}]"
-    # The official H3 guide forbids a timestamp on Shot 1. Tolerant zero-time
-    # inputs are accepted, but the compiler never emits that redundant marker.
+    # KursatAs 2026-08-23: Accept a zero-time Shot 1 alias but omit it in output.
     if timestamp is not None and not (int(number) == 1 and timestamp == 0.0):
         marker += f" At {_format_cut_time(timestamp)},"
     return marker
@@ -807,10 +806,7 @@ def _shot_declarations_in_normalized(
         line_start = text.rfind("\n", 0, match.start("label")) + 1
         starts_line = not text[line_start:match.start("label")].strip()
         has_cut_time = _shot_timestamp(match) is not None
-        # KursatAs 2026-08-22: a timed marker is always a real cut; an
-        # untimed marker is a declaration only at a logical opening position.
-        # Later inline forms such as "across [Shot 1] and [Shot 2]" remain
-        # ordinary prose and cannot create phantom shots during validation.
+        # KursatAs 2026-08-23: Ignore untimed inline labels as camera cuts.
         if has_cut_time or starts_line or not declarations:
             declarations.append(match)
     return tuple(declarations)

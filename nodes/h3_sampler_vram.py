@@ -13,9 +13,8 @@ def _h3_model_device(model, model_management):
 def _h3_reclaim_device(model_management, device):
     """Unload finished models from one device without disturbing other GPUs."""
     before = model_management.get_free_memory(device)
-    # free_memory is device-scoped.  A deliberately unreachable target asks
-    # ComfyUI to detach every managed model on this device, including Dynamic
-    # VRAM arenas, while leaving a text encoder on another GPU resident.
+    # KursatAs 2026-08-23: An unreachable target clears this device's managed
+    # models and DynamicVRAM arenas without evicting models on other GPUs.
     model_management.free_memory(1e30, device)
     model_management.soft_empty_cache()
     after = model_management.get_free_memory(device)
@@ -23,12 +22,8 @@ def _h3_reclaim_device(model_management, device):
 
 
 def h3_evict_dit_before_text_encoder(si, model=None):
-    # Symmetric eviction: free the DiT before the encoder loads.
-    # Without this the previous shot's DiT is still resident when a 15.69 GB
-    # encoder is requested, and on a 24 GB card it cannot fit beside it -
-    # ComfyUI streams the encoder off disk and the reader eventually fails
-    # (hostbuf_file_reader_read). Costs nothing: the DiT is reloaded every shot
-    # regardless.
+    # KursatAs 2026-08-23: Evict the previous DiT before loading the large text
+    # encoder; the DiT is reloaded for every shot anyway.
     if si <= 0:
         return
     try:
@@ -45,9 +40,8 @@ def h3_evict_dit_before_text_encoder(si, model=None):
 
 def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
                                model_management):
-    # A remote TE should stay hot, but its absence from the DiT device also
-    # means nothing naturally evicts leftovers there before shot 1. Sweep only
-    # the DiT device once; unload_all_models() would also evict the remote TE.
+    # KursatAs 2026-08-23: Sweep only the DiT GPU when the text encoder is
+    # remote, preserving the encoder while clearing first-shot leftovers.
     te_dev = getattr(clip.patcher, "load_device", None)
     dit_dev = _h3_model_device(model, model_management)
     if (te_dev is not None and dit_dev is not None
@@ -73,13 +67,8 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
     except Exception:
         pass
 
-    # The VAEs are dead weight during sampling - encode already happened,
-    # decode has not. They were staying resident (5.5 GB between them) while
-    # the DiT loaded, and on shot 2+ the larger conditioning payload raises the
-    # activation reserve enough that the DiT then misses a FULL load by a few
-    # hundred MB. Measured: shot 1 full load at 18.5 s/it, shot 2 with 399 MB
-    # offloaded at 267 s/it - a 14x collapse for 2% of the weights, because
-    # every offloaded layer streams over PCIe every step.
+    # KursatAs 2026-08-23: VAEs are unnecessary between encode and decode;
+    # releasing them prevents small DiT offloads from causing PCIe stalls.
     vaes_freed = 0
     for vae in (video_vae, audio_vae):
         if getattr(vae, "patcher", None) is not None:
@@ -87,14 +76,8 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
 
     try:
         device = dit_dev
-        # Unload through model management, NOT module.to(). On the DynamicVRAM
-        # path (0.33+) weights live in a comfy_aimdo vbar arena; a bare
-        # .to(cpu) moves the module and leaves the arena's pages resident
-        # (~8 GB observed on a 24 GB card), after which free_memory reports
-        # "0 models unloaded" because nothing LOOKS loaded any more. Proper
-        # unload goes through the patcher and tears the arena down. The DiT is
-        # not loaded yet, and TE/VAEs are re-requested every shot anyway, so
-        # this costs nothing extra.
+        # KursatAs 2026-08-23: Use ComfyUI model management so DynamicVRAM
+        # arenas are released; module.to(cpu) can leave their pages resident.
         try:
             _h3_reclaim_device(model_management, device)
         except Exception as unload_err:
@@ -116,10 +99,8 @@ def h3_prepare_sampling_memory(si, clip, model, video_vae, audio_vae,
             except Exception:
                 pass
 
-        # Name whoever is still holding the card. This is the instrument that
-        # settles the "mystery 8 GB": if the vbar theory is right this prints
-        # nothing on 0.33.1 any more; if it is wrong, the culprit is named
-        # instead of guessed.
+        # KursatAs 2026-08-23: Report significant post-eviction residents for
+        # actionable VRAM diagnostics.
         try:
             import torch
             free_bytes, total_bytes = torch.cuda.mem_get_info(device)

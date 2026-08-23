@@ -11,7 +11,9 @@ PREFIX = "[Multishot-Advance]"
 CYAN = "\033[96m"
 RESET = "\033[0m"
 
-_LEGACY_PREFIX_RE = re.compile(r"^\s*(?:\x1b\[[0-9;]*m)*\[(?:H3|MiniMax-H3)[^\]]*\]\s*")
+# KursatAs 2026-08-23: Normalize legacy node tags to the shared cyan prefix.
+_LEGACY_PREFIX_RE = re.compile(
+    r"^\s*(?:\x1b\[[0-9;]*m)*\[(?:H3|MiniMax-H3|MultishotAdvance)[^\]]*\]\s*")
 _CURRENT_PREFIX_RE = re.compile(r"^\s*(?:\x1b\[[0-9;]*m)*\[Multishot-Advance\]\s*")
 _ORIGINAL_PRINT = None
 _ORIGINAL_RECORD_FACTORY = None
