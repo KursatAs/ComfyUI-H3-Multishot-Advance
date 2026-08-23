@@ -198,13 +198,17 @@ except Exception:
 
 try:
     from .h3_sampler_runtime import (
+        H3MotionContextPreflightError,
         h3_apply_context_pin,
         h3_patch_handoff_guider,
+        h3_preflight_context_pin,
     )
 except Exception:
     from h3_sampler_runtime import (
+        H3MotionContextPreflightError,
         h3_apply_context_pin,
         h3_patch_handoff_guider,
+        h3_preflight_context_pin,
     )
 
 try:
@@ -680,6 +684,18 @@ class MultishotAdvanceSampler:
                 except Exception as _e:
                     _cache.disable_due_to_error(_e)
 
+        # KursatAs 2026-08-23: Motion-Context installs its process-wide hooks
+        # lazily, but context_pin first consumes them only after clip 1 exists.
+        # Preflight after cache restore avoids both a delayed clip-2 failure and
+        # a false failure when every requested clip came from a valid cache.
+        try:
+            _motion_context_cls = h3_preflight_context_pin(
+                continuity, n, _cache_start)
+        except H3MotionContextPreflightError as _e:
+            raise _h3_fail(
+                str(_e), RuntimeError, "H3 Motion-Context preflight",
+                tag="MultishotAdvanceSampler") from _e
+
         for si, prompt in enumerate(shots[_cache_start:], start=_cache_start):
             shot_seed = (seed + si) if seed_per_shot else seed
             # KursatAs 2026-08-19: decide per-shot whether foreground
@@ -760,7 +776,8 @@ class MultishotAdvanceSampler:
                 two_pass_upscale, _tp_tr, _tp_lat_h1, _tp_lat_w1,
                 pin_frames, pin_renorm, state.pin_sig0,
                 chain_gain_control, state.pin_hf0, state.cg_ref,
-                state.cg_last_raw, pin_noise, shot_seed, audio_pin_frames)
+                state.cg_last_raw, pin_noise, shot_seed, audio_pin_frames,
+                motion_context_cls=_motion_context_cls)
 
             # Payload identity must be set before anything can ask the model
             # for memory_required(). Guider construction is normally lazy, but

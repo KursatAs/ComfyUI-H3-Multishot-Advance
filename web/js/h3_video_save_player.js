@@ -37,6 +37,9 @@ const FALLBACK_CHOICES = {
 };
 const SETTINGS_COLLAPSED_HEIGHT = 60;
 const SETTINGS_EXPANDED_HEIGHT = 434;
+const PLAYER_CHROME_HEIGHT = 142;
+const MIN_PLAYER_NODE_WIDTH = 520;
+const FALLBACK_FPS = 24;
 
 function ensureStyle() {
     let style = document.getElementById(STYLE_ID);
@@ -189,6 +192,99 @@ function ensureStyle() {
             object-fit: contain;
             background: #000;
             display: none;
+        }
+        .h3-vsp-player-controls {
+            width: 100%;
+            height: 62px;
+            min-height: 62px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 3px 5px;
+            border: 1px solid var(--h3-theme-border);
+            border-left: 3px solid var(--h3-theme-main);
+            border-radius: 0;
+            background: var(--h3-theme-surface-raised);
+        }
+        .h3-vsp-player-timeline,
+        .h3-vsp-player-transport {
+            width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
+            display: flex;
+            align-items: center;
+        }
+        .h3-vsp-player-timeline {
+            height: 22px;
+        }
+        .h3-vsp-player-transport {
+            height: 26px;
+            gap: 4px;
+        }
+        .h3-vsp-player-button {
+            height: 26px;
+            min-width: 26px;
+            box-sizing: border-box;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0 4px;
+            border: 1px solid var(--h3-theme-border);
+            border-radius: 0;
+            background: var(--h3-theme-input);
+            color: var(--h3-theme-text);
+            cursor: pointer;
+            font: inherit;
+            font-weight: 600;
+            line-height: 1;
+        }
+        .h3-vsp-player-button:hover:not(:disabled) {
+            border-color: var(--h3-theme-accent);
+            color: var(--h3-theme-accent);
+        }
+        .h3-vsp-player-button:disabled {
+            cursor: default;
+            opacity: 0.42;
+        }
+        .h3-vsp-player-seek {
+            width: 100%;
+            min-width: 0;
+            flex: 1 1 auto;
+            height: 18px;
+            margin: 0;
+            accent-color: var(--h3-theme-accent);
+            cursor: pointer;
+        }
+        .h3-vsp-player-seek:disabled {
+            cursor: default;
+            opacity: 0.42;
+        }
+        .h3-vsp-player-volume {
+            width: 60px;
+            min-width: 44px;
+            max-width: 60px;
+            height: 18px;
+            accent-color: var(--h3-theme-accent);
+            cursor: pointer;
+        }
+        .h3-vsp-player-volume:disabled {
+            cursor: default;
+            opacity: 0.42;
+        }
+        .h3-vsp-player-position {
+            min-width: 92px;
+            color: var(--h3-theme-text-muted);
+            text-align: right;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+        .h3-vsp-player-frame {
+            min-width: 58px;
+            color: var(--h3-theme-text-muted);
+            text-align: right;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
         }
         .h3-vsp-placeholder {
             position: absolute;
@@ -450,7 +546,24 @@ function previewHeight(node) {
 }
 
 function widgetHeight(node) {
-    return previewHeight(node) + 74;
+    return previewHeight(node) + PLAYER_CHROME_HEIGHT;
+}
+
+function isPlayerSize(value) {
+    return value != null
+        && typeof value === "object"
+        && Number.isFinite(Number(value[0]))
+        && Number.isFinite(Number(value[1]));
+}
+
+function clampPlayerNodeWidth(node, size = node?.size) {
+    if (!isPlayerSize(size)) return;
+    const width = Number(size[0]) || 0;
+    if (width >= MIN_PLAYER_NODE_WIDTH) return;
+    size[0] = MIN_PLAYER_NODE_WIDTH;
+    if (node?.size !== size && isPlayerSize(node?.size)) {
+        node.size[0] = MIN_PLAYER_NODE_WIDTH;
+    }
 }
 
 function forceNodeResize(node) {
@@ -460,8 +573,12 @@ function forceNodeResize(node) {
 
     if (typeof node?.setSize === "function" && typeof node?.computeSize === "function") {
         const computed = node.computeSize();
-        if (Array.isArray(computed)) {
-            const width = Math.max(Number(node.size?.[0]) || 0, Number(computed[0]) || 0);
+        if (isPlayerSize(computed)) {
+            const width = Math.max(
+                MIN_PLAYER_NODE_WIDTH,
+                Number(node.size?.[0]) || 0,
+                Number(computed[0]) || 0,
+            );
             const height = Math.max(targetHeight, Number(computed[1]) || targetHeight);
             node.setSize([width, height]);
         }
@@ -519,13 +636,164 @@ function describe(entry) {
     return `${entry.filename || "video"}${parts.length ? " — " + parts.join(", ") : ""}`;
 }
 
-function hardMute(video) {
+function prepareVideoAudio(video) {
     if (!video) return;
     video.autoplay = false;
     video.removeAttribute("autoplay");
     video.defaultMuted = true;
     video.muted = true;
     video.volume = 0;
+}
+
+// KursatAs 2026-08-23: keep transport, frame numbering, and server extraction
+// on one FPS source; browser duration supplies the fallback frame count.
+function playerFps(ui) {
+    const fps = Number(ui?.entry?.fps);
+    return Number.isFinite(fps) && fps > 0 ? fps : FALLBACK_FPS;
+}
+
+function playerDuration(ui) {
+    const browserDuration = Number(ui?.video?.duration);
+    if (Number.isFinite(browserDuration) && browserDuration > 0) return browserDuration;
+    const entryDuration = Number(ui?.entry?.duration);
+    return Number.isFinite(entryDuration) && entryDuration > 0 ? entryDuration : 0;
+}
+
+function playerFrameCount(ui) {
+    const declared = Number(ui?.entry?.frames);
+    if (Number.isFinite(declared) && declared > 0) return Math.max(1, Math.round(declared));
+    const duration = playerDuration(ui);
+    return duration > 0 ? Math.max(1, Math.ceil(duration * playerFps(ui))) : 0;
+}
+
+function currentFrameIndex(ui) {
+    const count = playerFrameCount(ui);
+    if (!count) return 0;
+    const time = Math.max(0, Number(ui?.video?.currentTime) || 0);
+    return Math.max(0, Math.min(count - 1, Math.floor(time * playerFps(ui) + 1e-6)));
+}
+
+function formatClock(seconds) {
+    const safe = Math.max(0, Number(seconds) || 0);
+    const minutes = Math.floor(safe / 60);
+    const remainder = safe - minutes * 60;
+    return `${minutes}:${remainder.toFixed(2).padStart(5, "0")}`;
+}
+
+function updatePlayerControls(node) {
+    const ui = node?._h3VspUI;
+    if (!ui?.controls || !ui.video) return;
+    const ready = Boolean(ui.entry && ui.video.readyState >= 1);
+    const count = ready ? playerFrameCount(ui) : 0;
+    const frame = ready ? currentFrameIndex(ui) : 0;
+    const duration = ready ? playerDuration(ui) : 0;
+    ui.playButton.textContent = ready && !ui.video.paused ? "Ⅱ" : "▶";
+    ui.playButton.title = ready && !ui.video.paused ? "Pause" : "Play";
+    const unmuted = ready && !ui.video.muted;
+    ui.muteButton.textContent = unmuted ? "🔊" : "🔇";
+    ui.muteButton.title = unmuted ? "Mute" : "Unmute";
+    ui.muteButton.setAttribute("aria-label", ui.muteButton.title);
+    ui.volume.value = String(ready ? ui.video.volume : 0);
+    ui.seek.value = String(frame);
+    ui.seek.max = String(Math.max(0, count - 1));
+    ui.position.textContent = `${formatClock(ui.video.currentTime)} / ${formatClock(duration)}`;
+    ui.frame.textContent = count ? `${frame + 1} / ${count}` : "0 / 0";
+    for (const button of ui.transportButtons) button.disabled = !ready;
+    ui.exportButton.disabled = !ready || Boolean(ui.exporting);
+    ui.seek.disabled = !ready || count <= 1;
+    ui.volume.disabled = !ready;
+}
+
+function seekToFrame(node, requestedFrame) {
+    const ui = node?._h3VspUI;
+    if (!ui?.video || ui.video.readyState < 1) return;
+    const count = playerFrameCount(ui);
+    if (!count) return;
+    const frame = Math.max(0, Math.min(count - 1, Math.round(Number(requestedFrame) || 0)));
+    try { ui.video.pause(); } catch {}
+    ui.video.currentTime = frame / playerFps(ui);
+    updatePlayerControls(node);
+}
+
+function makePlayerButton(label, title, action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "h3-vsp-player-button";
+    button.textContent = label;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.addEventListener("click", action);
+    return button;
+}
+
+function videoIsFullscreen(video) {
+    return document.fullscreenElement === video || document.webkitFullscreenElement === video;
+}
+
+function syncFullscreenControls(node) {
+    const ui = node?._h3VspUI;
+    if (!ui?.video) return;
+    const fullscreen = videoIsFullscreen(ui.video);
+    ui.video.controls = fullscreen;
+    if (ui.controls) ui.controls.style.visibility = fullscreen ? "hidden" : "visible";
+}
+
+async function enterPlayerFullscreen(node) {
+    const ui = node?._h3VspUI;
+    const video = ui?.video;
+    if (!video || video.readyState < 1) return;
+    video.controls = true;
+    try {
+        const request = video.requestFullscreen || video.webkitRequestFullscreen;
+        if (typeof request === "function") {
+            await request.call(video);
+            return;
+        }
+        if (typeof video.webkitEnterFullscreen === "function") {
+            video.webkitEnterFullscreen();
+            return;
+        }
+        throw new Error("Fullscreen playback is not supported by this browser.");
+    } catch (error) {
+        video.controls = false;
+        ui.info.textContent = `Fullscreen failed: ${error?.message || error}`;
+    }
+}
+
+async function exportCurrentFrame(node) {
+    const ui = node?._h3VspUI;
+    if (!ui?.entry || !ui.video || ui.video.readyState < 1) return;
+    try { ui.video.pause(); } catch {}
+    const frameIndex = currentFrameIndex(ui);
+    const frameNumber = frameIndex + 1;
+    const timestamp = frameIndex / playerFps(ui);
+    ui.exporting = true;
+    ui.exportButton.disabled = true;
+    ui.info.textContent = `Exporting frame ${frameNumber}...`;
+    try {
+        const response = await api.fetchApi("/h3_multishot_advance/video_frame", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                token: ui.entry.token || "",
+                filename: ui.entry.filename || "",
+                subfolder: ui.entry.subfolder || "",
+                type: ui.entry.type || "",
+                timestamp,
+                frame_number: frameNumber,
+            }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data?.ok) {
+            throw new Error(data?.error || `request failed (${response.status})`);
+        }
+        ui.info.textContent = `${describe(ui.entry)} — saved ${data.filename}`;
+    } catch (error) {
+        ui.info.textContent = `Frame export failed: ${error?.message || error}`;
+    } finally {
+        ui.exporting = false;
+        updatePlayerControls(node);
+    }
 }
 
 function applyHeight(node) {
@@ -548,7 +816,7 @@ function applyHeight(node) {
         widget.options.getMinHeight = () => widgetHeight(node);
         widget.options.getMaxHeight = () => widgetHeight(node);
         widget.computeSize = function (width) {
-            return [width, widgetHeight(node)];
+            return [Math.max(Number(width) || 0, MIN_PLAYER_NODE_WIDTH), widgetHeight(node)];
         };
     }
     // KursatAs 2026-08-20: mirror the ImagePathSelector fix: update
@@ -561,11 +829,12 @@ function applyEntry(node, entry) {
     const ui = node._h3VspUI;
     if (!ui?.video) return;
     applyHeight(node);
+    ui.entry = entry || null;
 
     const video = ui.video;
     try { video.pause(); } catch {}
-    hardMute(video);
-    video.controls = true;
+    prepareVideoAudio(video);
+    video.controls = false;
     video.loop = false;
     video.playsInline = true;
     video.preload = "metadata";
@@ -578,7 +847,8 @@ function applyEntry(node, entry) {
         ui.placeholder.textContent = "Run the workflow to save and preview the video here.";
         ui.placeholder.style.display = "flex";
         ui.info.textContent = "";
-    return;
+        updatePlayerControls(node);
+        return;
     }
 
     const src = viewUrl(entry);
@@ -587,7 +857,8 @@ function applyEntry(node, entry) {
     ui.info.textContent = describe(entry);
     video.src = src;
     video.load();
-    hardMute(video);
+    prepareVideoAudio(video);
+    updatePlayerControls(node);
 
     node.properties = node.properties || {};
     node.properties[PROP_LAST_ENTRY] = entry;
@@ -609,8 +880,8 @@ function install(node) {
     stage.className = "h3-vsp-stage";
     const video = document.createElement("video");
     video.className = "h3-vsp-video";
-    hardMute(video);
-    video.controls = true;
+    prepareVideoAudio(video);
+    video.controls = false;
     video.preload = "metadata";
     video.setAttribute("playsinline", "");
     const placeholder = document.createElement("div");
@@ -618,34 +889,161 @@ function install(node) {
     placeholder.textContent = "Run the workflow to save and preview the video here.";
     stage.append(video, placeholder);
 
+    // KursatAs 2026-08-23: normal node playback uses a persistent themed
+    // control strip below the frame; fullscreen hands control back to the
+    // browser so its familiar overlay can auto-hide over the video.
+    const controls = document.createElement("div");
+    controls.className = "h3-vsp-player-controls";
+    const firstButton = makePlayerButton("|◀", "First frame", () => seekToFrame(node, 0));
+    const previousButton = makePlayerButton("◀", "Previous frame", () => {
+        seekToFrame(node, currentFrameIndex(node._h3VspUI) - 1);
+    });
+    const togglePlayback = () => {
+        if (video.paused) video.play().catch(() => {});
+        else video.pause();
+    };
+    const playButton = makePlayerButton("▶", "Play", togglePlayback);
+    const nextButton = makePlayerButton("▶", "Next frame", () => {
+        seekToFrame(node, currentFrameIndex(node._h3VspUI) + 1);
+    });
+    const lastButton = makePlayerButton("▶|", "Last frame", () => {
+        seekToFrame(node, playerFrameCount(node._h3VspUI) - 1);
+    });
+    const seek = document.createElement("input");
+    seek.type = "range";
+    seek.className = "h3-vsp-player-seek";
+    seek.min = "0";
+    seek.max = "0";
+    seek.step = "1";
+    seek.value = "0";
+    seek.title = "Video position";
+    seek.setAttribute("aria-label", "Video position by frame");
+    seek.addEventListener("input", () => seekToFrame(node, Number(seek.value)));
+    const position = document.createElement("span");
+    position.className = "h3-vsp-player-position";
+    position.textContent = "0:00.00 / 0:00.00";
+    const frame = document.createElement("span");
+    frame.className = "h3-vsp-player-frame";
+    frame.textContent = "0 / 0";
+    const muteButton = makePlayerButton("🔇", "Unmute", () => {
+        video.muted = !video.muted;
+        updatePlayerControls(node);
+    });
+    const volume = document.createElement("input");
+    volume.type = "range";
+    volume.className = "h3-vsp-player-volume";
+    volume.min = "0";
+    volume.max = "1";
+    volume.step = "0.01";
+    volume.value = "0";
+    volume.title = "Volume";
+    volume.setAttribute("aria-label", "Volume");
+    volume.addEventListener("input", () => {
+        const value = Math.max(0, Math.min(1, Number(volume.value) || 0));
+        video.volume = value;
+        video.muted = value <= 0;
+        updatePlayerControls(node);
+    });
+    const exportButton = makePlayerButton("PNG", "Export current frame as PNG", () => {
+        exportCurrentFrame(node);
+    });
+    const fullscreenButton = makePlayerButton("⛶", "Fullscreen", () => {
+        enterPlayerFullscreen(node);
+    });
+    const timeline = document.createElement("div");
+    timeline.className = "h3-vsp-player-timeline";
+    timeline.append(seek);
+    const transport = document.createElement("div");
+    transport.className = "h3-vsp-player-transport";
+    transport.append(
+        firstButton,
+        previousButton,
+        playButton,
+        nextButton,
+        lastButton,
+        position,
+        frame,
+        muteButton,
+        volume,
+        exportButton,
+        fullscreenButton,
+    );
+    controls.append(timeline, transport);
+
     const info = document.createElement("div");
     info.className = "h3-vsp-info";
 
-    // KursatAs 2026-08-20: no extra controls under the player. Preview
-    // mute/volume is enforced in code; the visible UI is just video + status.
-    root.append(stage, info);
-    for (const el of [root, stage, video, info]) {
+    root.append(stage, controls, info);
+    for (const el of [root, stage, video, controls, info]) {
         el.addEventListener("pointerdown", (event) => event.stopPropagation());
         el.addEventListener("wheel", (event) => event.stopPropagation());
     }
+    // KursatAs 2026-08-23: restore direct click-to-play/pause on the normal
+    // video surface; fullscreen retains the browser's native click behavior.
+    video.addEventListener("click", () => {
+        if (!videoIsFullscreen(video)) togglePlayback();
+    });
 
     video.addEventListener("loadedmetadata", () => {
-        hardMute(video);
+        prepareVideoAudio(video);
         try { video.pause(); } catch {}
         video.style.display = "block";
         placeholder.style.display = "none";
+        video.controls = videoIsFullscreen(video);
+        updatePlayerControls(node);
     });
     video.addEventListener("play", () => {
         video.autoplay = false;
         video.removeAttribute("autoplay");
+        updatePlayerControls(node);
     });
+    for (const eventName of [
+        "pause", "ended", "timeupdate", "seeked", "durationchange", "volumechange",
+    ]) {
+        video.addEventListener(eventName, () => updatePlayerControls(node));
+    }
     video.addEventListener("error", () => {
         video.style.display = "none";
         placeholder.textContent = "Preview failed. The file may still be saved at the output path.";
         placeholder.style.display = "flex";
+        updatePlayerControls(node);
     });
 
-    node._h3VspUI = { root, stage, video, placeholder, info };
+    const fullscreenHandler = () => syncFullscreenControls(node);
+    document.addEventListener("fullscreenchange", fullscreenHandler);
+    document.addEventListener("webkitfullscreenchange", fullscreenHandler);
+    video.addEventListener("webkitbeginfullscreen", () => { video.controls = true; });
+    video.addEventListener("webkitendfullscreen", () => { video.controls = false; });
+
+    node._h3VspUI = {
+        root,
+        stage,
+        video,
+        placeholder,
+        controls,
+        seek,
+        position,
+        frame,
+        playButton,
+        muteButton,
+        volume,
+        exportButton,
+        fullscreenButton,
+        transportButtons: [
+            firstButton,
+            previousButton,
+            playButton,
+            nextButton,
+            lastButton,
+            muteButton,
+            exportButton,
+            fullscreenButton,
+        ],
+        info,
+        entry: null,
+        fullscreenHandler,
+    };
+    updatePlayerControls(node);
     const widget = node.addDOMWidget?.("h3_video_save_player", "preview", root, {
         serialize: false,
         hideOnZoom: false,
@@ -656,10 +1054,15 @@ function install(node) {
     if (widget) {
         widget.computedHeight = widgetHeight(node);
         widget.computeSize = function (width) {
-            return [width, widgetHeight(node)];
+            return [Math.max(Number(width) || 0, MIN_PLAYER_NODE_WIDTH), widgetHeight(node)];
         };
         node._h3VspWidget = widget;
     }
+    // KursatAs 2026-08-23: the transport and audio controls define the true
+    // horizontal floor; enforce it after DOM-widget creation as well as while
+    // the user drags the LiteGraph resize handle.
+    clampPlayerNodeWidth(node);
+    forceNodeResize(node);
 
     const hWidget = widgetByName(node, "preview_height");
     if (hWidget && !hWidget.__h3VspPatched) {
@@ -678,6 +1081,16 @@ app.registerExtension({
 
     beforeRegisterNodeDef(nodeType, nodeData) {
         if (!NODE_TYPES.has(nodeData?.name)) return;
+
+        const origComputeSize = nodeType.prototype.computeSize;
+        nodeType.prototype.computeSize = function () {
+            const size = origComputeSize?.apply(this, arguments) || [0, 0];
+            // KursatAs 2026-08-23: Classic LiteGraph clamps drag-resizing from
+            // node.computeSize(); expose the player's real horizontal floor
+            // there so its fixed transport controls can never be clipped.
+            if (isPlayerSize(size)) size[0] = Math.max(MIN_PLAYER_NODE_WIDTH, Number(size[0]) || 0);
+            return size;
+        };
 
         const origCreated = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
@@ -704,6 +1117,27 @@ app.registerExtension({
             const entry = entryFromMessage(message);
             if (entry) applyEntry(this, entry);
             return r;
+        };
+
+        const origResize = nodeType.prototype.onResize;
+        nodeType.prototype.onResize = function (size) {
+            clampPlayerNodeWidth(this, size);
+            const r = origResize?.apply(this, arguments);
+            clampPlayerNodeWidth(this, this.size);
+            this.setDirtyCanvas?.(true, true);
+            return r;
+        };
+
+        const origRemoved = nodeType.prototype.onRemoved;
+        nodeType.prototype.onRemoved = function () {
+            // KursatAs 2026-08-23: document-level fullscreen listeners must
+            // not survive after their owning LiteGraph node is removed.
+            const handler = this._h3VspUI?.fullscreenHandler;
+            if (handler) {
+                document.removeEventListener("fullscreenchange", handler);
+                document.removeEventListener("webkitfullscreenchange", handler);
+            }
+            return origRemoved?.apply(this, arguments);
         };
     },
 });
