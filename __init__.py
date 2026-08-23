@@ -12,8 +12,8 @@ from .nodes.h3_console import (h3_console_info, h3_console_warning,
 install_console_patch()
 from .nodes import h3_multishot_sampler as _core
 
-# KursatAs 2026-08-20: add the project-ready Multishot Advance Prompt Builder.
-__version__ = "1.2.0"
+# KursatAs 2026-08-23: keep the runtime version aligned with package metadata.
+__version__ = "1.2.1"
 VERSION = __version__
 WEB_DIRECTORY = "web/js"
 NODE_CLASS_MAPPINGS = {}
