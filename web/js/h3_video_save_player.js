@@ -5,6 +5,38 @@ import { H3_FLAT_THEME } from "./h3_flat_theme.js";
 const NODE_TYPES = new Set(["MultishotAdvanceVideoSavePlayer"]);
 const STYLE_ID = "h3-video-save-player-style";
 const PROP_LAST_ENTRY = "h3_video_save_player_last_entry";
+const PROP_ADVANCED_EXPANDED = "h3_video_save_player_advanced_expanded";
+const ADVANCED_WIDGET_NAMES = [
+    "container",
+    "video_codec",
+    "quality",
+    "preset",
+    "bit_depth",
+    "audio_mode",
+    "audio_codec",
+    "audio_bitrate",
+    "crop_to_audio",
+    "pingpong",
+    "dimension_policy",
+    "save_metadata",
+];
+const BOOLEAN_WIDGET_NAMES = new Set([
+    "crop_to_audio",
+    "pingpong",
+    "save_metadata",
+]);
+const FALLBACK_CHOICES = {
+    container: ["MP4", "MOV", "WebM", "MKV"],
+    video_codec: ["Auto", "H.264", "H.265 (HEVC)", "AV1", "VP9", "ProRes 422", "ProRes 422 HQ"],
+    preset: ["ultrafast", "veryfast", "faster", "fast", "medium", "slow"],
+    bit_depth: ["8-bit", "10-bit"],
+    audio_mode: ["include_if_connected", "no_audio"],
+    audio_codec: ["Auto", "AAC", "Opus", "MP3"],
+    audio_bitrate: ["64k", "96k", "128k", "160k", "192k", "256k", "320k"],
+    dimension_policy: ["pad_to_even", "crop_to_even", "error"],
+};
+const SETTINGS_COLLAPSED_HEIGHT = 60;
+const SETTINGS_EXPANDED_HEIGHT = 434;
 
 function ensureStyle() {
     let style = document.getElementById(STYLE_ID);
@@ -16,6 +48,7 @@ function ensureStyle() {
     // KursatAs 2026-08-22: align the player DOM with the package-wide flat
     // node identity; no gradients, shadows, or rounding.
     style.textContent = `
+        .h3-vsp-settings,
         .h3-vsp-root {
             --h3-theme-main: ${H3_FLAT_THEME.title};
             --h3-theme-accent: ${H3_FLAT_THEME.accent};
@@ -25,13 +58,114 @@ function ensureStyle() {
             --h3-theme-border: ${H3_FLAT_THEME.border};
             --h3-theme-text: ${H3_FLAT_THEME.text};
             --h3-theme-text-muted: ${H3_FLAT_THEME.textMuted};
+            color: var(--h3-theme-text);
+            font: 11px/1.35 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+        }
+        .h3-vsp-root {
             width: 100%;
             box-sizing: border-box;
             display: flex;
             flex-direction: column;
             gap: 6px;
+        }
+        .h3-vsp-settings {
+            width: 100%;
+            height: ${SETTINGS_COLLAPSED_HEIGHT}px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            overflow: hidden;
+        }
+        .h3-vsp-advanced-toggle {
+            width: 100%;
+            height: 28px;
+            min-height: 28px;
+            box-sizing: border-box;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 8px;
+            border: 1px solid var(--h3-theme-border);
+            border-left: 3px solid var(--h3-theme-main);
+            border-radius: 0;
+            background: var(--h3-theme-surface-raised);
             color: var(--h3-theme-text);
-            font: 11px/1.35 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+            cursor: pointer;
+            font: inherit;
+            font-weight: 600;
+        }
+        .h3-vsp-advanced-toggle:hover {
+            border-color: var(--h3-theme-accent);
+        }
+        .h3-vsp-advanced-body {
+            height: 368px;
+            min-height: 368px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 6px 0;
+            border-top: 1px solid var(--h3-theme-border);
+            border-bottom: 1px solid var(--h3-theme-border);
+            background: var(--h3-theme-body);
+        }
+        .h3-vsp-setting-row {
+            width: 100%;
+            height: 26px;
+            min-height: 26px;
+            box-sizing: border-box;
+            display: grid;
+            grid-template-columns: minmax(112px, 42%) minmax(0, 1fr);
+            align-items: center;
+            gap: 8px;
+            padding: 0 6px;
+        }
+        .h3-vsp-setting-row > span {
+            color: var(--h3-theme-text-muted);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .h3-vsp-setting-row input,
+        .h3-vsp-setting-row select {
+            width: 100%;
+            height: 22px;
+            min-width: 0;
+            box-sizing: border-box;
+            border: 1px solid var(--h3-theme-border);
+            border-radius: 0;
+            background: var(--h3-theme-input);
+            color: var(--h3-theme-text);
+            font: inherit;
+        }
+        .h3-vsp-setting-row input[type="checkbox"] {
+            width: 16px;
+            height: 16px;
+            justify-self: end;
+            accent-color: var(--h3-theme-accent);
+        }
+        .h3-vsp-range-control {
+            width: 100%;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 34px;
+            align-items: center;
+            gap: 6px;
+        }
+        .h3-vsp-setting-row .h3-vsp-range-control input[type="range"] {
+            height: 18px;
+            border: 0;
+            background: transparent;
+            accent-color: var(--h3-theme-accent);
+        }
+        .h3-vsp-range-value {
+            color: var(--h3-theme-text);
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
+        .h3-vsp-preview-height-row {
+            height: 26px;
+            min-height: 26px;
         }
         .h3-vsp-stage {
             position: relative;
@@ -102,6 +236,212 @@ function ensureStyle() {
 
 function widgetByName(node, name) {
     return node?.widgets?.find((w) => w?.name === name);
+}
+
+function advancedPanelHeight(node) {
+    return node?.properties?.[PROP_ADVANCED_EXPANDED]
+        ? SETTINGS_EXPANDED_HEIGHT
+        : SETTINGS_COLLAPSED_HEIGHT;
+}
+
+function widgetChoices(widget, fallback = []) {
+    let values = widget?.options?.values;
+    if (typeof values === "function") {
+        try { values = values(); } catch { values = null; }
+    }
+    return Array.isArray(values) && values.length ? values : fallback;
+}
+
+function setWidgetValue(node, widget, value) {
+    if (!widget) return;
+    widget.value = value;
+    widget.callback?.call(widget, value, app.canvas, node, [0, 0], null);
+    node?.setDirtyCanvas?.(true, true);
+    app.graph?.setDirtyCanvas?.(true, true);
+}
+
+function makeSettingsRow(node, name, widget) {
+    const row = document.createElement("label");
+    row.className = "h3-vsp-setting-row";
+    row.title = String(widget?.options?.tooltip || widget?.tooltip || "");
+
+    const label = document.createElement("span");
+    label.textContent = name;
+    row.appendChild(label);
+
+    let control;
+    let controlHost;
+    let valueOutput;
+    if (BOOLEAN_WIDGET_NAMES.has(name)) {
+        control = document.createElement("input");
+        control.type = "checkbox";
+        control.addEventListener("change", () => {
+            setWidgetValue(node, widget, Boolean(control.checked));
+        });
+    } else if (name === "preview_height") {
+        controlHost = document.createElement("div");
+        controlHost.className = "h3-vsp-range-control";
+        control = document.createElement("input");
+        control.type = "range";
+        control.min = "160";
+        control.max = "900";
+        control.step = "10";
+        valueOutput = document.createElement("output");
+        valueOutput.className = "h3-vsp-range-value";
+        const applyRange = () => {
+            const value = Math.max(160, Math.min(900, Number(control.value)));
+            valueOutput.textContent = String(value);
+            setWidgetValue(node, widget, value);
+            applyHeight(node);
+        };
+        control.addEventListener("input", applyRange);
+        control.addEventListener("change", applyRange);
+        controlHost.append(control, valueOutput);
+    } else if (name === "quality") {
+        control = document.createElement("input");
+        control.type = "number";
+        control.min = "0";
+        control.max = "51";
+        control.step = "1";
+        const applyNumber = () => {
+            const parsed = Number(control.value);
+            if (!Number.isFinite(parsed)) return;
+            const minimum = Number(control.min);
+            const maximum = Number(control.max);
+            const value = Math.max(minimum, Math.min(maximum, parsed));
+            control.value = String(value);
+            setWidgetValue(node, widget, value);
+        };
+        control.addEventListener("change", applyNumber);
+        control.addEventListener("input", applyNumber);
+    } else {
+        control = document.createElement("select");
+        for (const value of widgetChoices(widget, FALLBACK_CHOICES[name] || [])) {
+            const option = document.createElement("option");
+            option.value = String(value);
+            option.textContent = String(value);
+            control.appendChild(option);
+        }
+        control.addEventListener("change", () => {
+            setWidgetValue(node, widget, control.value);
+        });
+    }
+
+    row.appendChild(controlHost || control);
+    return { row, control, valueOutput, widget };
+}
+
+function syncSettingsControls(node) {
+    const ui = node?._h3VspSettingsUI;
+    if (!ui?.bindings) return;
+    for (const { control, valueOutput, widget } of ui.bindings.values()) {
+        if (control.type === "checkbox") control.checked = Boolean(widget?.value);
+        else control.value = String(widget?.value ?? "");
+        if (valueOutput) valueOutput.textContent = String(widget?.value ?? "");
+    }
+}
+
+function applyAdvancedPanelState(node, resize = true) {
+    const ui = node?._h3VspSettingsUI;
+    if (!ui?.root) return;
+    const expanded = Boolean(node?.properties?.[PROP_ADVANCED_EXPANDED]);
+    const height = advancedPanelHeight(node);
+    ui.root.style.height = `${height}px`;
+    ui.body.style.display = expanded ? "flex" : "none";
+    ui.toggle.setAttribute("aria-expanded", String(expanded));
+    ui.chevron.textContent = expanded ? "▼" : "▶";
+    if (node._h3VspSettingsWidget) {
+        node._h3VspSettingsWidget.computedHeight = height;
+    }
+    if (!resize) return;
+    forceNodeResize(node);
+    requestAnimationFrame(() => forceNodeResize(node));
+}
+
+function installAdvancedPanel(node) {
+    if (node?._h3VspSettingsUI?.root) {
+        syncSettingsControls(node);
+        applyAdvancedPanelState(node, false);
+        return;
+    }
+
+    const bindings = new Map();
+    const hiddenNames = [...ADVANCED_WIDGET_NAMES, "preview_height"];
+    for (const name of hiddenNames) {
+        const widget = widgetByName(node, name);
+        if (!widget) continue;
+        widget.hidden = true;
+        widget.advanced = false;
+        widget.options = widget.options || {};
+        widget.options.hidden = true;
+        widget.options.advanced = false;
+    }
+
+    const root = document.createElement("div");
+    root.className = "h3-vsp-settings";
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "h3-vsp-advanced-toggle";
+    toggle.setAttribute("aria-label", "Toggle advanced video encoding settings");
+    const title = document.createElement("span");
+    title.textContent = "Advanced";
+    const chevron = document.createElement("span");
+    toggle.append(title, chevron);
+
+    const body = document.createElement("div");
+    body.className = "h3-vsp-advanced-body";
+    for (const name of ADVANCED_WIDGET_NAMES) {
+        const widget = widgetByName(node, name);
+        if (!widget) continue;
+        const binding = makeSettingsRow(node, name, widget);
+        bindings.set(name, binding);
+        body.appendChild(binding.row);
+    }
+
+    const previewWidget = widgetByName(node, "preview_height");
+    const previewBinding = makeSettingsRow(node, "preview_height", previewWidget);
+    previewBinding.row.classList.add("h3-vsp-preview-height-row");
+    bindings.set("preview_height", previewBinding);
+
+    root.append(toggle, body, previewBinding.row);
+    for (const el of [root, body]) {
+        el.addEventListener("pointerdown", (event) => event.stopPropagation());
+        el.addEventListener("wheel", (event) => event.stopPropagation());
+    }
+    toggle.addEventListener("click", () => {
+        node.properties = node.properties || {};
+        node.properties[PROP_ADVANCED_EXPANDED] = !Boolean(
+            node.properties[PROP_ADVANCED_EXPANDED]
+        );
+        applyAdvancedPanelState(node);
+    });
+
+    // KursatAs 2026-08-23: keep backend widget order untouched for workflow
+    // compatibility while presenting the exact save_output -> Advanced ->
+    // preview_height layout in one collapse-aware DOM widget.
+    node._h3VspSettingsUI = { root, toggle, chevron, body, bindings };
+    const settingsWidget = node.addDOMWidget?.(
+        "h3_video_save_player_settings",
+        "settings",
+        root,
+        {
+            serialize: false,
+            hideOnZoom: false,
+            getHeight: () => advancedPanelHeight(node),
+            getMinHeight: () => advancedPanelHeight(node),
+            getMaxHeight: () => advancedPanelHeight(node),
+        }
+    );
+    if (settingsWidget) {
+        settingsWidget.computedHeight = advancedPanelHeight(node);
+        settingsWidget.computeSize = function (width) {
+            return [width, advancedPanelHeight(node)];
+        };
+        node._h3VspSettingsWidget = settingsWidget;
+    }
+    syncSettingsControls(node);
+    applyAdvancedPanelState(node, false);
 }
 
 function previewHeight(node) {
@@ -255,6 +595,7 @@ function applyEntry(node, entry) {
 
 function install(node) {
     ensureStyle();
+    installAdvancedPanel(node);
     if (node._h3VspUI?.root) {
         applyHeight(node);
         return;
