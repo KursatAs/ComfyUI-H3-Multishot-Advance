@@ -520,6 +520,17 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
                role_names(actual)),
         )
 
+    def builder_comparable_bindings(kind: ReferenceKind):
+        # KursatAs 2026-08-23: Rolling-bank video/audio bindings are created by
+        # the sampler after earlier clips exist. They remain authoritative
+        # runtime references, but are not external references the Builder could
+        # declare, so they must not create a false count/role mismatch warning.
+        return [
+            binding for binding in registry.bindings
+            if binding.kind == kind
+            and not str(binding.source_key).startswith("bank:")
+        ]
+
     contract_intent = str(
         builder_state.get("prompt_contract") or "auto").strip().casefold()
     if (contract_intent in ("base", "full_reference")
@@ -596,10 +607,7 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
         expected_picture_roles,
         picture_bindings,
     )
-    video_bindings = [
-        binding for binding in registry.bindings
-        if binding.kind == ReferenceKind.VIDEO
-    ]
+    video_bindings = builder_comparable_bindings(ReferenceKind.VIDEO)
     expected_video_role = {
         "appearance_reference": ReferenceRole.APPEARANCE_REFERENCE,
         "video_edit_source": ReferenceRole.VIDEO_EDIT_SOURCE,
@@ -627,10 +635,7 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
         str(builder_state.get("reference_video_audio_role") or ""),
         ReferenceRole.VOICE_TIMBRE_REFERENCE,
     )
-    audio_bindings = [
-        binding for binding in registry.bindings
-        if binding.kind == ReferenceKind.AUDIO
-    ]
+    audio_bindings = builder_comparable_bindings(ReferenceKind.AUDIO)
     expected_audio_roles = [expected_audio_role] * declared_audios
     warn_reference_mismatch(
         "audio",
