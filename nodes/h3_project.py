@@ -119,10 +119,28 @@ def _h3_project_parse_script(script):
     text = str(script or "").strip()
     if not text:
         return [""]
-    if text.startswith("{") or text.startswith("["):
-        data = _json.loads(text)
+    time_first_shot = bool(_re.match(
+        r'^\[\s*\d{1,2}:\d{2}(?:\.\d{1,3})?\s*[-\u2013\u2014]',
+        text,
+        _re.IGNORECASE,
+    ))
+    json_array = not time_first_shot and bool(_re.match(
+        r'^\[\s*(?:["{\[]|]|-?\d|true\b|false\b|null\b)',
+        text,
+        _re.IGNORECASE,
+    ))
+    data = None
+    # KursatAs 2026-08-24: Project's local fallback must distinguish H3
+    # `[Shot N]`/timeline headings from real JSON arrays just like the sampler.
+    if text.startswith("{") or json_array:
+        try:
+            data = _json.loads(text)
+        except _json.JSONDecodeError:
+            data = None
         if isinstance(data, dict):
-            return [str(x) for x in data.get("prompts", [])] or [text]
+            prompts = data.get("prompts")
+            if isinstance(prompts, list):
+                return [str(x) for x in prompts] or [text]
         if isinstance(data, list):
             return [str(x) for x in data] or [text]
     return [b.strip().replace('\\"', '"')

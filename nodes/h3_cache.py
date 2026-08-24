@@ -341,6 +341,103 @@ def _h3_cache_load_artifact(cache_dir, artifact, include_resume=True,
     return timeline, resume
 
 
+# KursatAs 2026-08-24: Preview callers may verify or load one immutable shot
+# artifact at a time without materializing the complete cached prefix.
+def h3_cache_v2_verify_preview_artifact(cache_dir, artifact):
+    return _h3_cache_verify_artifact(cache_dir, artifact)
+
+
+def h3_cache_v2_load_preview_artifact(cache_dir, artifact):
+    timeline, _resume = _h3_cache_load_artifact(
+        cache_dir, artifact, include_resume=False,
+        timeline_fields=("frames_parts", "audio_parts"))
+    if not isinstance(timeline, dict) or "frames_parts" not in timeline:
+        raise ValueError("cache-v2 preview artifact has no frames")
+    sample_rate = int((artifact or {}).get("sample_rate") or 0)
+    return (timeline["frames_parts"], timeline.get("audio_parts"),
+            sample_rate)
+
+
+def _h3_cache_tree_field_node(tree, field_name):
+    if str((tree or {}).get("type") or "") != "dict":
+        raise ValueError("cache timeline tree is not a mapping")
+    for pair in tree.get("items", []):
+        if not isinstance(pair, list) or len(pair) != 2:
+            continue
+        key_node, value_node = pair
+        if str((key_node or {}).get("type") or "") == "value" and \
+                key_node.get("value") == field_name:
+            return value_node
+    return None
+
+
+class _H3CacheV2PreviewArtifact:
+    def __init__(self, cache_dir, artifact):
+        from safetensors import safe_open
+
+        self.artifact = dict(artifact or {})
+        self.path = _h3_cache_verify_artifact(cache_dir, self.artifact)
+        timeline = (self.artifact.get("trees") or {}).get("timeline")
+        frame_node = _h3_cache_tree_field_node(timeline, "frames_parts")
+        if not isinstance(frame_node, dict) or \
+                str(frame_node.get("type") or "") != "tensor":
+            raise ValueError("cache-v2 preview frames are not sliceable")
+        audio_node = _h3_cache_tree_field_node(timeline, "audio_parts")
+        self.frame_key = str(frame_node.get("key") or "")
+        self.audio_key = (
+            str(audio_node.get("key") or "")
+            if isinstance(audio_node, dict) and
+            str(audio_node.get("type") or "") == "tensor"
+            else ""
+        )
+        self.context = safe_open(self.path, framework="pt", device="cpu")
+        self.handle = self.context.__enter__()
+        try:
+            available = set(self.handle.keys())
+            if self.frame_key not in available:
+                raise KeyError("cache-v2 preview frame tensor is missing")
+            self.frame_slice = self.handle.get_slice(self.frame_key)
+            self.shape = tuple(int(value) for value in
+                               self.frame_slice.get_shape())
+            expected = int(self.artifact.get("frame_count") or 0)
+            if len(self.shape) != 4 or self.shape[0] != expected:
+                raise ValueError("cache-v2 preview frame shape disagrees")
+            if self.audio_key and self.audio_key not in available:
+                raise KeyError("cache-v2 preview audio tensor is missing")
+        except Exception:
+            self.close()
+            raise
+
+    @property
+    def sample_rate(self):
+        return int(self.artifact.get("sample_rate") or 0)
+
+    def frame(self, index):
+        if self.handle is None:
+            raise RuntimeError("cache-v2 preview artifact is closed")
+        return self.frame_slice[int(index)]
+
+    def audio(self):
+        if self.handle is None or not self.audio_key or \
+                int(self.artifact.get("audio_samples") or 0) <= 0:
+            return None
+        return self.handle.get_tensor(self.audio_key)
+
+    def close(self):
+        context = self.context
+        self.context = None
+        self.handle = None
+        self.frame_slice = None
+        if context is not None:
+            context.__exit__(None, None, None)
+
+
+def h3_cache_v2_open_preview_artifact(cache_dir, artifact):
+    # KursatAs 2026-08-24: Keep Safetensors memory-mapped and materialize only
+    # the requested video frame plus the comparatively small shot audio tensor.
+    return _H3CacheV2PreviewArtifact(cache_dir, artifact)
+
+
 def h3_cache_v2_inventory(cache_dir):
     cache_dir = os.path.abspath(str(cache_dir or ""))
     manifest_path = os.path.join(cache_dir, _H3_CACHE_MANIFEST_NAME)
@@ -419,16 +516,11 @@ def h3_cache_v2_preview_parts(cache_dir, prefix_index=0,
             {"artifacts": inventory["artifacts"]}, shot_index)
         if artifact is None:
             raise ValueError("cache-v2 shot %d is unavailable" % shot_index)
-        timeline, _resume = _h3_cache_load_artifact(
-            inventory["cache_dir"], artifact, include_resume=False,
-            timeline_fields=("frames_parts", "audio_parts"))
-        if not isinstance(timeline, dict) or "frames_parts" not in timeline:
-            raise ValueError("cache-v2 shot %d has no preview frames"
-                             % shot_index)
-        frames_parts.append(timeline["frames_parts"])
-        if timeline.get("audio_parts") is not None:
-            audio_parts.append(timeline["audio_parts"])
-        artifact_sr = int(artifact.get("sample_rate") or 0)
+        frames, audio, artifact_sr = h3_cache_v2_load_preview_artifact(
+            inventory["cache_dir"], artifact)
+        frames_parts.append(frames)
+        if audio is not None:
+            audio_parts.append(audio)
         if artifact_sr > 0:
             if sample_rate is not None and sample_rate != artifact_sr:
                 raise ValueError("cache-v2 preview audio sample rates disagree")

@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """Sampler-specific shot-cache fingerprint construction."""
 
+import functools as _functools
+import hashlib as _hashlib
+import importlib as _importlib
+import os as _os
+
 try:
     from .h3_cache import _H3_SHOT_CACHE_VERSION, _h3_cache_fingerprint
 except Exception:
@@ -10,6 +15,176 @@ try:
     from .h3_prompt_contract import H3_PROMPT_CONTRACT_REVISION
 except ImportError:
     from h3_prompt_contract import H3_PROMPT_CONTRACT_REVISION
+
+
+# KursatAs 2026-08-24: Persistent projects intentionally ignore LoRA/model
+# patch payloads so later shots can change LoRA without invalidating the prefix.
+# Only execution settings that alter attention are normalized here.
+def _h3_attention_value(value, depth=0):
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return repr(value)
+    if depth >= 8:
+        return {"type": "%s.%s" % (
+            type(value).__module__, type(value).__qualname__)}
+    if isinstance(value, dict):
+        return {
+            str(key): _h3_attention_value(item, depth + 1)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_h3_attention_value(item, depth + 1) for item in value]
+    if isinstance(value, (set, frozenset)):
+        items = [_h3_attention_value(item, depth + 1) for item in value]
+        return sorted(items, key=lambda item: repr(item))
+    if callable(value):
+        return _h3_attention_callable(value, depth + 1)
+    return {"type": "%s.%s" % (
+        type(value).__module__, type(value).__qualname__)}
+
+
+def _h3_attention_callable(fn, depth=0):
+    if depth >= 8:
+        return {"kind": "callable", "type": "%s.%s" % (
+            type(fn).__module__, type(fn).__qualname__)}
+    if isinstance(fn, _functools.partial):
+        return {
+            "kind": "partial",
+            "function": _h3_attention_callable(fn.func, depth + 1),
+            "args": _h3_attention_value(fn.args, depth + 1),
+            "keywords": _h3_attention_value(fn.keywords or {}, depth + 1),
+        }
+
+    function = getattr(fn, "__func__", fn)
+    module_name = str(getattr(function, "__module__", "") or "")
+    qualname = str(getattr(
+        function, "__qualname__", getattr(function, "__name__", "")) or "")
+    result = {
+        "kind": "callable",
+        "module": module_name,
+        "name": qualname,
+    }
+    code = getattr(function, "__code__", None)
+    if code is not None:
+        result["code"] = _hashlib.sha256(code.co_code).hexdigest()[:20]
+        closure = getattr(function, "__closure__", None) or ()
+        values = {}
+        for name, cell in zip(code.co_freevars, closure):
+            try:
+                values[str(name)] = _h3_attention_value(
+                    cell.cell_contents, depth + 1)
+            except ValueError:
+                values[str(name)] = "<empty>"
+        if values:
+            result["closure"] = values
+
+        source = str(getattr(code, "co_filename", "") or "")
+        try:
+            stat = _os.stat(source)
+            result["source"] = {
+                "name": _os.path.basename(source),
+                "size": int(stat.st_size),
+                "mtime_ns": int(stat.st_mtime_ns),
+            }
+        except OSError:
+            pass
+    else:
+        state = getattr(fn, "__dict__", None)
+        if isinstance(state, dict) and state:
+            result["state"] = _h3_attention_value(state, depth + 1)
+        call = getattr(type(fn), "__call__", None)
+        call_code = getattr(call, "__code__", None)
+        if call_code is not None:
+            result["call_code"] = _hashlib.sha256(
+                call_code.co_code).hexdigest()[:20]
+        if not qualname and not state and call_code is None:
+            result["runtime_guard"] = id(fn)
+
+    container = getattr(fn, "container_function", None)
+    if callable(container) and container is not fn:
+        result["container"] = _h3_attention_callable(container, depth + 1)
+    return result
+
+
+def _h3_attention_patch_subset(value):
+    if not isinstance(value, dict):
+        return None
+    selected = {}
+    for key, item in value.items():
+        name = str(key).lower()
+        if "attn" in name or "attention" in name:
+            selected[str(key)] = _h3_attention_value(item)
+    return selected or None
+
+
+def _h3_attention_identity(model):
+    options = getattr(model, "model_options", None)
+    transformer = options.get("transformer_options", {}) \
+        if isinstance(options, dict) else {}
+    selected = {}
+    if isinstance(transformer, dict):
+        for key, value in transformer.items():
+            name = str(key).lower()
+            if (name.startswith("sol_") or "attn" in name
+                    or "attention" in name):
+                selected[str(key)] = _h3_attention_value(value)
+            elif name in ("patches", "patches_replace"):
+                subset = _h3_attention_patch_subset(value)
+                if subset:
+                    selected[str(key)] = subset
+
+    object_patches = {}
+    for key, value in (getattr(model, "object_patches", {}) or {}).items():
+        name = str(key).lower()
+        if "attn" in name or "attention" in name:
+            object_patches[str(key)] = _h3_attention_value(value)
+
+    global_attention = {}
+    try:
+        attention_module = _importlib.import_module(
+            "comfy.ldm.modules.attention")
+        for name in ("optimized_attention", "optimized_attention_masked"):
+            value = getattr(attention_module, name, None)
+            if callable(value):
+                global_attention[name] = _h3_attention_callable(value)
+    except Exception:
+        global_attention["runtime"] = "unavailable"
+
+    return {
+        "revision": 1,
+        "transformer": selected,
+        "object_patches": object_patches,
+        "global": global_attention,
+    }
+
+
+def _h3_checkpoint_identity(model):
+    base_model = getattr(model, "model", None)
+    name = str(getattr(base_model, "h3_checkpoint_name", "") or "")
+    path = str(getattr(base_model, "h3_checkpoint_path", "") or "")
+    if not path and name:
+        try:
+            import folder_paths
+            path = str(folder_paths.get_full_path(
+                "diffusion_models", name) or "")
+        except Exception:
+            path = ""
+
+    result = {"name": name}
+    if path:
+        normalized = _os.path.normcase(_os.path.abspath(path))
+        result["path"] = normalized
+        try:
+            stat = _os.stat(normalized)
+            result["size"] = int(stat.st_size)
+            result["mtime_ns"] = int(stat.st_mtime_ns)
+        except OSError:
+            result["missing"] = True
+    else:
+        result["runtime_guard"] = id(base_model if base_model is not None
+                                     else model)
+    return result
 
 
 def h3_build_sampler_cache_base(
@@ -81,8 +256,9 @@ def h3_build_sampler_cache_base(
         "audio_pin_frames": int(audio_pin_frames),
         "model": {
             "class": type(model).__name__,
-            "checkpoint": str(getattr(
-                getattr(model, "model", None), "h3_checkpoint_name", "") or ""),
+            "patch_policy": "lora_ignored_v1",
+            "checkpoint": _h3_checkpoint_identity(model),
+            "attention": _h3_attention_identity(model),
             **({} if project_mode else {"id": id(model)}),
         },
         "clip": {"class": type(clip).__name__,

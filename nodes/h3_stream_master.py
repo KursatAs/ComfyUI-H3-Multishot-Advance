@@ -16,7 +16,20 @@ def _kill_process(process):
         return
     try:
         if process.poll() is None:
+            process.terminate()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        process.wait(timeout=2.0)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        if process.poll() is None:
             process.kill()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        process.wait(timeout=5.0)
     except Exception:  # noqa: BLE001
         pass
 
@@ -150,14 +163,82 @@ class ShotStreamAssembler:
                "-i", "-",
                "-c:v", "libx264", "-qp", "0", "-preset", "veryfast",
                "-pix_fmt", "yuv444p", path]
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-        # KursatAs 2026-08-23: Chunk uint8 staging to limit host-memory peaks.
-        for i in range(0, t, 32):
-            chunk = (imgs[i:i + 32].clamp(0, 1) * 255).round().to(torch.uint8)
-            proc.stdin.write(chunk.numpy().tobytes())
-        proc.stdin.close()
-        if proc.wait() != 0:
-            raise RuntimeError("lossless temp write failed for %s" % path)
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE)
+        watchdog = _MasterAssemblyWatchdog()
+        watchdog.start(proc)
+        return_code = None
+        stderr = b""
+        failure = None
+        try:
+            # KursatAs 2026-08-24: A completed pipe write is real staging
+            # progress; tensor conversion alone must not conceal a stalled FFmpeg.
+            for i in range(0, t, 32):
+                chunk = (imgs[i:i + 32].clamp(0, 1) * 255).round().to(
+                    torch.uint8)
+                proc.stdin.write(chunk.numpy().tobytes())
+                watchdog.touch()
+            proc.stdin.close()
+            stderr = proc.stderr.read()
+            return_code = proc.wait()
+        # KursatAs 2026-08-24: User interrupts and pipe failures must reap the
+        # child process before control leaves the staging boundary.
+        except BaseException as exc:
+            failure = exc
+        finally:
+            if failure is not None or watchdog.timed_out:
+                watchdog.abort()
+            try:
+                proc.stdin.close()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                if not stderr:
+                    stderr = proc.stderr.read()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                proc.stderr.close()
+            except Exception:  # noqa: BLE001
+                pass
+            if proc.poll() is None:
+                _kill_process(proc)
+            watchdog.stop()
+
+        if watchdog.timed_out:
+            try:
+                if os.path.isfile(path):
+                    os.remove(path)
+            except OSError:
+                pass
+            raise RuntimeError(
+                "lossless shot staging stalled: no frame bytes moved for %.0f "
+                "seconds; FFmpeg was stopped (%s)"
+                % (watchdog.timeout, path)) from failure
+        if failure is not None:
+            try:
+                if os.path.isfile(path):
+                    os.remove(path)
+            except OSError:
+                pass
+            detail = stderr.decode("utf-8", "replace")[-4000:].strip()
+            if isinstance(failure, (BrokenPipeError, OSError)):
+                raise RuntimeError(
+                    "lossless shot staging pipe failed for %s%s"
+                    % (path, (": " + detail) if detail else "")) from failure
+            raise failure.with_traceback(failure.__traceback__)
+        if return_code != 0:
+            try:
+                if os.path.isfile(path):
+                    os.remove(path)
+            except OSError:
+                pass
+            detail = stderr.decode("utf-8", "replace")[-4000:].strip()
+            raise RuntimeError(
+                "lossless temp write failed for %s (exit code %s)%s"
+                % (path, return_code,
+                   (": " + detail) if detail else ""))
         self.luma.append(imgs.mean(dim=(1, 2, 3)).float())
         self.std.append(imgs.std(dim=(1, 2, 3)).float())
         self.shots.append({"path": path, "frames": int(t), "w": w, "h": h})

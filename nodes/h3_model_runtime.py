@@ -808,6 +808,22 @@ class _MultishotAdvanceModelLoaderSupport:
         # compatibility checks after ModelPatcher cloning.
         try:
             patcher.model.h3_checkpoint_name = str(model_name)
+            # KursatAs 2026-08-24: Cache validation uses inexpensive file
+            # metadata; no checkpoint content is read or hashed per render.
+            import folder_paths as _h3_folder_paths
+            import os as _h3_os
+            _checkpoint_path = _h3_folder_paths.get_full_path(
+                "diffusion_models", model_name)
+            if not _checkpoint_path:
+                for _folder in _h3_folder_paths.get_folder_paths(
+                        "diffusion_models"):
+                    _candidate = _h3_os.path.join(_folder, model_name)
+                    if _h3_os.path.isfile(_candidate):
+                        _checkpoint_path = _candidate
+                        break
+            patcher.model.h3_checkpoint_path = (
+                _h3_os.path.abspath(_checkpoint_path)
+                if _checkpoint_path else "")
         except Exception:
             pass
         _auto_remember_stock_estimator(patcher)
