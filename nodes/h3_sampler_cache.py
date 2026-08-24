@@ -195,7 +195,7 @@ def h3_build_sampler_cache_base(
         bank_ref_noise, end_anchor, join_fx, audio_lock, handoff_taper,
         handoff_depth, self_anchor_voice, reference_image_size,
         preview_first_shot, save_every_shot, output_scale,
-        upscale_model_name, master_normalize, pin_frames, pin_noise,
+        upscale_model_name, pin_frames, pin_noise,
         pin_renorm, reference_subjects, audio_pin_frames, model, clip,
         video_vae, audio_vae, start_image, keyframe_images, first_frame,
          last_frame, reference_images, guide_audio, voice_ref, reference_video,
@@ -244,11 +244,12 @@ def h3_build_sampler_cache_base(
         "handoff_depth": str(handoff_depth),
         "self_anchor_voice": bool(self_anchor_voice),
         "reference_image_size": str(reference_image_size),
+        # KursatAs 2026-08-24: Master normalization is reversible final
+        # assembly; cached frames stay pre-normalized across setting changes.
         "preview_first_shot": bool(preview_first_shot),
         "save_every_shot": bool(save_every_shot),
         "output_scale": float(output_scale),
         "upscale_model_name": str(upscale_model_name),
-        "master_normalize": str(master_normalize),
         "pin_frames": str(pin_frames),
         "pin_noise": float(pin_noise),
         "pin_renorm": bool(pin_renorm),

@@ -598,7 +598,6 @@ class MultishotAdvanceSampler:
                         save_every_shot=save_every_shot,
                         output_scale=output_scale,
                         upscale_model_name=upscale_model_name,
-                        master_normalize=master_normalize,
                         pin_frames=pin_frames, pin_noise=pin_noise,
                         pin_renorm=pin_renorm,
                         reference_subjects=reference_subjects,

@@ -97,6 +97,7 @@ _AUDIO_BITRATES = ["64k", "96k", "128k", "160k", "192k", "256k", "320k"]
 _DIMENSION_POLICIES = ["pad_to_even", "crop_to_even", "error"]
 _SOURCE_MODES = ["auto", "encode_images", "use_video_path"]
 _PRESETS = ["ultrafast", "veryfast", "faster", "fast", "medium", "slow"]
+_ENCODE_LOAD_MODES = ["normal", "gentle"]
 
 _EXT = {"MP4": "mp4", "MOV": "mov", "WebM": "webm", "MKV": "mkv"}
 _MIME = {
@@ -948,17 +949,46 @@ def _frame_bytes(frame, out_w, out_h):
     return arr.tobytes()
 
 
-def _pipe_frames(command, images, indices, out_w, out_h):
+def _encode_load_mode(value):
+    value = str(value or "normal").strip().lower()
+    return value if value in _ENCODE_LOAD_MODES else "normal"
+
+
+def _gentle_process_launch(command):
+    command = list(command)
+    popen_options = {}
+    if os.name == "nt":
+        below_normal = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+        if below_normal:
+            popen_options["creationflags"] = below_normal
+            return command, popen_options
+    elif os.name == "posix":
+        nice = shutil.which("nice")
+        if nice:
+            # KursatAs 2026-08-24: Use the POSIX launcher instead of preexec_fn;
+            # ComfyUI is threaded and preexec callbacks are unsafe before exec.
+            return [nice, "-n", "10", *command], popen_options
+
+    return command, popen_options
+
+
+def _pipe_frames(command, images, indices, out_w, out_h, encode_load):
     import torch
 
     # KursatAs 2026-08-20: stream frames one by one to ffmpeg. Do not copy
     # the whole H3 master video to float32 CPU RAM at once.
-    proc = subprocess.Popen(
-        command,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-    )
+    command = list(command)
+    popen_options = {
+        "stdin": subprocess.PIPE,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.PIPE,
+    }
+    if _encode_load_mode(encode_load) == "gentle":
+        # KursatAs 2026-08-24: Gentle mode changes only process scheduling;
+        # codec quality, pixel format, audio settings and metadata stay intact.
+        command, priority_options = _gentle_process_launch(command)
+        popen_options.update(priority_options)
+    proc = subprocess.Popen(command, **popen_options)
     stderr = b""
     try:
         for idx in indices:
@@ -1015,6 +1045,7 @@ def _build_command(
     crop_to_audio,
     metadata_path,
     encoder,
+    encode_load,
 ):
     # KursatAs 2026-08-20: keep the ffmpeg command list-based. No shell
     # invocation, so filename/user tokens cannot become shell syntax.
@@ -1044,6 +1075,8 @@ def _build_command(
     if audio_path:
         cmd += ["-map", "1:a:0"]
     cmd += _encoder_args(encoder, codec, quality, preset, pix_fmt, container)
+    if _encode_load_mode(encode_load) == "gentle":
+        cmd += ["-threads:v", "4"]
 
     if audio_path:
         cmd += ["-c:a", _selected_audio_encoder(container, audio_codec), "-b:a", str(audio_bitrate)]
@@ -1081,6 +1114,7 @@ def _encode_video(
     extra_pnginfo,
     dimension_policy,
     pingpong,
+    encode_load,
 ):
     ffmpeg = _resolve_ffmpeg()
     if not ffmpeg:
@@ -1089,6 +1123,11 @@ def _encode_video(
     frame_count, in_w, in_h, out_w, out_h, _channels = _shape_and_dims(images, dimension_policy)
     indices = _frame_indices(frame_count, pingpong)
     selected_codec = _selected_codec(container, codec)
+    encode_load = _encode_load_mode(encode_load)
+    if encode_load == "gentle":
+        print("[Multishot-Advance] video encode load: gentle "
+              "(4 video threads; reduced process priority where supported).",
+              flush=True)
     audio_path = None
     metadata_path = None
     try:
@@ -1149,9 +1188,11 @@ def _encode_video(
                     crop_to_audio,
                     active_metadata,
                     encoder,
+                    encode_load,
                 )
                 try:
-                    _pipe_frames(command, images, indices, out_w, out_h)
+                    _pipe_frames(
+                        command, images, indices, out_w, out_h, encode_load)
                     selected_encoder = encoder
                     break
                 except Exception as exc:
@@ -1326,6 +1367,17 @@ class MultishotAdvanceVideoSavePlayer:
                     ),
                 }),
                 "preview_height": ("INT", {"default": 320, "min": 160, "max": 900, "step": 10}),
+                # KursatAs 2026-08-24: Append after preview_height to preserve
+                # positional widget values in workflows saved by older builds.
+                "encode_load": (_ENCODE_LOAD_MODES, {
+                    "default": "normal",
+                    "tooltip": (
+                        "normal keeps current encoding behavior; gentle requests "
+                        "4 FFmpeg video threads and reduced process priority "
+                        "(Below Normal on Windows, nice +10 on Linux/macOS) "
+                        "without changing codec quality settings."
+                    ),
+                }),
             },
             "optional": {
                 "images": ("IMAGE", {"tooltip": "Connect H3 master_frames here."}),
@@ -1368,6 +1420,7 @@ class MultishotAdvanceVideoSavePlayer:
         dimension_policy,
         save_metadata,
         preview_height,
+        encode_load="normal",
         images=None,
         audio=None,
         video_path="",
@@ -1480,6 +1533,7 @@ class MultishotAdvanceVideoSavePlayer:
             extra_pnginfo,
             dimension_policy,
             pingpong,
+            encode_load,
         )
         entry = _entry_for_path(
             target,
@@ -1493,6 +1547,7 @@ class MultishotAdvanceVideoSavePlayer:
                 "bit_depth": bit_depth,
                 "audio_codec": audio_codec,
                 "audio_bitrate": audio_bitrate,
+                "encode_load": _encode_load_mode(encode_load),
                 "preview_height": int(preview_height),
                 "autoplay": False,
                 "muted": True,

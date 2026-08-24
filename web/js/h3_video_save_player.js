@@ -33,6 +33,7 @@ const ADVANCED_WIDGET_NAMES = [
     "pingpong",
     "dimension_policy",
     "save_metadata",
+    "encode_load",
 ];
 const BOOLEAN_WIDGET_NAMES = new Set([
     "crop_to_audio",
@@ -48,9 +49,10 @@ const FALLBACK_CHOICES = {
     audio_codec: ["Auto", "AAC", "Opus", "MP3"],
     audio_bitrate: ["64k", "96k", "128k", "160k", "192k", "256k", "320k"],
     dimension_policy: ["pad_to_even", "crop_to_even", "error"],
+    encode_load: ["normal", "gentle"],
 };
 const SETTINGS_COLLAPSED_HEIGHT = 60;
-const SETTINGS_EXPANDED_HEIGHT = 434;
+const SETTINGS_EXPANDED_HEIGHT = 464;
 const PLAYER_CHROME_HEIGHT = 142;
 const MIN_PLAYER_NODE_WIDTH = 520;
 const FALLBACK_FPS = 24;
@@ -115,8 +117,8 @@ function ensureStyle() {
             border-color: var(--h3-theme-accent);
         }
         .h3-vsp-advanced-body {
-            height: 368px;
-            min-height: 368px;
+            height: 398px;
+            min-height: 398px;
             box-sizing: border-box;
             display: flex;
             flex-direction: column;
