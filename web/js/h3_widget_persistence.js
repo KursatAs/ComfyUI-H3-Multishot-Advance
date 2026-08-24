@@ -152,6 +152,18 @@ const PROMPT_BUILDER_TEXT_FIELD_ORDER = [
     "music_prompt",
     "shot_script",
 ];
+// KursatAs 2026-08-24: Keep serialized keys stable while presenting only
+// official MiniMax H3 section names in the prompt editor.
+const PROMPT_BUILDER_TEXT_FIELD_LABELS = Object.freeze({
+    subject_description: "subject_definitions — <Subject 1>",
+    retention_focus: "retention_analysis — <Subject 1>",
+    secondary_subjects: "subject_definitions — additional <Subject N>",
+    global_prompt: "integrated_multimodal_description / detailed_description — context",
+    style_prompt: "integrated_multimodal_description / detailed_description — style",
+    soundscape_prompt: "overall_soundscape",
+    music_prompt: "non_diegetic_music",
+    shot_script: "integrated_multimodal_description / detailed_description — shots",
+});
 const PROMPT_BUILDER_TEXT_LAYOUT = {
     subject_description: { minRows: 3 },
     shot_script: { minRows: 5 },
@@ -1364,7 +1376,7 @@ function createPromptBuilderPanelTextarea(node, fieldName) {
 
     const label = document.createElement("label");
     label.className = "h3-prompt-builder-panel-label";
-    label.textContent = fieldName;
+    label.textContent = PROMPT_BUILDER_TEXT_FIELD_LABELS[fieldName] || fieldName;
 
     const textarea = document.createElement("textarea");
     textarea.className = "h3-prompt-builder-panel-textarea";
@@ -1883,15 +1895,15 @@ function installPromptBuilderTextPanel(node) {
     root.append(presetSection.section);
 
     const identitySection = createPromptBuilderFlatSection(
-        3, "IDENTITY", "REFERENCE IDENTITY CONTRACT", "identity");
+        3, "SUBJECT DEFINITIONS", "RETENTION ANALYSIS", "identity");
     identitySection.body.classList.add("fields");
 
     const sceneSection = createPromptBuilderFlatSection(
-        4, "SCENE", "GLOBAL / STYLE / SOUND", "scene");
+        4, "DESCRIPTION + AUDIO", "OFFICIAL H3 OUTPUT SECTIONS", "scene");
     sceneSection.body.classList.add("fields");
 
     const shotSection = createPromptBuilderFlatSection(
-        5, "SHOT SCRIPT", "CUTS STAY INSIDE THIS CLIP", "shot-script");
+        5, "TARGET DESCRIPTION", "INTEGRATED / DETAILED DESCRIPTION", "shot-script");
     shotSection.body.classList.add("fields");
 
     node.__h3PromptBuilderTextareas = new Map();

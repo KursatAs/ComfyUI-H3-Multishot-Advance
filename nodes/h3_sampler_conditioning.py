@@ -36,6 +36,18 @@ except Exception:
             return False
 
 
+_H3_VISIBLE_TIMELINE_WARNINGS = frozenset((
+    "invalid_shot_range",
+    "overlapping_shot_ranges",
+    "shot_range_end_out_of_range",
+    "normalized_shot_timeline_syntax",
+    "shot_1_timestamp",
+    "missing_cut_timestamp",
+    "nonincreasing_cut_time",
+    "cut_time_out_of_range",
+))
+
+
 def _h3_encode_keyframes(mmh3, video_vae, keyframes, target_width,
                          target_height, join_anchor_noise, shot_seed):
     """Encode a keyframe list onto a target grid, in place."""
@@ -136,7 +148,8 @@ def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
     visible_warnings = tuple(
         warning for warning in effective.warnings
         if ("runtime_autocorrected" in warning.code
-            or warning.code.endswith("_runtime_ignored"))
+            or warning.code.endswith("_runtime_ignored")
+            or warning.code in _H3_VISIBLE_TIMELINE_WARNINGS)
     ) + tuple(builder_warnings)
     for warning in visible_warnings:
         _h3_warning(
