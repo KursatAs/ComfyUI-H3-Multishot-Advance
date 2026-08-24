@@ -16,6 +16,17 @@ except Exception:
         def _h3_warning(*_args, **_kwargs):
             return False
 
+try:
+    from .h3_routes import (
+        h3_register_route_group as _h3_register_route_group,
+        h3_route_warning_once as _h3_route_warning_once,
+    )
+except ImportError:
+    from h3_routes import (
+        h3_register_route_group as _h3_register_route_group,
+        h3_route_warning_once as _h3_route_warning_once,
+    )
+
 
 _MULTISHOT_ADVANCE_PROJECT_VERSION = 2
 _MULTISHOT_ADVANCE_PROJECT_TYPE = "MULTISHOT_ADVANCE_PROJECT"
@@ -876,7 +887,22 @@ class MultishotAdvanceProject:
                         requested_shot_count > 0)
                 loaded_script_from_manifest = True
 
+        parsed_shots = _h3_project_parse_script(input_script)
+        count_truncated = bool(
+            requested_shot_count
+            and len(parsed_shots) > requested_shot_count)
         shots = _h3_project_prepare_shots(input_script, requested_shot_count)
+        if count_truncated:
+            msg = (
+                "Project '%s' received %d non-empty clip blocks while "
+                "shot_count is %d. Only the first %d clips will render; the "
+                "remaining prompt blocks stay in project source state."
+                % (project_name, len(parsed_shots), requested_shot_count,
+                   len(shots)))
+            print("[Multishot-Advance] WARNING: " + msg, flush=True)
+            _h3_warning(
+                msg, title="H3 Project shot count limit",
+                tag="H3Project:shot-count-limit")
         # KursatAs 2026-08-19: apply shot override before hashes are
         # computed. Otherwise a separate editor node could change the script
         # after Project has already decided which prefix cache is safe.
@@ -988,6 +1014,10 @@ class MultishotAdvanceProject:
             "shot_count source: %s"
             % ("loaded from project.json" if loaded_shot_count_from_manifest
                else "input/default"))
+        if count_truncated:
+            report_lines.append(
+                "shot_count: limited rendering to the first %d of %d clips"
+                % (effective_shot_count, len(parsed_shots)))
         if override_report:
             report_lines.append("shot override: " + override_report)
 
@@ -1107,9 +1137,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
 
 try:
     from aiohttp import web as _h3_web
-    from server import PromptServer as _H3PromptServer
 
-    @_H3PromptServer.instance.routes.get("/h3_multishot_advance/project")
     async def _h3_project_manifest_api(request):
         name = str(request.query.get("name") or "").strip()
         if not name:
@@ -1160,5 +1188,12 @@ try:
                                                   manifest.get("shot_count", 0)),
             "prompt_builder": builder,
         })
-except Exception:
-    pass
+
+    # KursatAs 2026-08-24: Preflight route ownership before ComfyUI binds the
+    # shared table; a duplicate import must not become a late server crash.
+    _h3_register_route_group("Project", [
+        ("GET", "/h3_multishot_advance/project",
+         _h3_project_manifest_api),
+    ])
+except Exception as _h3_project_route_error:
+    _h3_route_warning_once("Project", _h3_project_route_error)

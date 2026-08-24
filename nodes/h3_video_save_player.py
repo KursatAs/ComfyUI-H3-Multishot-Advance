@@ -27,6 +27,17 @@ except Exception:
         def _h3_warning(*_args, **_kwargs):
             return False
 
+try:
+    from .h3_routes import (
+        h3_register_route_group as _h3_register_route_group,
+        h3_route_warning_once as _h3_route_warning_once,
+    )
+except ImportError:
+    from h3_routes import (
+        h3_register_route_group as _h3_register_route_group,
+        h3_route_warning_once as _h3_route_warning_once,
+    )
+
 # KursatAs 2026-08-24: Browser access to external videos stays process-local,
 # idle-bounded and LRU-capped; user-selected folders remain unrestricted.
 _VIDEO_TOKENS = OrderedDict()
@@ -425,11 +436,9 @@ def _frame_source(payload):
 
 try:
     from aiohttp import web
-    from server import PromptServer
 
     # KursatAs 2026-08-20: /view cannot serve arbitrary external
     # master_path files. This route serves only registered token paths.
-    @PromptServer.instance.routes.get("/h3_multishot_advance/video_file")
     async def _h3_video_file(request):
         path = _token_path(request.rel_url.query.get("token", ""))
         if not path:
@@ -439,7 +448,6 @@ try:
 
     # KursatAs 2026-08-20: unsupported preview codecs are streamed as
     # fragmented H.264 MP4 for browser compatibility without creating sidecars.
-    @PromptServer.instance.routes.get("/h3_multishot_advance/video_preview")
     async def _h3_video_preview(request):
         # KursatAs 2026-08-24: A persisted ComfyUI-rooted entry may rebuild its
         # preview after restart; external files still require a fresh token.
@@ -499,7 +507,6 @@ try:
             await proc.wait()
         return response
 
-    @PromptServer.instance.routes.post("/h3_multishot_advance/video_frame")
     async def _h3_video_frame(request):
         # KursatAs 2026-08-23: export the exact paused source-video frame on
         # the server so browser preview scaling never reduces PNG resolution.
@@ -596,8 +603,16 @@ try:
         return web.json_response(
             {"ok": True, "filename": filename, "path": target},
         )
-except Exception:
-    pass
+
+    # KursatAs 2026-08-24: Keep player routes optional, but verify ownership
+    # before ComfyUI binds them so a duplicate cannot break server startup.
+    _h3_register_route_group("Video Save/Player", [
+        ("GET", "/h3_multishot_advance/video_file", _h3_video_file),
+        ("GET", "/h3_multishot_advance/video_preview", _h3_video_preview),
+        ("POST", "/h3_multishot_advance/video_frame", _h3_video_frame),
+    ])
+except Exception as _h3_video_route_error:
+    _h3_route_warning_once("Video Save/Player", _h3_video_route_error)
 
 
 def _date_format(fmt):

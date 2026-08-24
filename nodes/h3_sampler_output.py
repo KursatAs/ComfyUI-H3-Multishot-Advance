@@ -60,10 +60,8 @@ def _h3_finalize_streaming_output(stream_assembler, master_normalize,
                                   cp_trim, api_prompt, api_pnginfo):
     import os
     import torch
-    import folder_paths as folder_paths_module
 
-    output_dir = os.path.join(folder_paths_module.get_output_directory(),
-                              "video", "H3CHAIN_STREAM")
+    output_dir = os.path.abspath(stream_assembler.output_dir)
     os.makedirs(output_dir, exist_ok=True)
     index = 1
     while os.path.exists(os.path.join(output_dir, "master_%05d.mp4" % index)):

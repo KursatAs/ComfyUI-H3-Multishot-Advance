@@ -266,7 +266,7 @@ class MultishotAdvanceCartridgeLoader:
         if not os.path.isfile(pack):
             raise H3CartridgeError(f"cartridge not found: {pack}")
         cache_root = os.path.join(folder_paths.get_input_directory(),
-                                  "riftcast", "_cache", "h3")
+                                  "riftcast", "_cache", "multishot_advance")
         c = extract_for_h3(pack, cache_root)
 
         images = [self._load_image(p) for p in c["refs"][:max_refs]]

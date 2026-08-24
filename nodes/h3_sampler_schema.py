@@ -345,10 +345,10 @@ def h3_memory_sampler_input_types():
         "preview_first_shot": ("BOOLEAN", {
             "default": True, "label_on": "save shot 1 early",
             "label_off": "off",
-            "tooltip": "Write shot 1 to output/video/H3_FIRSTSHOT/ the "
-                       "MOMENT it finishes decoding - minutes before the "
-                       "full chain completes - so a bad take can be "
-                       "cancelled early. The full path is printed to the "
+            "tooltip": "Write shot 1 to a project-named FIRSTSHOT folder the "
+                       "MOMENT it finishes decoding - minutes before the full "
+                       "chain completes - so a bad take can be cancelled "
+                       "early. The full path is printed to the "
                        "console."}),
         "output_scale": ("FLOAT", {
             "default": 1.0, "min": 1.0, "max": 4.0, "step": 0.05,
@@ -380,10 +380,9 @@ def h3_memory_sampler_input_types():
         "save_every_shot": ("BOOLEAN", {
             "default": True, "label_on": "write each shot as it decodes",
             "label_off": "off",
-            # KursatAs 2026-08-19: keep the UI text aligned with the
-            # renamed Multishot Advance per-shot output folder.
-            "tooltip": "Write EVERY shot to "
-                       "output/video/multishot_advance_shots/ the "
+            # KursatAs 2026-08-24: Keep the UI text aligned with project-scoped
+            # Multishot Advance output folders.
+            "tooltip": "Write EVERY shot to its project-named SHOTS folder the "
                        "moment it decodes, in addition to the master. "
                        "Insurance for long chains: everything that fails "
                        "after the last shot - a mux OOM, a full disk, a "
@@ -516,8 +515,9 @@ def h3_memory_sampler_input_types():
                        "becomes ONE shot. Each shot is staged lossless the "
                        "moment it decodes, levelled with the same "
                        "master_normalize math (from stored statistics), "
-                       "and the finished file's path comes out of the new "
-                       "master_path output; master_frames carries a single "
+                       "and the finished file is written to the project-named "
+                       "STREAM folder; its path comes out of master_path. "
+                       "master_frames carries a single "
                        "placeholder frame. v1 streams the default config "
                        "only: join_blend, join_fx and color_level=scene "
                        "fall back to the RAM path with a printed reason. "

@@ -2,9 +2,15 @@
 """Pre-render setup helpers for the H3 Multishot memory sampler."""
 
 try:
-    from .h3_console import h3_console_info as _h3_console_info
+    from .h3_console import (
+        h3_console_info as _h3_console_info,
+        h3_console_warning as _h3_console_warning,
+    )
 except Exception:
-    from h3_console import h3_console_info as _h3_console_info
+    from h3_console import (
+        h3_console_info as _h3_console_info,
+        h3_console_warning as _h3_console_warning,
+    )
 
 try:
     from .h3_notify import (
@@ -55,12 +61,37 @@ def h3_apply_sampler_overrides(sampler_name, scheduler, sampler_override,
 
 
 def h3_prepare_shots(script, shot_count, parse_script):
-    shots = parse_script(script)
+    parsed_shots = list(parse_script(script))
+    shots = list(parsed_shots)
     n = shot_count if shot_count > 0 else len(shots)
     if len(shots) > n:
+        # KursatAs 2026-08-24: shot_count remains an intentional preview limit;
+        # warn before rendering only the selected leading clips.
+        msg = (
+            "%d non-empty clip blocks were supplied while shot_count is %d. "
+            "Only the first %d clips will render."
+            % (len(shots), n, n))
+        _h3_console_warning(msg)
+        _h3_warning(
+            msg, title="Multishot Advance shot count limit",
+            tag="MultishotAdvanceSampler:shot-count-limit")
         shots = shots[:n]
     while len(shots) < n:
         shots.append(shots[-1])
+
+    duplicate_pairs = []
+    for idx in range(1, len(shots)):
+        if str(shots[idx]).strip() == str(shots[idx - 1]).strip():
+            duplicate_pairs.append("%d/%d" % (idx, idx + 1))
+    if duplicate_pairs:
+        msg = (
+            "adjacent clip prompts are identical (%s); each remains a "
+            "separate render and may repeat the previous action."
+            % ", ".join(duplicate_pairs))
+        _h3_console_warning(msg)
+        _h3_warning(
+            msg, title="Multishot Advance duplicate clips",
+            tag="MultishotAdvanceSampler:adjacent-duplicate-clips")
     return shots, n
 
 
@@ -195,7 +226,27 @@ def h3_report_checkpoint_setup(model, continuity, ref_rows_expected,
     return ckpt, is_fl, is_ref
 
 
-def h3_make_stream_assembler(low_ram_master, join_fx, color_level):
+def h3_project_video_prefix(project, project_active, purpose, filename=""):
+    import re
+
+    project_id = ""
+    if project_active and isinstance(project, dict):
+        project_id = str(project.get("name") or project.get("slug") or "")
+    project_id = re.sub(r"[^A-Za-z0-9._-]+", "_", project_id).strip(" ._")
+    if not project_id:
+        project_id = "Multishot_Advance"
+    purpose = str(purpose or "").strip().upper()
+    if purpose not in {"FIRSTSHOT", "SHOTS", "STREAM"}:
+        raise ValueError("unsupported Multishot Advance output purpose: %s"
+                         % purpose)
+    # KursatAs 2026-08-24: Isolate generated support videos by project while
+    # direct workflows retain one stable package-specific namespace.
+    prefix = "video/%s_%s" % (project_id[:120], purpose)
+    return "%s/%s" % (prefix, filename) if filename else prefix
+
+
+def h3_make_stream_assembler(low_ram_master, join_fx, color_level,
+                             project=None, project_active=False):
     if not bool(low_ram_master):
         return None
     blockers = []
@@ -222,9 +273,14 @@ def h3_make_stream_assembler(low_ram_master, join_fx, color_level):
             _spec.loader.exec_module(_mod)
             ShotStreamAssembler = _mod.ShotStreamAssembler
         import folder_paths as _fp
-        _tdir = os.path.join(_fp.get_output_directory(), "video",
-                             "H3CHAIN_STREAM", "tmp_%d" % os.getpid())
-        stream_assembler = ShotStreamAssembler(_tdir, fps=24)
+        _relative_output = h3_project_video_prefix(
+            project, project_active, "STREAM")
+        _output_dir = os.path.join(
+            _fp.get_output_directory(), *_relative_output.split("/"))
+        _tdir = os.path.join(
+            _output_dir, ".staging", "process_%d" % os.getpid())
+        stream_assembler = ShotStreamAssembler(
+            _tdir, output_dir=_output_dir, fps=24)
         print("[Multishot-Advance] low_ram_master ON: shots stage to %s, peak host "
               "RAM = one shot." % _tdir, flush=True)
         return stream_assembler

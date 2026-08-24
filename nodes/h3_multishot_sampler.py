@@ -135,6 +135,7 @@ try:
         h3_handoff_geometry,
         h3_load_upscale_model,
         h3_make_stream_assembler,
+        h3_project_video_prefix,
         h3_prepare_shots,
         h3_prepare_sigmas_and_sampler,
         h3_prepare_two_pass,
@@ -149,6 +150,7 @@ except Exception:
         h3_handoff_geometry,
         h3_load_upscale_model,
         h3_make_stream_assembler,
+        h3_project_video_prefix,
         h3_prepare_shots,
         h3_prepare_sigmas_and_sampler,
         h3_prepare_two_pass,
@@ -490,8 +492,6 @@ class MultishotAdvanceSampler:
 
         bank = _H3ChainBank(num_fix=bank_pinned, max_size=cap)
         frames_parts, audio_parts = [], []
-        _stream_assembler = h3_make_stream_assembler(
-            low_ram_master, join_fx, color_level)
 
         _lat_v_parts, _lat_a_parts = [], []
         upscale_model = h3_load_upscale_model(
@@ -553,6 +553,9 @@ class MultishotAdvanceSampler:
             project.get("safe_prefix_shots") if _project_active else None)
         _project_write_allowed = not (
             _project_active and str(project.get("mode") or "") == "read_only")
+        _stream_assembler = h3_make_stream_assembler(
+            low_ram_master, join_fx, color_level,
+            project=project, project_active=_project_active)
         if _project_active:
             # KursatAs 2026-08-19: safe project editing means the
             # sampler may restore only the unchanged prefix before the first
@@ -826,15 +829,19 @@ class MultishotAdvanceSampler:
                 "MultishotAdvanceSampler", si + 1)
             if si == 0 and preview_first_shot:
                 # KursatAs 2026-08-23: Save shot 1 early for fast review.
-                _write_shot_mp4(imgs, wav, sr,
-                                "video/H3_FIRSTSHOT/firstshot",
-                                "FIRST-SHOT PREVIEW saved", "MultishotAdvanceSampler")
+                _write_shot_mp4(
+                    imgs, wav, sr,
+                    h3_project_video_prefix(
+                        project, _project_active, "FIRSTSHOT", "firstshot"),
+                    "FIRST-SHOT PREVIEW saved", "MultishotAdvanceSampler")
             if save_every_shot:
                 # KursatAs 2026-08-23: Save pre-trim overlap so interrupted
                 # chains remain manually recoverable.
-                _write_shot_mp4(imgs, wav, sr,
-                                "video/multishot_advance_shots/shot",
-                                f"shot {si + 1}/{n} saved", "MultishotAdvanceSampler")
+                _write_shot_mp4(
+                    imgs, wav, sr,
+                    h3_project_video_prefix(
+                        project, _project_active, "SHOTS", "shot"),
+                    f"shot {si + 1}/{n} saved", "MultishotAdvanceSampler")
 
             h3_update_post_decode_state(
                 state, imgs, wav, sr, continuity, _OV, _OV_HO, audio_lock,

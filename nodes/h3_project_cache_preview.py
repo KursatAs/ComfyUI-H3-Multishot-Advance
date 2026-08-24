@@ -275,7 +275,7 @@ def _h3_cache_preview_target(project, info, quality):
     import folder_paths
 
     root = _os.path.join(folder_paths.get_temp_directory(),
-                         "h3_project_cache_preview")
+                         "multishot_advance_project_cache_preview")
     _os.makedirs(root, exist_ok=True)
     selected = int(info.get("selected_prefix") or 0)
     selected_artifacts = info.get("selected_artifacts") or []

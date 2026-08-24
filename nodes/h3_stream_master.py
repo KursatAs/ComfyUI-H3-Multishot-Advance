@@ -128,7 +128,7 @@ def _ffmpeg():
 class ShotStreamAssembler:
     """Accumulates shots on disk instead of in RAM."""
 
-    def __init__(self, out_dir, fps=24):
+    def __init__(self, out_dir, output_dir=None, fps=24):
         # KursatAs 2026-08-23: Use a unique stage directory for concurrent runs.
         import tempfile
         # KursatAs 2026-08-23: Resolve FFmpeg before sampling permits fallback.
@@ -136,6 +136,9 @@ class ShotStreamAssembler:
         os.makedirs(out_dir, exist_ok=True)
         out_dir = tempfile.mkdtemp(prefix="stage_", dir=out_dir)
         self.dir = out_dir
+        # KursatAs 2026-08-24: Keep the final master beside its project while
+        # lossless staging remains isolated below a disposable subdirectory.
+        self.output_dir = os.path.abspath(output_dir or os.path.dirname(out_dir))
         self.fps = float(fps)
         self.shots = []
         self.luma = []
@@ -478,10 +481,12 @@ class ShotStreamAssembler:
         # KursatAs 2026-08-23: Remove the shared parent only after it is empty.
         import shutil
         shutil.rmtree(self.dir, ignore_errors=True)
-        try:
-            os.rmdir(os.path.dirname(self.dir))
-        except OSError:
-            pass
+        stage_parent = os.path.dirname(self.dir)
+        for empty_dir in (stage_parent, os.path.dirname(stage_parent)):
+            try:
+                os.rmdir(empty_dir)
+            except OSError:
+                pass
         print("[Multishot-Advance] master written: %s (%.1f MB)"
               % (master_path, os.path.getsize(master_path) / 2 ** 20),
               flush=True)

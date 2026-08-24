@@ -22,6 +22,17 @@ except Exception:
             return False
 
 try:
+    from .h3_routes import (
+        h3_register_route_group as _h3_register_route_group,
+        h3_route_warning_once as _h3_route_warning_once,
+    )
+except ImportError:
+    from h3_routes import (
+        h3_register_route_group as _h3_register_route_group,
+        h3_route_warning_once as _h3_route_warning_once,
+    )
+
+try:
     from .h3_prompt_importer import (
         external_prompt_fingerprint as _h3_pb_external_fingerprint,
         import_external_prompt as _h3_pb_import_external_prompt,
@@ -1046,8 +1057,18 @@ def _h3_pb_lint(raw_shots, effective, requested, subject_description,
                 "repeated")
         else:
             warnings.append(
-                "shot_count is lower than parsed clips; extra clips will be "
-                "truncated")
+                "shot_count is lower than parsed clips; only the first %d "
+                "clip(s) will render" % requested)
+
+    duplicate_pairs = []
+    for idx in range(1, len(raw_shots)):
+        if (_h3_pb_clean_block(raw_shots[idx])
+                == _h3_pb_clean_block(raw_shots[idx - 1])):
+            duplicate_pairs.append("%d/%d" % (idx, idx + 1))
+    if duplicate_pairs:
+        warnings.append(
+            "Adjacent clip blocks are identical (%s); each block will still "
+            "render as a separate clip" % ", ".join(duplicate_pairs))
 
     for idx, shot in enumerate(raw_shots, 1):
         clean = _h3_pb_clean_block(shot)
@@ -1306,9 +1327,9 @@ class MultishotAdvancePromptBuilder:
             }),
             "shot_count": ("INT", {
                 "default": 0, "min": 0, "max": 100, "step": 1,
-                "tooltip": "0 = use the parsed independent clip count. If "
-                            "higher, repeat the last clip exactly like the "
-                            "Project/Sampler nodes."
+                "tooltip": "0 = use the parsed independent clip count. A "
+                            "higher value repeats the last clip; a lower value "
+                            "renders only the first requested clips."
             }),
             "speech_policy": (["auto", "force_silent", "allow_dialogue"], {
                 "default": "auto",
@@ -1623,6 +1644,8 @@ class MultishotAdvancePromptBuilder:
         else:
             raw_shots = _h3_pb_parse_shots(shot_script)
             shots = _h3_pb_prepare_shots(shot_script, requested)
+            count_truncated = bool(
+                requested and len(raw_shots) > requested)
             resolved_contract = _h3_pb_resolve_prompt_contract(
                 prompt_contract, shot_template, reference_images,
                 reference_videos, reference_audios)
@@ -1684,6 +1707,16 @@ class MultishotAdvancePromptBuilder:
                 reference_videos, reference_audios, reference_image_groups,
                 image_groups, reference_image_role, prompt_contract, task_mode,
                 reference_video_role, resolved_contract_label)
+            if count_truncated:
+                msg = (
+                    "Prompt Builder found %d non-empty clip blocks while "
+                    "shot_count is %d. Only the first %d clips will render; "
+                    "the remaining prompt blocks stay editable."
+                    % (len(raw_shots), requested, effective_count))
+                print("[Multishot-Advance] WARNING: " + msg, flush=True)
+                _h3_warning(
+                    msg, title="H3 Prompt Builder shot count limit",
+                    tag="H3PromptBuilder:shot-count-limit")
         if project_picker_mismatch:
             # KursatAs 2026-08-24: Preserve an explicitly typed project name
             # when an older workflow carries a picker from another project.
@@ -1839,10 +1872,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
 
 try:
     from aiohttp import web as _h3_web
-    from server import PromptServer as _H3PromptServer
 
-    @_H3PromptServer.instance.routes.get(
-        "/h3_multishot_advance/prompt_presets")
     async def _h3_pb_prompt_presets_list_api(request):
         presets, categories = _h3_pb_list_presets()
         return _h3_web.json_response({
@@ -1852,8 +1882,6 @@ try:
             "presets": presets,
         })
 
-    @_H3PromptServer.instance.routes.post(
-        "/h3_multishot_advance/prompt_presets/save")
     async def _h3_pb_prompt_preset_save_api(request):
         try:
             body = await request.json()
@@ -1912,8 +1940,6 @@ try:
             "presets": presets,
         })
 
-    @_H3PromptServer.instance.routes.post(
-        "/h3_multishot_advance/prompt_presets/load")
     async def _h3_pb_prompt_preset_load_api(request):
         try:
             body = await request.json()
@@ -1945,8 +1971,6 @@ try:
             },
         })
 
-    @_H3PromptServer.instance.routes.post(
-        "/h3_multishot_advance/prompt_presets/delete")
     async def _h3_pb_prompt_preset_delete_api(request):
         try:
             body = await request.json()
@@ -1976,5 +2000,19 @@ try:
             "categories": categories,
             "presets": presets,
         })
-except Exception:
-    pass
+
+    # KursatAs 2026-08-24: Register the preset API as one checked feature
+    # group so duplicate ownership and a changed ComfyUI API stay distinct.
+    _h3_register_route_group("Prompt Builder", [
+        ("GET", "/h3_multishot_advance/prompt_presets",
+         _h3_pb_prompt_presets_list_api),
+        ("POST", "/h3_multishot_advance/prompt_presets/save",
+         _h3_pb_prompt_preset_save_api),
+        ("POST", "/h3_multishot_advance/prompt_presets/load",
+         _h3_pb_prompt_preset_load_api),
+        ("POST", "/h3_multishot_advance/prompt_presets/delete",
+         _h3_pb_prompt_preset_delete_api),
+    ])
+except Exception as _h3_prompt_builder_route_error:
+    _h3_route_warning_once(
+        "Prompt Builder", _h3_prompt_builder_route_error)
