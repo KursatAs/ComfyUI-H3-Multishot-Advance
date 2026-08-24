@@ -107,6 +107,7 @@ except Exception:
 try:
     from .h3_project import (
         h3_advance_project_active,
+        h3_advance_project_refresh_runtime,
         h3_advance_project_record_prefix,
         h3_advance_project_record_sampler_config,
     )
@@ -114,11 +115,14 @@ except Exception:
     try:
         from h3_project import (
             h3_advance_project_active,
+            h3_advance_project_refresh_runtime,
             h3_advance_project_record_prefix,
             h3_advance_project_record_sampler_config,
         )
     except Exception:
         def h3_advance_project_active(_project):
+            return False
+        def h3_advance_project_refresh_runtime(*_args, **_kwargs):
             return False
         def h3_advance_project_record_prefix(*_args, **_kwargs):
             return False
@@ -531,6 +535,8 @@ class MultishotAdvanceSampler:
 
         # KursatAs 2026-08-23: Restore unchanged CPU/disk prefixes only.
         _project_active = h3_advance_project_active(project)
+        if _project_active:
+            h3_advance_project_refresh_runtime(project)
         _prompt_builder_state = (
             project.get("prompt_builder_state")
             if _project_active and isinstance(

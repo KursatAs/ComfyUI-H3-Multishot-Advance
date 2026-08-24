@@ -297,6 +297,19 @@ function isPromptBuilderNode(node) {
         || values.some((v) => /h3.*prompt.*builder/i.test(v));
 }
 
+function isProjectNode(node) {
+    const values = [
+        node?.type,
+        node?.comfyClass,
+        node?.title,
+        node?.constructor?.type,
+        node?.constructor?.comfyClass,
+        node?.constructor?.title,
+    ].map((v) => String(v || ""));
+    return values.some((v) => PROJECT_NODES.has(v))
+        || values.some((v) => /h3.*advance.*project/i.test(v));
+}
+
 function isPromptBuilderNodeData(nodeData) {
     const values = [
         nodeData?.name,
@@ -2192,6 +2205,84 @@ function extractPromptBuilderExternalImport(message) {
     return null;
 }
 
+function extractProjectExecutionState(message) {
+    const candidates = [
+        message,
+        message?.output,
+        message?.ui,
+        message?.output?.ui,
+    ];
+    for (const candidate of candidates) {
+        if (!candidate || typeof candidate !== "object") continue;
+        const state = promptBuilderUnwrapUiValue(candidate.h3_project_state);
+        if (state && typeof state === "object" && !Array.isArray(state)) {
+            return state;
+        }
+    }
+    return null;
+}
+
+function refreshProjectPickerOptions(widget, names, projectName) {
+    if (!widget) return;
+    const current = Array.isArray(widget.options?.values)
+        ? widget.options.values : [];
+    const supplied = Array.isArray(names) ? names : [];
+    const values = [PROJECT_PICKER_MANUAL];
+    for (const value of [...supplied, ...current, projectName]) {
+        const clean = String(value || "").trim();
+        if (!clean || clean === PROJECT_PICKER_MANUAL
+                || values.includes(clean)) continue;
+        values.push(clean);
+    }
+    widget.options = widget.options || {};
+    widget.options.values = values;
+}
+
+function applyProjectExecutionState(sourceNode, state) {
+    if (!isProjectNode(sourceNode) || !state) return false;
+    if (state.project_available === false) return false;
+    const projectName = String(state.project_name || "").trim();
+    if (!projectName) return false;
+    const names = Array.isArray(state.project_picker_names)
+        ? state.project_picker_names : [PROJECT_PICKER_MANUAL, projectName];
+    const marker = `${projectName}|${names.join("\u001f")}`;
+    if (sourceNode.__h3ProjectStateMarker === marker) return false;
+    sourceNode.__h3ProjectStateMarker = marker;
+
+    for (const node of app.graph?._nodes || []) {
+        if (!isProjectNode(node) && !isPromptBuilderNode(node)) continue;
+        const nameWidget = widgetByName(node, "project_name");
+        const pickerWidget = widgetByName(node, "project_picker");
+        refreshProjectPickerOptions(pickerWidget, names, projectName);
+        const sameProject = node === sourceNode
+            || String(nameWidget?.value || "").trim() === projectName;
+        if (!sameProject) continue;
+        if (node === sourceNode && nameWidget) {
+            setWidgetValue(node, "project_name", projectName);
+        }
+        setWidgetValue(node, "project_picker", projectName);
+        if (isPromptBuilderNode(node)) {
+            syncPromptBuilderDomPanelFromWidgets(node);
+            schedulePromptBuilderTextLayout(node);
+        }
+        node?.setDirtyCanvas?.(true, true);
+    }
+    h3Console("info", `Project '${projectName}' was added to the project pickers and selected.`);
+    return true;
+}
+
+function installProjectExecutionHandler(node) {
+    if (!isProjectNode(node) || node.__h3ProjectExecutionHandlerInstalled) return;
+    const originalOnExecuted = node.onExecuted;
+    node.onExecuted = function (message) {
+        const result = originalOnExecuted?.apply(this, arguments);
+        const state = extractProjectExecutionState(message);
+        if (state) applyProjectExecutionState(this, state);
+        return result;
+    };
+    node.__h3ProjectExecutionHandlerInstalled = true;
+}
+
 function applyPromptBuilderExternalImport(node, payload, sourceLabel = "execution") {
     if (!isPromptBuilderNode(node) || !payload?.state) return false;
     const fingerprint = String(payload.fingerprint || "");
@@ -2317,10 +2408,15 @@ app.registerExtension({
         api.addEventListener?.("executed", (event) => {
             const detail = event?.detail;
             const node = app.graph?.getNodeById?.(detail?.node);
-            if (!isPromptBuilderNode(node)) return;
-            const payload = extractPromptBuilderExternalImport(detail);
-            if (payload) {
-                applyPromptBuilderExternalImport(node, payload, "api.executed");
+            if (isProjectNode(node)) {
+                const state = extractProjectExecutionState(detail);
+                if (state) applyProjectExecutionState(node, state);
+            }
+            if (isPromptBuilderNode(node)) {
+                const payload = extractPromptBuilderExternalImport(detail);
+                if (payload) {
+                    applyPromptBuilderExternalImport(node, payload, "api.executed");
+                }
             }
         });
 
@@ -2332,6 +2428,7 @@ app.registerExtension({
                         installPromptBuilderExternalImportHandler(node);
                         schedulePromptBuilderTextLayout(node);
                     }
+                    if (isProjectNode(node)) installProjectExecutionHandler(node);
                     if (isMultiLoaderNode(node)) applyMultiLoaderModelState(node);
                 }
             }, delay);
@@ -2342,6 +2439,9 @@ app.registerExtension({
         if (isPromptBuilderNode(node)) {
             installPromptBuilderExternalImportHandler(node);
             schedulePromptBuilderTextLayout(node);
+        }
+        if (isProjectNode(node)) {
+            installProjectExecutionHandler(node);
         }
         if (isMultiLoaderNode(node)) {
             applyMultiLoaderModelState(node);

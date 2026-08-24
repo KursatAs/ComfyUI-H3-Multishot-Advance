@@ -413,6 +413,8 @@ def h3_advance_project_record_prefix(project, shot_index, total_shots,
     cache["cached_prefix_shots"] = summary["cached_prefix_shots"]
     cache["total_shots"] = summary["total_shots"]
     cache["needs_render_from"] = summary["needs_render_from"]
+    cache["safe_prefix_shots"] = summary["cached_prefix_shots"]
+    cache["first_changed_shot"] = None
     cache["last_completed_prefix"] = summary["cached_prefix_shots"]
     cache["last_prefix_updated_at"] = now
     manifest["updated_at"] = now
@@ -422,7 +424,114 @@ def h3_advance_project_record_prefix(project, shot_index, total_shots,
     project["render_state"] = cache["render_state"]
     project["cached_prefix_shots"] = cache["cached_prefix_shots"]
     project["needs_render_from"] = cache["needs_render_from"]
+    # KursatAs 2026-08-24: Advance the live restore boundary with every
+    # committed artifact so a repeated Run can reuse it in the same session.
+    project["safe_prefix_shots"] = cache["safe_prefix_shots"]
+    project["first_changed_shot"] = None
     return True
+
+
+def h3_advance_project_refresh_runtime(project):
+    """Refresh a cached Project node output from its current disk manifest."""
+    if not h3_advance_project_active(project):
+        return False
+
+    manifest_path = str(project.get("manifest_path") or "")
+    project_dir = str(project.get("project_dir") or "")
+    manifest, read_error = _h3_project_read_manifest(manifest_path)
+    if manifest is None or read_error:
+        project["safe_prefix_shots"] = 0
+        project["runtime_refresh_error"] = (
+            read_error or "project manifest is unavailable")
+        print("[Multishot-Advance] project runtime refresh: cache restore "
+              "disabled (%s)." % project["runtime_refresh_error"], flush=True)
+        return False
+
+    current_hashes = [str(value) for value in project.get("shot_hashes") or []]
+    if not current_hashes:
+        current_hashes = [
+            _h3_project_sha256_text(prompt)
+            for prompt in project.get("shot_prompts") or []
+        ]
+    manifest_hashes = [
+        str(item.get("hash") or "")
+        for item in manifest.get("shots") or []
+        if isinstance(item, dict)
+    ]
+    first_changed = _h3_project_first_changed_shot(
+        manifest_hashes, current_hashes)
+    prompt_safe = (
+        len(current_hashes) if first_changed is None
+        else max(0, int(first_changed) - 1)
+    )
+    prefixes, missing = _h3_project_preserved_prefixes(
+        manifest, prompt_safe, project_dir)
+    restorable = min(prompt_safe, _h3_project_last_prefix(prefixes))
+    summary = _h3_project_cache_summary(
+        prefixes, len(current_hashes), first_changed,
+        "prompt_changed" if first_changed is not None else "")
+    previous_safe = int(project.get("safe_prefix_shots") or 0)
+
+    # KursatAs 2026-08-24: Disk is the cross-run source of truth. The refresh
+    # remains conservative when prompts changed or artifacts disappeared.
+    project["manifest"] = manifest
+    project["safe_prefix_shots"] = restorable
+    project["first_changed_shot"] = first_changed
+    project["cached_prefix_shots"] = summary["cached_prefix_shots"]
+    project["render_state"] = summary["render_state"]
+    project["needs_render_from"] = summary["needs_render_from"]
+    project["missing_prefix_files"] = int(missing)
+    project["runtime_refresh_error"] = ""
+    project["sampler_base_key"] = str(
+        ((manifest.get("sampler") or {}).get("base_key") or ""))
+    if previous_safe != restorable:
+        print("[Multishot-Advance] project runtime refresh: safe prefix "
+              "%d -> %d/%d from project.json."
+              % (previous_safe, restorable, len(current_hashes)), flush=True)
+    return True
+
+
+def _h3_project_runtime_revision(project_name):
+    slug = _h3_project_slug(project_name)
+    project_dir = _os.path.join(_h3_project_root(), slug)
+    manifest, read_error = _h3_project_read_manifest(
+        _h3_project_manifest_path(project_dir))
+    if manifest is None:
+        return _h3_project_sha256_text(
+            "%s:%s" % (slug, read_error or "missing"))
+    cache = manifest.get("cache") or {}
+    sampler = manifest.get("sampler") or {}
+    semantic_state = {
+        "version": manifest.get("version"),
+        "project_slug": manifest.get("project_slug", slug),
+        "script_hash": manifest.get("script_hash", ""),
+        "shot_hashes": [
+            str(item.get("hash") or "")
+            for item in manifest.get("shots") or []
+            if isinstance(item, dict)
+        ],
+        "cache": {
+            "kind": cache.get("kind"),
+            "format_version": cache.get("format_version"),
+            "safe_prefix_shots": cache.get("safe_prefix_shots", 0),
+            "cached_prefix_shots": cache.get("cached_prefix_shots", 0),
+            "needs_render_from": cache.get("needs_render_from"),
+            "prefixes": [
+                {
+                    "shot_index": item.get("shot_index"),
+                    "prefix_key": item.get("prefix_key"),
+                    "filename": item.get("filename"),
+                    "base_key": item.get("base_key"),
+                }
+                for item in cache.get("prefixes") or []
+                if isinstance(item, dict)
+            ],
+        },
+        "sampler_base_key": sampler.get("base_key", ""),
+    }
+    return _h3_project_sha256_text(_json.dumps(
+        semantic_state, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":")))
 
 
 def _h3_project_jsonable(value):
@@ -496,6 +605,7 @@ def h3_advance_project_record_sampler_config(project, base_key, cache_base):
     project["sampler_base_changed"] = base_changed
     if base_changed:
         project["cached_prefix_shots"] = 0
+        project["safe_prefix_shots"] = 0
     return True
 
 
@@ -579,6 +689,19 @@ class MultishotAdvanceProject:
     @classmethod
     def VALIDATE_INPUTS(cls, project_picker):
         return True
+
+    @classmethod
+    def IS_CHANGED(cls, project_name, project_picker=_H3_PROJECT_PICKER_MANUAL,
+                   project_name_override="", **_kwargs):
+        effective_name = str(project_name_override or "").strip()
+        if not effective_name:
+            effective_name = str(project_name or "").strip()
+        picked_project = _h3_project_picker_value(project_picker)
+        if picked_project:
+            effective_name = picked_project
+        # KursatAs 2026-08-24: Re-execute only when reusable project state
+        # changes; timestamps alone must not invalidate an unchanged project.
+        return _h3_project_runtime_revision(effective_name)
 
     def build(self, project_name, script, mode="load_or_create",
               shot_count=0, apply_shot_override=False,
@@ -819,8 +942,19 @@ class MultishotAdvanceProject:
             "manifest_written": wrote_manifest,
             "manifest_error": write_error or read_error,
         }
-        return (project, script_text, effective_shot_count,
-                "\n".join(report_lines))
+        return {
+            "ui": {"h3_project_state": [{
+                "project_name": str(project_name or ""),
+                "project_slug": slug,
+                "project_picker_names": _h3_project_picker_names(),
+                "project_name_source": project_name_source,
+                "manifest_written": wrote_manifest,
+                "project_available": bool(
+                    wrote_manifest or (previous is not None and not read_error)),
+            }]},
+            "result": (project, script_text, effective_shot_count,
+                       "\n".join(report_lines)),
+        }
 
 
 NODE_CLASS_MAPPINGS = {"MultishotAdvanceProject": MultishotAdvanceProject}
