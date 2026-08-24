@@ -1844,6 +1844,7 @@ function ensurePromptBuilderPresetBank(node, panelRoot) {
 
 function installPromptBuilderTextPanel(node) {
     if (!isPromptBuilderNode(node)) return;
+    capturePromptBuilderDefaults(node);
     ensurePromptBuilderStyle();
     removeLegacyPromptBuilderLoadButton(node);
     collapseNativePromptTextWidget(
@@ -2158,6 +2159,9 @@ function setWidgetValue(node, name, value) {
     if (!w || value === undefined || value === null) return false;
     const opts = w.options?.values;
     if (Array.isArray(opts) && !opts.includes(value)) return false;
+    // KursatAs 2026-08-24: A no-op write must not re-fire picker callbacks;
+    // project restore responses otherwise schedule themselves again forever.
+    if (Object.is(w.value, value)) return false;
     w.value = value;
     w.callback?.call(w, value);
     return true;
@@ -2249,6 +2253,9 @@ function installProjectNamePickerSync(node) {
         if (pickedProject && pickedProject !== PROJECT_PICKER_MANUAL) {
             setProjectWidgetValue(node, nameWidget, pickedProject);
             updateProjectWidgetUi(node);
+            scheduleProjectPickerPromptLoad(node, pickedProject);
+        } else {
+            cancelProjectPickerPromptLoad(node);
         }
         return result;
     };
@@ -2268,15 +2275,115 @@ function resolvedProjectNameFromWidgets(node) {
         pickedProject === PROJECT_PICKER_MANUAL ? "" : pickedProject);
 }
 
-function setPromptBuilderFields(node, state) {
+function capturePromptBuilderDefaults(node) {
+    if (!isPromptBuilderNode(node) || node.__h3PromptBuilderDefaults) return;
+    const defaults = {};
+    for (const name of PROMPT_BUILDER_FIELDS) {
+        const widget = widgetByName(node, name);
+        if (!widget) continue;
+        defaults[name] = widget.options?.default ?? widget.value;
+    }
+    node.__h3PromptBuilderDefaults = defaults;
+}
+
+function setPromptBuilderFields(node, state, { resetMissing = false } = {}) {
+    capturePromptBuilderDefaults(node);
+    const values = resetMissing
+        ? { ...(node.__h3PromptBuilderDefaults || {}), ...(state || {}) }
+        : (state || {});
     let applied = 0;
     for (const name of PROMPT_BUILDER_FIELDS) {
-        if (name in state && setWidgetValue(node, name, state[name])) applied++;
+        if (name in values && setWidgetValue(node, name, values[name])) applied++;
     }
     syncPromptBuilderDomPanelFromWidgets(node);
     markPromptBuilderDirty(node);
     schedulePromptBuilderTextLayout(node);
     return applied;
+}
+
+function graphLinkForInput(input) {
+    const linkId = input?.link;
+    if (linkId === undefined || linkId === null) return null;
+    const links = app.graph?.links;
+    if (!links) return null;
+    if (!Array.isArray(links)) {
+        return links[linkId] ?? links[String(linkId)] ?? null;
+    }
+    return links.find((candidate) => {
+        if (Array.isArray(candidate)) return String(candidate[0]) === String(linkId);
+        return String(candidate?.id ?? candidate?.link_id ?? "") === String(linkId);
+    }) || null;
+}
+
+function graphOriginNodeForInput(input) {
+    const link = graphLinkForInput(input);
+    if (!link) return null;
+    const originId = Array.isArray(link)
+        ? link[1]
+        : (link.origin_id ?? link.originId);
+    return originId === undefined || originId === null
+        ? null : app.graph?.getNodeById?.(originId);
+}
+
+function promptBuildersForProjectPicker(sourceNode) {
+    if (isPromptBuilderNode(sourceNode)) return [sourceNode];
+    const linked = [];
+    for (const input of sourceNode?.inputs || []) {
+        const origin = graphOriginNodeForInput(input);
+        if (isPromptBuilderNode(origin) && !linked.includes(origin)) linked.push(origin);
+    }
+    if (linked.length) return linked;
+    const builders = (app.graph?._nodes || []).filter(isPromptBuilderNode);
+    return builders.length === 1 ? builders : [];
+}
+
+function projectNodesForPromptBuilder(builderNode) {
+    return (app.graph?._nodes || []).filter((candidate) =>
+        isProjectNode(candidate)
+        && (candidate.inputs || []).some((input) =>
+            graphOriginNodeForInput(input) === builderNode));
+}
+
+function syncSelectedProject(node, projectName) {
+    const nameWidget = widgetByName(node, "project_name");
+    const pickerWidget = widgetByName(node, "project_picker");
+    refreshProjectPickerOptions(pickerWidget, [projectName], projectName);
+    setProjectWidgetValue(node, nameWidget, projectName);
+    setProjectWidgetValue(node, pickerWidget, projectName);
+    updateProjectWidgetUi(node);
+}
+
+function scheduleProjectPickerPromptLoad(sourceNode, projectName) {
+    const serial = Number(sourceNode.__h3ProjectPickerLoadSerial || 0) + 1;
+    sourceNode.__h3ProjectPickerLoadSerial = serial;
+    Promise.resolve().then(() => {
+        if (sourceNode.__h3ProjectPickerLoadSerial !== serial) return;
+        const builders = promptBuildersForProjectPicker(sourceNode);
+        for (const builder of builders) {
+            syncSelectedProject(builder, projectName);
+            for (const projectNode of projectNodesForPromptBuilder(builder)) {
+                syncSelectedProject(projectNode, projectName);
+            }
+            loadPromptBuilderProject(builder, {
+                projectName,
+                automatic: true,
+            });
+        }
+        if (!builders.length) {
+            h3Console(
+                "warn",
+                `Project '${projectName}' was selected, but no connected Prompt Builder was found for automatic prompt restore.`);
+        }
+    });
+}
+
+function cancelProjectPickerPromptLoad(sourceNode) {
+    sourceNode.__h3ProjectPickerLoadSerial =
+        Number(sourceNode.__h3ProjectPickerLoadSerial || 0) + 1;
+    for (const builder of promptBuildersForProjectPicker(sourceNode)) {
+        builder.__h3ProjectPromptLoadSerial =
+            Number(builder.__h3ProjectPromptLoadSerial || 0) + 1;
+    }
 }
 
 function promptBuilderUnwrapUiValue(value) {
@@ -2447,51 +2554,114 @@ function installPromptBuilderExternalImportHandler(node) {
     node.__h3ExternalPromptHandlerInstalled = true;
 }
 
-async function loadPromptBuilderProject(node) {
-    reconcileProjectNamePicker(node);
-    const projectName = resolvedProjectNameFromWidgets(node);
+function notifyPromptBuilderProjectLoad(severity, title, message, timeoutMs = 6000) {
+    window.dispatchEvent(new CustomEvent(MULTISHOT_ADVANCE_ALERT_EVENT, {
+        detail: {
+            severity,
+            title,
+            message,
+            timeout_ms: timeoutMs,
+        },
+    }));
+}
+
+async function loadPromptBuilderProject(
+    node,
+    { projectName: requestedProjectName = "", automatic = false } = {},
+) {
+    if (!requestedProjectName) reconcileProjectNamePicker(node);
+    const projectName = String(
+        requestedProjectName || resolvedProjectNameFromWidgets(node) || ""
+    ).trim();
     if (!projectName) {
-        alert("Multishot Advance Prompt Builder: select a project or enter project_name first.");
-        return;
+        if (!automatic) {
+            alert("Multishot Advance Prompt Builder: select a project or enter project_name first.");
+        }
+        return false;
     }
+    const requestSerial = Number(node.__h3ProjectPromptLoadSerial || 0) + 1;
+    node.__h3ProjectPromptLoadSerial = requestSerial;
     try {
         const res = await api.fetchApi(
             `/h3_multishot_advance/project?name=${encodeURIComponent(projectName)}`);
         const data = await res.json();
+        if (node.__h3ProjectPromptLoadSerial !== requestSerial) return false;
+        if (automatic) {
+            const selected = String(
+                widgetByName(node, "project_picker")?.value || "").trim();
+            if (selected !== projectName) return false;
+        }
         if (!res.ok || !data?.ok) {
-            alert(`Multishot Advance Prompt Builder: ${data?.error || "project load failed"}`);
-            return;
+            const message = data?.error || "project load failed";
+            if (automatic) {
+                notifyPromptBuilderProjectLoad(
+                    "warning", "Multishot Advance: Project restore failed",
+                    `Could not restore project '${projectName}': ${message}`);
+            } else {
+                alert(`Multishot Advance Prompt Builder: ${message}`);
+            }
+            return false;
         }
 
         const builder = data.prompt_builder;
         if (builder && typeof builder === "object") {
-            const applied = setPromptBuilderFields(node, {
-                ...builder,
-                project_name: builder.project_name || data.project_name || projectName,
-                project_picker: builder.project_name || data.project_name || projectName,
-            });
+            // KursatAs 2026-08-24: Apply a restore as one guarded transaction;
+            // changing its name/picker fields must never queue another restore.
+            const applied = withProjectWidgetSync(node, () =>
+                setPromptBuilderFields(node, {
+                    ...builder,
+                    project_name: builder.project_name || data.project_name || projectName,
+                    project_picker: builder.project_name || data.project_name || projectName,
+                }, { resetMissing: true }));
+            setWidgetValue(node, PROMPT_BUILDER_EXTERNAL_IMPORT_HASH_WIDGET, "");
+            node.__h3ExternalPromptAppliedHash = "";
             clearPromptBuilderPresetSelection(
                 node,
                 "Project prompts loaded. Preset bank was not saved or overwritten.");
             h3Console("info", `Prompt Builder restored ${applied} field(s) from project '${projectName}'.`);
-            return;
+            if (automatic) {
+                notifyPromptBuilderProjectLoad(
+                    "info", "Multishot Advance: Project restored",
+                    `Project '${projectName}' prompts and settings were loaded automatically.`);
+            }
+            return true;
         }
 
         const fallbackScript = data.source_script_text || data.script_text || "";
-        const applied = setPromptBuilderFields(node, {
-            project_name: data.project_name || projectName,
-            project_picker: data.project_name || projectName,
-            shot_script: fallbackScript,
-            shot_count: data.requested_shot_count || data.effective_shot_count || 0,
-        });
+        const applied = withProjectWidgetSync(node, () =>
+            setPromptBuilderFields(node, {
+                project_name: data.project_name || projectName,
+                project_picker: data.project_name || projectName,
+                shot_script: fallbackScript,
+                shot_count: data.requested_shot_count || data.effective_shot_count || 0,
+            }, { resetMissing: true }));
+        setWidgetValue(node, PROMPT_BUILDER_EXTERNAL_IMPORT_HASH_WIDGET, "");
+        node.__h3ExternalPromptAppliedHash = "";
         clearPromptBuilderPresetSelection(
             node,
             "Project script loaded. Preset bank was not saved or overwritten.");
         h3Console("warn", `Prompt Builder project '${projectName}' has no builder state; restored flattened script into shot_script (${applied} field(s)).`);
-        alert("Multishot Advance Prompt Builder: this project has no saved builder state yet. Loaded the flattened project script into shot_script.");
+        const fallbackMessage = "This project has no saved Builder state; its flattened script was loaded into shot_script.";
+        if (automatic) {
+            notifyPromptBuilderProjectLoad(
+                "warning", "Multishot Advance: Script-only project",
+                fallbackMessage);
+        } else {
+            alert(`Multishot Advance Prompt Builder: ${fallbackMessage}`);
+        }
+        return true;
     } catch (err) {
+        if (node.__h3ProjectPromptLoadSerial !== requestSerial) return false;
         h3Console("error", "Prompt Builder project load failed", err);
-        alert(`Multishot Advance Prompt Builder: project load failed (${err?.message || err}).`);
+        const message = `Project '${projectName}' could not be restored (${err?.message || err}).`;
+        if (automatic) {
+            notifyPromptBuilderProjectLoad(
+                "warning", "Multishot Advance: Project restore failed",
+                message);
+        } else {
+            alert(`Multishot Advance Prompt Builder: ${message}`);
+        }
+        return false;
     }
 }
 
