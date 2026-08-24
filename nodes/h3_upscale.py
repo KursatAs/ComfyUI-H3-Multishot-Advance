@@ -2,6 +2,13 @@
 """Upscale and per-shot output helpers for H3 Multishot Advance."""
 
 try:
+    from .h3_console import h3_console_info as _h3_console_info
+    from .h3_console import h3_console_warning as _h3_console_warning
+except Exception:
+    from h3_console import h3_console_info as _h3_console_info
+    from h3_console import h3_console_warning as _h3_console_warning
+
+try:
     from .h3_notify import (
         h3_error as _h3_error,
         h3_warning as _h3_warning,
@@ -71,11 +78,13 @@ def _write_shot_mp4(imgs, wav, sr, prefix, label, tag):
             images=imgs.detach().cpu(),
             audio={"waveform": w.detach().cpu(), "sample_rate": sr},
             frame_rate=Fraction(24))).save_to(path)
-        print(f"[{tag}] {label} -> {path}", flush=True)
+        # KursatAs 2026-08-24: Console presentation uses the shared product
+        # prefix; `tag` remains an internal notification identity only.
+        _h3_console_info("%s -> %s", label, path)
         return path
     except Exception as e:
-        print(f"[{tag}] {label} FAILED to save (render continues): {e}",
-              flush=True)
+        _h3_console_warning(
+            "%s FAILED to save (render continues): %s", label, e)
         return None
 
 
@@ -127,23 +136,24 @@ def _upscale_frames(imgs, scale, model, tag):
             _mm.free_memory(1e30, _upscale_device)
             _mm.soft_empty_cache()
         except Exception as _e:
-            print("[%s] upscale: could not free the upscaler (%s) - the next "
-                  "shot may load the DiT partially and run far slower"
-                  % (tag, _e), flush=True)
-        print("[%s] upscale: model %dx%d -> %dx%d" %
-              (tag, w, h, int(imgs.shape[2]), int(imgs.shape[1])), flush=True)
+            _h3_console_warning(
+                "upscale: could not free the upscaler (%s) - the next shot "
+                "may load the DiT partially and run far slower", _e)
+        _h3_console_info(
+            "upscale: model %dx%d -> %dx%d", w, h,
+            int(imgs.shape[2]), int(imgs.shape[1]))
         if scale and abs(scale - 1.0) > 1e-6:
             # KursatAs 2026-08-23: Resize the fixed-factor result to requested size.
             th, tw = int(round(h * scale)), int(round(w * scale))
             x = imgs.movedim(-1, 1)
             x = comfy.utils.common_upscale(x, tw, th, "lanczos", "disabled")
             imgs = x.movedim(1, -1)
-            print("[%s] upscale: resized to %dx%d" % (tag, tw, th), flush=True)
+            _h3_console_info("upscale: resized to %dx%d", tw, th)
         return imgs
     th, tw = int(round(h * scale)), int(round(w * scale))
     x = imgs.movedim(-1, 1)
     x = comfy.utils.common_upscale(x, tw, th, "lanczos", "disabled")
-    print("[%s] upscale: lanczos %dx%d -> %dx%d" % (tag, w, h, tw, th), flush=True)
+    _h3_console_info("upscale: lanczos %dx%d -> %dx%d", w, h, tw, th)
     return x.movedim(1, -1)
 
 
@@ -157,7 +167,7 @@ def _upscale_frames_with_fallback(imgs, scale, model, tag, clip_number):
             "disabled and this clip continues with Lanczos/original frames."
             % (int(clip_number), exc)
         )
-        print("[Multishot-Advance] WARNING: " + msg, flush=True)
+        _h3_console_warning(msg)
         _h3_warning(msg, title="H3 upscale fallback",
                     tag="MultishotAdvanceSampler:upscale-runtime-fallback")
         return _upscale_frames(imgs, scale, None, tag), None

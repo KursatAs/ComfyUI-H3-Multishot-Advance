@@ -8,7 +8,7 @@ import os as _os
 import re as _re
 
 
-_MULTISHOT_ADVANCE_PROJECT_VERSION = 1
+_MULTISHOT_ADVANCE_PROJECT_VERSION = 2
 _MULTISHOT_ADVANCE_PROJECT_TYPE = "MULTISHOT_ADVANCE_PROJECT"
 _H3_PROJECT_PICKER_MANUAL = "(manual / new project_name)"
 
@@ -225,6 +225,10 @@ def _h3_project_prefix_disk_path(item, project_dir):
 def _h3_project_preserved_prefixes(previous, safe_prefix_shots,
                                   project_dir=None):
     cache = (previous or {}).get("cache") or {}
+    if cache.get("kind") != "shot_artifacts_v2":
+        # KursatAs 2026-08-24: Legacy pickle prefixes are intentionally not
+        # carried into the safe, selectively readable cache-v2 project state.
+        return [], len(cache.get("prefixes") or [])
     prefixes = cache.get("prefixes") or []
     kept = []
     missing = 0
@@ -234,9 +238,8 @@ def _h3_project_preserved_prefixes(previous, safe_prefix_shots,
         idx = _h3_project_prefix_index(item)
         if 0 < idx <= int(safe_prefix_shots):
             if project_dir:
-                # KursatAs 2026-08-19: project metadata must not claim
-                # a prefix is available after the user manually deletes cache
-                # .pt files. The sampler still validates file contents later.
+                # KursatAs 2026-08-19: Project metadata must not claim a
+                # prefix is available after its cache artifact was deleted.
                 path = _h3_project_prefix_disk_path(item, project_dir)
                 if path and not _os.path.isfile(path):
                     missing += 1
@@ -323,7 +326,8 @@ def _h3_project_make_manifest(project_name, project_slug, source_script_text,
             for idx in range(len(shots))
         ],
         "cache": {
-            "kind": "prefix_state",
+            "kind": "shot_artifacts_v2",
+            "format_version": 2,
             "directory": "cache",
             "safe_prefix_shots": int(safe_prefix_shots),
             "first_changed_shot": first_changed_shot,
@@ -399,7 +403,8 @@ def h3_advance_project_record_prefix(project, shot_index, total_shots,
     })
     prefixes.sort(key=_h3_project_prefix_index)
 
-    cache["kind"] = "prefix_state"
+    cache["kind"] = "shot_artifacts_v2"
+    cache["format_version"] = 2
     cache["directory"] = "cache"
     cache["prefixes"] = prefixes
     summary = _h3_project_cache_summary(prefixes, int(total_shots), None)
@@ -477,9 +482,8 @@ def h3_advance_project_record_sampler_config(project, base_key, cache_base):
             "new_base_key": base_key,
             "updated_at": now,
         }
-    # KursatAs 2026-08-19: the project manifest records the exact
-    # sampler/cache identity that produced the prefix state. The .pt files are
-    # still the source of truth; this is the human/debuggable project index.
+    # KursatAs 2026-08-24: Record the exact sampler identity while cache-v2's
+    # verified artifact manifest remains the render-state source of truth.
     manifest["sampler"] = {
         "base_key": base_key,
         "configured_at": now,

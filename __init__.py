@@ -80,6 +80,7 @@ for _m in ("h3_multiloader",
            "h3_markdown_preview",
            "h3_video_save_player",
            "h3_project",
+           "h3_project_cache_preview",
            "h3_cartridge",
            "h3_episode_tools",
            "h3_speed_boosters"):

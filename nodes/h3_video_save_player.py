@@ -579,7 +579,10 @@ def _shape_and_dims(images, dimension_policy):
 
     import torch
 
-    if not torch.is_tensor(images):
+    # KursatAs 2026-08-24: Cache Preview exposes an indexed frame sequence so
+    # long prefixes can stream to FFmpeg without one full-timeline allocation.
+    is_frame_sequence = bool(getattr(images, "_h3_frame_sequence", False))
+    if not torch.is_tensor(images) and not is_frame_sequence:
         raise ValueError("images must be a ComfyUI IMAGE tensor.")
     if images.ndim != 4:
         raise ValueError("images must have shape [frames, height, width, channels].")

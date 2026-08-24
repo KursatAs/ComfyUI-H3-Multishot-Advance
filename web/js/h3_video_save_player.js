@@ -2,7 +2,9 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { H3_FLAT_THEME } from "./h3_flat_theme.js";
 
-const NODE_TYPES = new Set(["MultishotAdvanceVideoSavePlayer"]);
+const SAVE_PLAYER_NODE_TYPES = new Set(["MultishotAdvanceVideoSavePlayer"]);
+const CACHE_PREVIEW_NODE_TYPES = new Set(["MultishotAdvanceProjectCachePreview"]);
+const NODE_TYPES = new Set([...SAVE_PLAYER_NODE_TYPES, ...CACHE_PREVIEW_NODE_TYPES]);
 const STYLE_ID = "h3-video-save-player-style";
 const PROP_LAST_ENTRY = "h3_video_save_player_last_entry";
 const PROP_ADVANCED_EXPANDED = "h3_video_save_player_advanced_expanded";
@@ -838,9 +840,12 @@ function applyEntry(node, entry) {
     video.style.display = "none";
 
     if (!entry?.filename && !entry?.token) {
-        ui.placeholder.textContent = "Run the workflow to save and preview the video here.";
+        ui.placeholder.textContent = entry?.error
+            || (node._h3ProjectCachePreview
+                ? "Run this node to inspect the latest compatible project cache."
+                : "Run the workflow to save and preview the video here.");
         ui.placeholder.style.display = "flex";
-        ui.info.textContent = "";
+        ui.info.textContent = entry?.error ? "Project cache remains unchanged." : "";
         updatePlayerControls(node);
         return;
     }
@@ -860,7 +865,7 @@ function applyEntry(node, entry) {
 
 function install(node) {
     ensureStyle();
-    installAdvancedPanel(node);
+    if (!node._h3ProjectCachePreview) installAdvancedPanel(node);
     if (node._h3VspUI?.root) {
         applyHeight(node);
         return;
@@ -880,7 +885,9 @@ function install(node) {
     video.setAttribute("playsinline", "");
     const placeholder = document.createElement("div");
     placeholder.className = "h3-vsp-placeholder";
-    placeholder.textContent = "Run the workflow to save and preview the video here.";
+    placeholder.textContent = node._h3ProjectCachePreview
+        ? "Run this node to inspect the latest compatible project cache."
+        : "Run the workflow to save and preview the video here.";
     stage.append(video, placeholder);
 
     // KursatAs 2026-08-23: Keep controls fixed except in browser fullscreen.
@@ -1070,6 +1077,7 @@ app.registerExtension({
 
     beforeRegisterNodeDef(nodeType, nodeData) {
         if (!NODE_TYPES.has(nodeData?.name)) return;
+        const isCachePreview = CACHE_PREVIEW_NODE_TYPES.has(nodeData?.name);
 
         const origComputeSize = nodeType.prototype.computeSize;
         nodeType.prototype.computeSize = function () {
@@ -1081,6 +1089,9 @@ app.registerExtension({
 
         const origCreated = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
+            // KursatAs 2026-08-24: Reuse the proven player chrome without
+            // adding encoding controls to the read-only cache preview node.
+            this._h3ProjectCachePreview = isCachePreview;
             const r = origCreated?.apply(this, arguments);
             install(this);
             return r;
@@ -1088,6 +1099,7 @@ app.registerExtension({
 
         const origConfigure = nodeType.prototype.onConfigure;
         nodeType.prototype.onConfigure = function (info) {
+            this._h3ProjectCachePreview = isCachePreview;
             const r = origConfigure?.apply(this, arguments);
             queueMicrotask(() => {
                 install(this);
@@ -1099,6 +1111,7 @@ app.registerExtension({
 
         const origExecuted = nodeType.prototype.onExecuted;
         nodeType.prototype.onExecuted = function (message) {
+            this._h3ProjectCachePreview = isCachePreview;
             const r = origExecuted?.apply(this, arguments);
             install(this);
             const entry = entryFromMessage(message);

@@ -36,7 +36,7 @@ except Exception:
             return False
 
 
-_H3_VISIBLE_TIMELINE_WARNINGS = frozenset((
+_H3_VISIBLE_PROMPT_WARNINGS = frozenset((
     "invalid_shot_range",
     "overlapping_shot_ranges",
     "shot_range_end_out_of_range",
@@ -45,6 +45,7 @@ _H3_VISIBLE_TIMELINE_WARNINGS = frozenset((
     "missing_cut_timestamp",
     "nonincreasing_cut_time",
     "cut_time_out_of_range",
+    "undefined_subject_reference",
 ))
 
 
@@ -149,7 +150,7 @@ def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
         warning for warning in effective.warnings
         if ("runtime_autocorrected" in warning.code
             or warning.code.endswith("_runtime_ignored")
-            or warning.code in _H3_VISIBLE_TIMELINE_WARNINGS)
+            or warning.code in _H3_VISIBLE_PROMPT_WARNINGS)
     ) + tuple(builder_warnings)
     for warning in visible_warnings:
         _h3_warning(

@@ -328,7 +328,7 @@ normal output folders. The project stores editable render state:
 - the effective shot script;
 - per-shot prompt hashes;
 - sampler/cache compatibility metadata;
-- reusable raw prefix cache files.
+- reusable per-shot cache-v2 artifacts and their verified manifest.
 
 Project folders are created under:
 
@@ -385,6 +385,22 @@ If the Project node's `script` input is empty and a project with the same
 `project_name` already exists, the node loads the saved script from
 `project.json`. This is the reopen-next-day path.
 
+### Project Cache Preview
+
+Connect the Project output to `Multishot Advance Project Cache Preview` to inspect
+completed cached clips without sampling, model loading, or VAE decoding:
+
+```text
+Multishot Advance Project.project -> Multishot Advance Project Cache Preview.project
+```
+
+`prefix_index=0` selects the latest cache prefix compatible with the project's
+current prompts and sampler identity. The node can play the complete cached prefix
+or only its final clip. It verifies cache-v2 artifact sizes, SHA-256 checksums,
+sampler identity, and schema before creating a temporary player copy. Preview is
+strictly read-only: it does not prune, rewrite, invalidate, or resume the project
+cache.
+
 ## Known issues / current workaround
 
 ### Make speech intent explicit
@@ -440,6 +456,18 @@ prompt changes, compatible earlier shots can be loaded from cache and the run
 continues from the first changed shot. The cache does not improve or degrade
 quality by itself; it avoids recomputing matching work.
 
+Cache-v2 stores one `.safetensors` artifact per completed shot plus an atomically
+published `cache_manifest.json`. Each artifact contains that shot's timeline data
+and its end-of-shot resume checkpoint; earlier decoded frames and latents are not
+copied into every later prefix. Artifact size, SHA-256, prompt prefix, sampler
+identity, cache version, and state schema are checked before restore. An invalid or
+unsupported cache is treated as a recoverable cache miss, so rendering starts from
+the first required clip instead of crashing the workflow.
+
+Legacy pickle-based `.pt` shot caches are intentionally not restored. They are not
+needed by cache-v2; a writable cache-v2 initialization removes those legacy cache
+artifacts from its resolved cache folder and rebuilds state with a new render.
+
 Without Multishot Advance Project, standalone shot cache files are stored under:
 
 ```text
@@ -464,6 +492,7 @@ Restart ComfyUI and look for:
 - `Multishot Advance Prompt Builder`
 - `Multishot Advance Sampler`
 - `Multishot Advance Project`
+- `Multishot Advance Project Cache Preview`
 - `Multishot Advance Video Save/Player`
 
 If you use GGUF H3 checkpoints or GGUF text encoders, install

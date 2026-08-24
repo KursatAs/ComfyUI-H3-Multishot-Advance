@@ -566,6 +566,38 @@ def _h3_pb_secondary_subjects(text):
     return subjects[:7]
 
 
+_H3_PB_EXPLICIT_SECONDARY_SUBJECT_RE = _re.compile(
+    r"^\s*<Subject\s+([1-9]\d*)>\s*(?:(?:is\b)|[:=])?\s*(.*?)\s*$",
+    _re.IGNORECASE,
+)
+
+
+def _h3_pb_secondary_subject_map(text):
+    """Return secondary descriptions under their explicit Subject IDs."""
+    explicit = {}
+    unlabeled = []
+    for line in _h3_pb_secondary_subjects(text):
+        match = _H3_PB_EXPLICIT_SECONDARY_SUBJECT_RE.match(line)
+        if not match:
+            unlabeled.append(line)
+            continue
+        index = int(match.group(1))
+        if index == 1:
+            continue
+        body = _h3_pb_sentence(match.group(2)) or "a distinct visible subject."
+        explicit[index] = _h3_pb_join_blocks(explicit.get(index), body)
+
+    # KursatAs 2026-08-24: Explicit sparse IDs are user intent. Unlabeled
+    # entries occupy only free IDs and never compact an existing Subject 3.
+    next_index = 2
+    for body in unlabeled:
+        while next_index in explicit:
+            next_index += 1
+        explicit[next_index] = body
+        next_index += 1
+    return dict(sorted(explicit.items()))
+
+
 def _h3_pb_image_subjects(spec, n_image):
     text = str(spec or "").strip()
     if not text or n_image <= 0:
@@ -765,13 +797,14 @@ def _h3_pb_full_reference_sections(
             reference_video_audio_role))
     image_groups = _h3_pb_image_subjects(
         reference_image_groups, reference_images)
-    secondary = _h3_pb_secondary_subjects(secondary_subjects)
-    needed_subjects = max(image_groups or [1])
-    while len(secondary) + 1 < needed_subjects:
-        secondary.append(
-            "a different individual who also appears in the references.")
+    secondary = _h3_pb_secondary_subject_map(secondary_subjects)
+    for subject_index in sorted(set(image_groups or ())):
+        if subject_index > 1 and subject_index not in secondary:
+            secondary[subject_index] = (
+                "a different individual who also appears in the references.")
 
-    sources = {idx: [] for idx in range(1, len(secondary) + 2)}
+    subject_indices = [1, *sorted(secondary)]
+    sources = {idx: [] for idx in subject_indices}
     for binding in pictures:
         subject_index = image_groups[binding.index - 1] if image_groups else 1
         if not binding.standalone_definition or binding.index in dual_identity:
@@ -783,9 +816,10 @@ def _h3_pb_full_reference_sections(
     primary = _h3_pb_join_blocks(
         _h3_pb_sentence(subject_name), subject_description)
     subject_lines = [_h3_pb_subject_definition(1, primary, sources.get(1, []))]
-    for index, text in enumerate(secondary, 2):
+    for index in sorted(secondary):
         subject_lines.append(
-            _h3_pb_subject_definition(index, text, sources.get(index, [])))
+            _h3_pb_subject_definition(
+                index, secondary[index], sources.get(index, [])))
     for binding in registry.bindings:
         if binding.standalone_definition:
             subject_lines.append(
@@ -799,7 +833,7 @@ def _h3_pb_full_reference_sections(
         "<Subject 1> (appears in [Shot 1]): fully_preserved - <Subject 1> "
         "retains " + focus[0].lower() + focus[1:]
     ]
-    for index in range(2, len(secondary) + 2):
+    for index in sorted(secondary):
         retention_lines.append(
             "<Subject %d> (appears when named in a shot): fully_preserved - "
             "<Subject %d> remains visually distinct with their own face, skin, "
@@ -810,7 +844,7 @@ def _h3_pb_full_reference_sections(
                 _h3_pb_binding_retention(binding, speech_policy))
 
     who = ", ".join(
-        "<Subject %d>" % index for index in range(1, len(secondary) + 2))
+        "<Subject %d>" % index for index in subject_indices)
     task_prefix = (registry.task_type_prefix() if registry.item_count
                    else "[reference generation]")
     summary_parts = [
@@ -1727,13 +1761,13 @@ class MultishotAdvancePromptBuilder:
                 "reference_image_groups ignored: expected positive comma "
                 "counts such as 3,3")
         if image_groups:
-            defined_subjects = 1 + len(_h3_pb_secondary_subjects(
-                secondary_subjects))
-            if max(image_groups) > defined_subjects:
+            defined_subjects = {
+                1, *_h3_pb_secondary_subject_map(secondary_subjects)
+            }
+            if set(image_groups) - defined_subjects:
                 report_lines.append(
-                    "reference_image_groups names %d subject(s); generic "
-                    "definitions were added for missing secondary subject(s)"
-                    % max(image_groups))
+                    "reference_image_groups uses undefined subject IDs; generic "
+                    "definitions were added for those referenced subjects")
         if reference_subjects_out:
             report_lines.append(
                 "reference_subjects_out: %s" % reference_subjects_out)

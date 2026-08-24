@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """Shot-cache support for H3 Multishot Advance."""
 
+import datetime as _datetime
+import hashlib as _hashlib
 import json
 import os
+import tempfile as _tempfile
 
 try:
     from .h3_notify import h3_info as _h3_info
@@ -14,112 +17,433 @@ except Exception:
             return False
 
 
-_H3_SHOT_CACHE_VERSION = 1
-_H3_CACHE_KIND = "__h3_cache_kind__"
+_H3_SHOT_CACHE_VERSION = 2
+_H3_CACHE_STATE_SCHEMA_VERSION = 1
+_H3_CACHE_FORMAT = "multishot_advance_shot_cache"
+_H3_CACHE_MANIFEST_NAME = "cache_manifest.json"
+_H3_TIMELINE_FIELDS = (
+    "frames_parts",
+    "audio_parts",
+    "lat_v_parts",
+    "lat_a_parts",
+)
+_H3_OPTIONAL_TIMELINE_FIELDS = ("lat_a_parts",)
 
 
 def _h3_cache_root():
-    import os
     try:
         import folder_paths
         base = folder_paths.get_user_directory()
     except Exception:
         base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    # KursatAs 2026-08-19: use a package-specific cache root so
-    # Multishot Advance cache files do not mix with legacy H3 cache folders.
+    # KursatAs 2026-08-19: Keep Advance caches outside legacy H3 folders.
     return os.path.abspath(os.path.join(base,
                                         "multishot_advance_shot_cache"))
 
 
-def _h3_cache_tensor_bytes(t):
-    t = t.detach().cpu().contiguous()
+def _h3_cache_tensor_bytes(tensor):
+    tensor = tensor.detach().cpu().contiguous()
     try:
-        return memoryview(t.numpy()).tobytes()
+        return memoryview(tensor.numpy()).tobytes()
     except TypeError:
-        return memoryview(t.float().numpy()).tobytes()
+        return memoryview(tensor.float().numpy()).tobytes()
 
 
 def _h3_cache_fingerprint(obj):
-    import hashlib
-    h = hashlib.sha256()
+    h = _hashlib.sha256()
 
-    def feed(x):
+    def feed(value):
         try:
             import torch
-            if torch.is_tensor(x):
-                tx = x.detach().cpu().contiguous()
+            if torch.is_tensor(value):
+                tensor = value.detach().cpu().contiguous()
                 h.update(b"T")
-                h.update(str(tuple(tx.shape)).encode("utf-8"))
-                h.update(str(tx.dtype).encode("utf-8"))
-                h.update(_h3_cache_tensor_bytes(tx))
+                h.update(str(tuple(tensor.shape)).encode("utf-8"))
+                h.update(str(tensor.dtype).encode("utf-8"))
+                h.update(_h3_cache_tensor_bytes(tensor))
                 return
         except Exception:
             pass
-        if getattr(x, "is_nested", False):
+        if getattr(value, "is_nested", False):
             h.update(b"N")
-            for y in x.unbind():
-                feed(y)
-        elif isinstance(x, dict):
+            for item in value.unbind():
+                feed(item)
+        elif isinstance(value, dict):
             h.update(b"D")
-            for k in sorted(x, key=lambda v: str(v)):
-                h.update(str(k).encode("utf-8", "replace"))
-                feed(x[k])
-        elif isinstance(x, (list, tuple)):
-            h.update(b"L" if isinstance(x, list) else b"U")
-            h.update(str(len(x)).encode("ascii"))
-            for y in x:
-                feed(y)
+            for key in sorted(value, key=lambda item: str(item)):
+                h.update(str(key).encode("utf-8", "replace"))
+                feed(value[key])
+        elif isinstance(value, (list, tuple)):
+            h.update(b"L" if isinstance(value, list) else b"U")
+            h.update(str(len(value)).encode("ascii"))
+            for item in value:
+                feed(item)
         else:
             h.update(b"R")
-            h.update(repr(x).encode("utf-8", "replace"))
+            h.update(repr(value).encode("utf-8", "replace"))
 
     feed(obj)
     return h.hexdigest()
 
 
-def _h3_cache_pack(obj):
-    try:
-        import torch
-        if torch.is_tensor(obj):
-            return obj.detach().cpu().contiguous()
-    except Exception:
-        pass
-    if getattr(obj, "is_nested", False):
-        return {_H3_CACHE_KIND: "nested",
-                "items": [_h3_cache_pack(x) for x in obj.unbind()]}
-    if isinstance(obj, dict):
-        return {k: _h3_cache_pack(v) for k, v in obj.items()}
-    if isinstance(obj, tuple):
-        return {_H3_CACHE_KIND: "tuple",
-                "items": [_h3_cache_pack(x) for x in obj]}
-    if isinstance(obj, list):
-        return [_h3_cache_pack(x) for x in obj]
-    return obj
-
-
-def _h3_cache_unpack(obj):
-    if isinstance(obj, dict) and obj.get(_H3_CACHE_KIND) == "nested":
-        import comfy.nested_tensor as _nt
-        return _nt.NestedTensor([_h3_cache_unpack(x) for x in obj["items"]])
-    if isinstance(obj, dict) and obj.get(_H3_CACHE_KIND) == "tuple":
-        return tuple(_h3_cache_unpack(x) for x in obj["items"])
-    if isinstance(obj, dict):
-        return {k: _h3_cache_unpack(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_h3_cache_unpack(x) for x in obj]
-    return obj
-
-
 def _h3_cache_key(obj):
-    import hashlib
     blob = json.dumps(obj, sort_keys=True, separators=(",", ":"),
                       default=str).encode("utf-8", "replace")
-    return hashlib.sha256(blob).hexdigest()
+    return _hashlib.sha256(blob).hexdigest()
+
+
+def h3_cache_v2_prefix_key(base_key, shots, shot_index):
+    idx = max(0, int(shot_index))
+    return _h3_cache_key({"base": str(base_key or ""),
+                          "prompts": list(shots or [])[:idx]})
+
+
+def _h3_cache_sha256_file(path):
+    digest = _hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(8 * 1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _h3_cache_json_write(path, payload):
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    descriptor, tmp = _tempfile.mkstemp(
+        prefix=".%s." % os.path.basename(path), suffix=".tmp", dir=parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            descriptor = -1
+            json.dump(payload, handle, ensure_ascii=False, indent=2,
+                      sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        if descriptor >= 0:
+            os.close(descriptor)
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _h3_cache_json_read(path):
+    if not os.path.isfile(path):
+        return None
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _h3_cache_empty_manifest(base_key):
+    now = _datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    return {
+        "format": _H3_CACHE_FORMAT,
+        "version": _H3_SHOT_CACHE_VERSION,
+        "state_schema_version": _H3_CACHE_STATE_SCHEMA_VERSION,
+        "base_key": str(base_key or ""),
+        "created_at": now,
+        "updated_at": now,
+        "artifacts": [],
+    }
+
+
+def _h3_cache_manifest_is_v2(manifest, base_key=None):
+    if not isinstance(manifest, dict):
+        return False
+    if manifest.get("format") != _H3_CACHE_FORMAT:
+        return False
+    try:
+        version = int(manifest.get("version", 0))
+        schema_version = int(manifest.get("state_schema_version", 0))
+    except Exception:
+        return False
+    if version != _H3_SHOT_CACHE_VERSION:
+        return False
+    if schema_version != _H3_CACHE_STATE_SCHEMA_VERSION:
+        return False
+    if base_key is not None and str(manifest.get("base_key") or "") != \
+            str(base_key or ""):
+        return False
+    return isinstance(manifest.get("artifacts"), list)
+
+
+def _h3_cache_safe_child(root, filename):
+    root = os.path.abspath(root)
+    name = os.path.basename(str(filename or ""))
+    if not name or name != str(filename or ""):
+        raise ValueError("cache artifact filename is not local")
+    path = os.path.abspath(os.path.join(root, name))
+    if os.path.commonpath([root, path]) != root:
+        raise ValueError("cache artifact escaped its project folder")
+    return path
+
+
+def _h3_cache_tree_pack(roots):
+    import torch
+
+    tensors = {}
+    counter = [0]
+    storage_owners = {}
+
+    def tensor_for_save(value):
+        tensor = value.detach().cpu().contiguous()
+        if tensor.numel() <= 0:
+            return tensor
+        try:
+            storage = tensor.untyped_storage()
+            storage_key = (int(storage.data_ptr()), int(storage.nbytes()))
+        except Exception:
+            return tensor
+        if storage_key not in storage_owners:
+            storage_owners[storage_key] = True
+            return tensor
+        # KursatAs 2026-08-24: Safetensors rejects two mapping entries backed
+        # by one storage. Clone aliases only; unique cache tensors stay zero-copy.
+        return tensor.clone(memory_format=torch.contiguous_format)
+
+    def walk(value):
+        if getattr(value, "is_nested", False):
+            return {
+                "type": "nested",
+                "items": [walk(item) for item in value.unbind()],
+            }
+        if torch.is_tensor(value):
+            key = "tensor_%06d" % counter[0]
+            counter[0] += 1
+            tensors[key] = tensor_for_save(value)
+            return {"type": "tensor", "key": key}
+        if isinstance(value, dict):
+            return {
+                "type": "dict",
+                "items": [[walk(key), walk(item)]
+                          for key, item in value.items()],
+            }
+        if isinstance(value, tuple):
+            return {"type": "tuple", "items": [walk(item) for item in value]}
+        if isinstance(value, list):
+            return {"type": "list", "items": [walk(item) for item in value]}
+        if value is None or isinstance(value, (bool, int, float, str)):
+            return {"type": "value", "value": value}
+        raise TypeError("unsupported cache state value: %s"
+                        % type(value).__name__)
+
+    trees = {str(name): walk(value) for name, value in roots.items()}
+    return trees, tensors
+
+
+def _h3_cache_tree_unpack(tree, tensor_reader):
+    node_type = str((tree or {}).get("type") or "")
+    if node_type == "tensor":
+        return tensor_reader(str(tree.get("key") or ""))
+    if node_type == "nested":
+        import comfy.nested_tensor as nested_tensor
+        return nested_tensor.NestedTensor([
+            _h3_cache_tree_unpack(item, tensor_reader)
+            for item in tree.get("items", [])
+        ])
+    if node_type == "dict":
+        return {
+            _h3_cache_tree_unpack(pair[0], tensor_reader):
+                _h3_cache_tree_unpack(pair[1], tensor_reader)
+            for pair in tree.get("items", [])
+        }
+    if node_type == "tuple":
+        return tuple(_h3_cache_tree_unpack(item, tensor_reader)
+                     for item in tree.get("items", []))
+    if node_type == "list":
+        return [_h3_cache_tree_unpack(item, tensor_reader)
+                for item in tree.get("items", [])]
+    if node_type == "value":
+        return tree.get("value")
+    raise ValueError("unknown cache tree node: %s" % node_type)
+
+
+def _h3_cache_tree_unpack_fields(tree, tensor_reader, field_names):
+    if str((tree or {}).get("type") or "") != "dict":
+        raise ValueError("cache timeline tree is not a mapping")
+    wanted = {str(name) for name in field_names}
+    result = {}
+    for pair in tree.get("items", []):
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise ValueError("cache timeline mapping is malformed")
+        key_tree = pair[0]
+        if str((key_tree or {}).get("type") or "") != "value":
+            continue
+        key = key_tree.get("value")
+        if isinstance(key, str) and key in wanted:
+            result[key] = _h3_cache_tree_unpack(pair[1], tensor_reader)
+    return result
+
+
+def _h3_cache_artifact_index(item):
+    try:
+        return int((item or {}).get("shot_index", 0))
+    except Exception:
+        return 0
+
+
+def _h3_cache_artifact_for(manifest, shot_index):
+    target = int(shot_index)
+    for item in (manifest or {}).get("artifacts", []):
+        if isinstance(item, dict) and _h3_cache_artifact_index(item) == target:
+            return item
+    return None
+
+
+def _h3_cache_verify_artifact(cache_dir, artifact):
+    path = _h3_cache_safe_child(cache_dir, artifact.get("filename"))
+    if not os.path.isfile(path):
+        raise FileNotFoundError(os.path.basename(path))
+    expected_size = int(artifact.get("byte_size", -1))
+    actual_size = int(os.path.getsize(path))
+    if expected_size < 0 or actual_size != expected_size:
+        raise ValueError("cache artifact size mismatch")
+    expected_hash = str(artifact.get("sha256") or "")
+    if len(expected_hash) != 64 or _h3_cache_sha256_file(path) != expected_hash:
+        raise ValueError("cache artifact checksum mismatch")
+    return path
+
+
+def _h3_cache_load_artifact(cache_dir, artifact, include_resume=True,
+                            timeline_fields=None):
+    from safetensors import safe_open
+
+    path = _h3_cache_verify_artifact(cache_dir, artifact)
+    trees = artifact.get("trees") or {}
+    if not isinstance(trees.get("timeline"), dict):
+        raise ValueError("cache artifact has no timeline tree")
+    with safe_open(path, framework="pt", device="cpu") as handle:
+        keys = set(handle.keys())
+
+        def tensor_reader(key):
+            if key not in keys:
+                raise KeyError("missing cache tensor %s" % key)
+            return handle.get_tensor(key)
+
+        timeline = (
+            _h3_cache_tree_unpack_fields(
+                trees["timeline"], tensor_reader, timeline_fields)
+            if timeline_fields is not None
+            else _h3_cache_tree_unpack(trees["timeline"], tensor_reader)
+        )
+        resume = None
+        if include_resume:
+            if not isinstance(trees.get("resume"), dict):
+                raise ValueError("cache artifact has no resume tree")
+            resume = _h3_cache_tree_unpack(trees["resume"], tensor_reader)
+    return timeline, resume
+
+
+def h3_cache_v2_inventory(cache_dir):
+    cache_dir = os.path.abspath(str(cache_dir or ""))
+    manifest_path = os.path.join(cache_dir, _H3_CACHE_MANIFEST_NAME)
+    try:
+        manifest = _h3_cache_json_read(manifest_path)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "error": "cache-v2 manifest is unreadable: %s" % exc,
+            "cache_dir": cache_dir,
+            "artifacts": [],
+            "latest_prefix": 0,
+        }
+    if not _h3_cache_manifest_is_v2(manifest):
+        return {
+            "ok": False,
+            "error": "no compatible cache-v2 manifest was found",
+            "cache_dir": cache_dir,
+            "artifacts": [],
+            "latest_prefix": 0,
+        }
+
+    artifacts = sorted(
+        [dict(item) for item in manifest.get("artifacts", [])
+         if isinstance(item, dict) and _h3_cache_artifact_index(item) > 0],
+        key=_h3_cache_artifact_index,
+    )
+    contiguous = 0
+    total_bytes = 0
+    for artifact in artifacts:
+        idx = _h3_cache_artifact_index(artifact)
+        if idx != contiguous + 1:
+            break
+        try:
+            path = _h3_cache_safe_child(cache_dir, artifact.get("filename"))
+            if not os.path.isfile(path):
+                break
+            total_bytes += int(os.path.getsize(path))
+        except Exception:
+            break
+        contiguous = idx
+    return {
+        "ok": True,
+        "error": "",
+        "cache_dir": cache_dir,
+        "manifest_path": manifest_path,
+        "base_key": str(manifest.get("base_key") or ""),
+        "version": int(manifest.get("version", 0)),
+        "state_schema_version": int(manifest.get(
+            "state_schema_version", 0)),
+        "artifacts": artifacts,
+        "latest_prefix": contiguous,
+        "total_bytes": total_bytes,
+    }
+
+
+def h3_cache_v2_preview_parts(cache_dir, prefix_index=0,
+                              view_mode="complete_prefix"):
+    inventory = h3_cache_v2_inventory(cache_dir)
+    if not inventory.get("ok"):
+        raise ValueError(inventory.get("error") or "cache-v2 is unavailable")
+    latest = int(inventory.get("latest_prefix") or 0)
+    requested = int(prefix_index or 0)
+    selected = latest if requested <= 0 else requested
+    if selected <= 0 or selected > latest:
+        raise ValueError("requested prefix %d is unavailable; latest is %d"
+                         % (selected, latest))
+
+    indices = ([selected] if str(view_mode) == "last_clip_only"
+               else list(range(1, selected + 1)))
+    frames_parts = []
+    audio_parts = []
+    sample_rate = None
+    for shot_index in indices:
+        artifact = _h3_cache_artifact_for(
+            {"artifacts": inventory["artifacts"]}, shot_index)
+        if artifact is None:
+            raise ValueError("cache-v2 shot %d is unavailable" % shot_index)
+        timeline, _resume = _h3_cache_load_artifact(
+            inventory["cache_dir"], artifact, include_resume=False,
+            timeline_fields=("frames_parts", "audio_parts"))
+        if not isinstance(timeline, dict) or "frames_parts" not in timeline:
+            raise ValueError("cache-v2 shot %d has no preview frames"
+                             % shot_index)
+        frames_parts.append(timeline["frames_parts"])
+        if timeline.get("audio_parts") is not None:
+            audio_parts.append(timeline["audio_parts"])
+        artifact_sr = int(artifact.get("sample_rate") or 0)
+        if artifact_sr > 0:
+            if sample_rate is not None and sample_rate != artifact_sr:
+                raise ValueError("cache-v2 preview audio sample rates disagree")
+            sample_rate = artifact_sr
+    return frames_parts, audio_parts, int(sample_rate or 0), {
+        **inventory,
+        "selected_prefix": selected,
+        "view_mode": str(view_mode),
+        "selected_indices": indices,
+    }
 
 
 def _h3_safe_rmtree(path, root):
-    import os
     import shutil
+
     root = os.path.abspath(root)
     path = os.path.abspath(path)
     try:
@@ -140,20 +464,14 @@ def _h3_shot_cache_mode(value):
 
 
 class _H3ShotCacheSession:
-    """CPU/disk prefix cache for H3 multi-shot sampler state.
-
-    This class owns cache mode/path/restore/save mechanics. The sampler still
-    owns the render state itself, because those locals are live algorithm
-    state and should not be hidden behind cache plumbing.
-    """
+    """Versioned per-shot tensor cache for sampler resume state."""
 
     def __init__(self, mode, shots, total_shots, cache_dir=None,
                  restore_prefix_limit=None, cache_label="shot_cache",
                  write_allowed=True):
         self.mode = _h3_shot_cache_mode(mode)
         if not write_allowed and self.mode == "rebuild_cache":
-            # KursatAs 2026-08-19: read-only project mode may inspect
-            # existing prefixes but must never clear or rewrite project cache.
+            # KursatAs 2026-08-19: Read-only projects never clear cache state.
             self.mode = "use_cache"
         self.shots = list(shots)
         self.total_shots = int(total_shots)
@@ -168,13 +486,14 @@ class _H3ShotCacheSession:
         self.cache_label = str(cache_label or "shot_cache")
         self.write_allowed = bool(write_allowed)
         self.cache_dir = None
+        self.manifest_path = None
+        self.manifest = None
 
     def disable_for_streaming(self):
         self.enabled = False
         self.write_enabled = False
         print("[Multishot-Advance] shot_cache disabled for this run: "
-              "low_ram_master is using the streaming path.",
-              flush=True)
+              "low_ram_master is using the streaming path.", flush=True)
 
     def disable_due_to_error(self, exc):
         self.enabled = False
@@ -182,82 +501,69 @@ class _H3ShotCacheSession:
         print("[Multishot-Advance] shot_cache disabled: %s" % exc, flush=True)
 
     def prefix_key(self, idx):
-        return _h3_cache_key({"base": self.base_key,
-                              "prompts": self.shots[:idx]})
+        return h3_cache_v2_prefix_key(self.base_key, self.shots, idx)
 
-    def path(self, idx):
-        import os
+    def path(self, idx, content_hash):
         key = self.prefix_key(idx)
-        return os.path.join(self.cache_dir, "prefix_%02d_%s.pt"
-                            % (idx, key[:16]))
+        return os.path.join(
+            self.cache_dir, "shot_%03d_%s_%s.safetensors"
+            % (idx, key[:16], str(content_hash)[:16]))
 
-    @staticmethod
-    def _prefix_file_index(name):
-        if not (str(name).startswith("prefix_")
-                and (str(name).endswith(".pt")
-                     or str(name).endswith(".pt.tmp"))):
-            return None
-        parts = str(name).split("_", 2)
-        if len(parts) < 3:
-            return None
-        try:
-            return int(parts[1])
-        except Exception:
-            return None
+    def _write_manifest(self, manifest):
+        manifest = dict(manifest)
+        manifest["updated_at"] = \
+            _datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        _h3_cache_json_write(self.manifest_path, manifest)
+        self.manifest = manifest
 
     def prune_stale_prefixes(self, first_idx):
-        """Remove obsolete prefix files from the first re-rendered shot onward."""
         if not self.write_enabled or not self.cache_dir:
             return 0
-
-        import os
         try:
             first_idx = max(1, int(first_idx))
         except Exception:
             first_idx = 1
-        root = os.path.abspath(self.cache_dir)
-        deleted = 0
-        try:
-            entries = list(os.scandir(root))
-        except Exception:
+
+        removed = []
+        kept = []
+        for artifact in (self.manifest or {}).get("artifacts", []):
+            if _h3_cache_artifact_index(artifact) >= first_idx:
+                removed.append(artifact)
+            else:
+                kept.append(artifact)
+        if not removed:
             return 0
 
-        for entry in entries:
-            idx = self._prefix_file_index(entry.name)
-            if idx is None or idx < first_idx:
-                continue
+        updated = dict(self.manifest)
+        updated["artifacts"] = kept
+        self._write_manifest(updated)
+        for artifact in removed:
             try:
-                if not entry.is_file():
-                    continue
-                path = os.path.abspath(entry.path)
-                if os.path.commonpath([root, path]) != root:
-                    continue
-                os.remove(path)
-                deleted += 1
+                path = _h3_cache_safe_child(
+                    self.cache_dir, artifact.get("filename"))
+                if os.path.isfile(path):
+                    os.remove(path)
             except Exception:
-                # KursatAs 2026-08-23: A locked stale file must not block rendering.
                 continue
-
-        if deleted:
-            print("[Multishot-Advance] shot_cache: pruned %d stale prefix "
-                  "file(s) from clip %d onward."
-                  % (deleted, first_idx), flush=True)
-            _h3_info(
-                "Shot cache pruned %d stale prefix file(s) from clip %d onward."
-                % (deleted, first_idx),
-                topic="shot_cache", tag="MultishotAdvanceSampler",
-                timeout_ms=4000)
-        return deleted
+        print("[Multishot-Advance] shot_cache: pruned %d stale shot "
+              "artifact(s) from clip %d onward."
+              % (len(removed), first_idx), flush=True)
+        _h3_info(
+            "Shot cache pruned %d stale artifact(s) from clip %d onward."
+            % (len(removed), first_idx),
+            topic="shot_cache", tag="MultishotAdvanceSampler",
+            timeout_ms=4000)
+        return len(removed)
 
     def configure(self, base_obj):
-        import os
-        import torch as _torch
-        # KursatAs 2026-08-23: Preserve the early dependency check on cache runs.
-        _torch
+        # KursatAs 2026-08-24: Import here so missing ComfyUI dependencies
+        # disable caching without preventing the node pack from loading.
+        from safetensors.torch import save_file as _save_file
+        _save_file
+
         self.base_key = _h3_cache_key(base_obj)
         root = _h3_cache_root()
         if self.override_cache_dir:
-            # KursatAs 2026-08-23: Keep reusable state in the owning project.
             self.cache_dir = self.override_cache_dir
             delete_root = os.path.dirname(self.cache_dir)
         else:
@@ -269,45 +575,117 @@ class _H3ShotCacheSession:
                   % self.cache_dir, flush=True)
             _h3_info(
                 "Shot cache: rebuilding cache for this configuration; "
-                "existing compatible prefixes are ignored for this run.",
-                topic="shot_cache", tag="MultishotAdvanceSampler", timeout_ms=4000)
+                "existing artifacts are ignored for this run.",
+                topic="shot_cache", tag="MultishotAdvanceSampler",
+                timeout_ms=4000)
         os.makedirs(self.cache_dir, exist_ok=True)
         self.write_enabled = self.write_allowed
+        self.manifest_path = os.path.join(
+            self.cache_dir, _H3_CACHE_MANIFEST_NAME)
+
+        try:
+            loaded = _h3_cache_json_read(self.manifest_path)
+        except Exception as exc:
+            loaded = None
+            print("[Multishot-Advance] shot_cache: ignored unreadable v2 "
+                  "manifest (%s)." % exc, flush=True)
+        if _h3_cache_manifest_is_v2(loaded, self.base_key):
+            self.manifest = loaded
+        else:
+            had_manifest = loaded is not None
+            self.manifest = _h3_cache_empty_manifest(self.base_key)
+            if self.write_enabled:
+                self._write_manifest(self.manifest)
+                removed = 0
+                # KursatAs 2026-08-24: Cache-v2 is a clean break. Remove only
+                # known legacy/orphan artifacts inside this resolved cache dir.
+                for entry in os.scandir(self.cache_dir):
+                    name = entry.name
+                    legacy_name = (
+                        name.startswith("prefix_")
+                        and (name.endswith(".pt") or name.endswith(".pt.tmp")))
+                    orphan_v2 = (
+                        name.startswith("shot_")
+                        and (name.endswith(".safetensors")
+                             or name.endswith(".safetensors.tmp")))
+                    if not entry.is_file() or not (legacy_name or orphan_v2):
+                        continue
+                    try:
+                        path = os.path.abspath(entry.path)
+                        if os.path.commonpath([self.cache_dir, path]) != \
+                                self.cache_dir:
+                            continue
+                        os.remove(path)
+                        removed += 1
+                    except Exception:
+                        continue
+                if removed:
+                    print("[Multishot-Advance] shot_cache: removed %d legacy "
+                          "or orphan cache artifact(s)." % removed, flush=True)
+            legacy = any(
+                name.endswith(".pt") or name.endswith(".pt.tmp")
+                for name in os.listdir(self.cache_dir)
+            )
+            if had_manifest or legacy:
+                print("[Multishot-Advance] shot_cache: legacy or incompatible "
+                      "cache ignored; cache-v2 starts from clip 1.", flush=True)
+                _h3_info(
+                    "Legacy or incompatible project cache was ignored; "
+                    "cache-v2 will rebuild it from clip 1.",
+                    topic="shot_cache", tag="MultishotAdvanceSampler",
+                    timeout_ms=5000)
         if self.override_cache_dir:
             limit = (self.total_shots if self.restore_prefix_limit is None
                      else self.restore_prefix_limit)
-            print("[Multishot-Advance] project cache: %s | safe prefix %d/%d"
+            print("[Multishot-Advance] project cache-v2: %s | safe prefix %d/%d"
                   % (self.cache_dir, limit, self.total_shots), flush=True)
+
+    def _restore_candidate(self, idx):
+        timeline_parts = {field: [] for field in _H3_TIMELINE_FIELDS}
+        resume = None
+        for shot_index in range(1, int(idx) + 1):
+            artifact = _h3_cache_artifact_for(self.manifest, shot_index)
+            if artifact is None:
+                raise FileNotFoundError("shot %d artifact" % shot_index)
+            if str(artifact.get("prefix_key") or "") != \
+                    self.prefix_key(shot_index):
+                raise ValueError("shot %d prefix key mismatch" % shot_index)
+            timeline, candidate_resume = _h3_cache_load_artifact(
+                self.cache_dir, artifact, include_resume=shot_index == int(idx))
+            if not isinstance(timeline, dict):
+                raise ValueError("shot %d timeline is malformed" % shot_index)
+            for field in _H3_TIMELINE_FIELDS:
+                if field not in timeline:
+                    if field in _H3_OPTIONAL_TIMELINE_FIELDS:
+                        continue
+                    raise ValueError("shot %d is missing %s"
+                                     % (shot_index, field))
+                timeline_parts[field].append(timeline[field])
+            if candidate_resume is not None:
+                resume = candidate_resume
+        if not isinstance(resume, dict):
+            raise ValueError("cache checkpoint has no resume state")
+        state = dict(resume)
+        state.update(timeline_parts)
+        return state
 
     def restore_prefix(self):
         if self.mode == "rebuild_cache":
             return 0, None
 
-        import os
-        import torch as _torch
         limit = (self.total_shots if self.restore_prefix_limit is None
                  else self.restore_prefix_limit)
         for idx in range(limit, 0, -1):
-            path = self.path(idx)
-            if not os.path.isfile(path):
+            if _h3_cache_artifact_for(self.manifest, idx) is None:
                 continue
             try:
-                try:
-                    blob = _torch.load(path, map_location="cpu",
-                                       weights_only=False)
-                except TypeError:
-                    blob = _torch.load(path, map_location="cpu")
-                if (blob.get("version") != _H3_SHOT_CACHE_VERSION
-                        or blob.get("base_key") != self.base_key
-                        or blob.get("prefix_key") != self.prefix_key(idx)):
-                    continue
-                state = _h3_cache_unpack(blob["state"])
+                state = self._restore_candidate(idx)
                 resume_msg = (
                     "no sampling needed; assembling cached clips."
                     if idx >= self.total_shots else
                     "rendering starts at clip %d." % (idx + 1))
                 print("[Multishot-Advance] shot_cache HIT: restored "
-                      "%d/%d completed shot(s); %s"
+                      "%d/%d completed shot(s) from cache-v2; %s"
                       % (idx, self.total_shots, resume_msg), flush=True)
                 _h3_info(
                     "Shot cache restored %d/%d clip(s); %s"
@@ -316,38 +694,107 @@ class _H3ShotCacheSession:
                     timeout_ms=4000)
                 return int(idx), state
             except Exception as exc:
-                print("[Multishot-Advance] shot_cache: ignored unreadable prefix "
-                      "%d (%s)" % (idx, exc), flush=True)
+                print("[Multishot-Advance] shot_cache: ignored invalid v2 "
+                      "prefix %d (%s)" % (idx, exc), flush=True)
 
-        print("[Multishot-Advance] shot_cache: no compatible prefix found; "
-              "rendering from clip 1.", flush=True)
+        print("[Multishot-Advance] shot_cache: no compatible cache-v2 prefix "
+              "found; rendering from clip 1.", flush=True)
         _h3_info(
-            "Shot cache: no compatible prefix found; rendering from clip 1.",
-            topic="shot_cache", tag="MultishotAdvanceSampler", timeout_ms=4000)
+            "Shot cache: no compatible cache-v2 prefix found; rendering from "
+            "clip 1.", topic="shot_cache", tag="MultishotAdvanceSampler",
+            timeout_ms=4000)
         return 0, None
 
-    def save_prefix(self, idx, state):
+    def _save_prefix_v2(self, idx, state):
         if not self.write_enabled:
             return None
 
-        import os
-        import torch as _torch
-        path = self.path(idx)
-        tmp = path + ".tmp"
-        blob = {
-            "version": _H3_SHOT_CACHE_VERSION,
-            "base_key": self.base_key,
-            "prefix_key": self.prefix_key(idx),
-            "shot_index": int(idx),
-            "state": _h3_cache_pack(state),
+        from safetensors import safe_open
+        from safetensors.torch import save_file
+
+        idx = int(idx)
+        timeline = {}
+        for field in _H3_TIMELINE_FIELDS:
+            values = list(state.get(field) or [])
+            if len(values) < idx:
+                if field in _H3_OPTIONAL_TIMELINE_FIELDS and not values:
+                    continue
+                raise ValueError("cache state is missing %s for shot %d"
+                                 % (field, idx))
+            timeline[field] = values[idx - 1]
+        resume = {
+            key: value for key, value in state.items()
+            if key not in _H3_TIMELINE_FIELDS
         }
+        trees, tensors = _h3_cache_tree_pack({
+            "timeline": timeline,
+            "resume": resume,
+        })
+        if not tensors:
+            import torch
+            tensors["__empty__"] = torch.empty(0, dtype=torch.uint8)
+
+        path = None
+        descriptor, tmp = _tempfile.mkstemp(
+            prefix=".cache_v2_shot_%03d_" % idx,
+            suffix=".safetensors.tmp", dir=self.cache_dir)
+        os.close(descriptor)
+        old_artifacts = [
+            item for item in (self.manifest or {}).get("artifacts", [])
+            if _h3_cache_artifact_index(item) >= idx
+        ]
+        kept = [
+            dict(item) for item in (self.manifest or {}).get("artifacts", [])
+            if _h3_cache_artifact_index(item) < idx
+        ]
         try:
             os.makedirs(self.cache_dir, exist_ok=True)
-            _torch.save(blob, tmp)
+            save_file(tensors, tmp, metadata={
+                "format": _H3_CACHE_FORMAT,
+                "version": str(_H3_SHOT_CACHE_VERSION),
+                "shot_index": str(idx),
+            })
+            with safe_open(tmp, framework="pt", device="cpu") as handle:
+                available = set(handle.keys())
+                if any(key not in available for key in tensors):
+                    raise ValueError("written cache artifact is incomplete")
+            byte_size = int(os.path.getsize(tmp))
+            sha256 = _h3_cache_sha256_file(tmp)
+            # KursatAs 2026-08-24: Content-addressed artifact names preserve
+            # the last committed cache if publishing the new manifest fails.
+            path = self.path(idx, sha256)
             os.replace(tmp, path)
-            print("[Multishot-Advance] shot_cache: stored prefix %d/%d -> %s"
-                  % (idx, self.total_shots, os.path.basename(path)),
-                  flush=True)
+
+            artifact = {
+                "shot_index": idx,
+                "prefix_key": self.prefix_key(idx),
+                "filename": os.path.basename(path),
+                "byte_size": byte_size,
+                "sha256": sha256,
+                "frame_count": int(getattr(timeline["frames_parts"],
+                                           "shape", [0])[0]),
+                "audio_samples": int(getattr(timeline["audio_parts"],
+                                             "shape", [0])[-1]),
+                "sample_rate": int(resume.get("sr") or 0),
+                "trees": trees,
+                "updated_at": _datetime.datetime.now().astimezone().isoformat(
+                    timespec="seconds"),
+            }
+            updated = dict(self.manifest)
+            updated["artifacts"] = kept + [artifact]
+            self._write_manifest(updated)
+
+            for old in old_artifacts:
+                try:
+                    old_path = _h3_cache_safe_child(
+                        self.cache_dir, old.get("filename"))
+                    if old_path != path and os.path.isfile(old_path):
+                        os.remove(old_path)
+                except Exception:
+                    continue
+            print("[Multishot-Advance] shot_cache: stored cache-v2 shot "
+                  "%d/%d -> %s" % (idx, self.total_shots,
+                                     os.path.basename(path)), flush=True)
             return path
         except Exception as exc:
             self.write_enabled = False
@@ -357,32 +804,23 @@ class _H3ShotCacheSession:
             except OSError:
                 pass
             print("[Multishot-Advance] shot_cache disabled: could not write "
-                  "prefix %d (%s)" % (idx, exc), flush=True)
+                  "cache-v2 shot %d (%s)" % (idx, exc), flush=True)
             return None
 
-
-def _h3_restore_shot_cache_state(state, bank):
-    bank._entries = list(state["bank_entries"])
-    return (
-        list(state["frames_parts"]),
-        list(state["audio_parts"]),
-        list(state["lat_v_parts"]),
-        list(state["lat_a_parts"]),
-        state["sr"],
-        state["voice_block"],
-        state["cg_ref"],
-        state["last_tail"],
-        state["ho_v"],
-        state["ho_a"],
-        state["ho_taper_src"],
-        state["ho_guard"],
-        state["ho_wav_tail"],
-        state["house_frame"],
-        state["cc_mu"],
-        state["cc_cov"],
-        state["cp_prev"],
-        state["pin_sig0"],
-        state["pin_hf0"],
-        state["cg_last_raw"],
-        state["cp_trim"],
-    )
+    def save_prefix(self, idx, state):
+        if not self.write_enabled:
+            return None
+        try:
+            return self._save_prefix_v2(idx, state)
+        except Exception as exc:
+            # KursatAs 2026-08-24: Cache serialization is recoverable; a cache
+            # writer problem must never discard an otherwise completed render.
+            self.write_enabled = False
+            print("[Multishot-Advance] shot_cache disabled: cache-v2 could not "
+                  "serialize shot %s (%s)" % (idx, exc), flush=True)
+            _h3_info(
+                "Shot cache was disabled after a cache-v2 serialization error; "
+                "the render continues normally.",
+                topic="shot_cache", tag="MultishotAdvanceSampler",
+                timeout_ms=5000)
+            return None

@@ -7,11 +7,9 @@ version = "1.2.2"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 
-# Deliberately empty. Every third-party import in this pack -- torch,
-# torchaudio, psutil, av, numpy, PIL -- is already guaranteed by ComfyUI's own
-# requirements.txt. Declaring torch or torchaudio here invites pip to resolve
-# and reinstall them, which is a well-known way to replace a working CUDA build
-# with a CPU wheel on someone else's machine.
+# KursatAs 2026-08-24: Keep dependencies empty because ComfyUI already supplies
+# torch, torchaudio, safetensors, psutil, av, numpy and PIL; resolving them here
+# could replace a working CUDA build with an incompatible wheel.
 dependencies = []
 
 [project.urls]

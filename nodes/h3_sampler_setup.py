@@ -2,6 +2,11 @@
 """Pre-render setup helpers for the H3 Multishot memory sampler."""
 
 try:
+    from .h3_console import h3_console_info as _h3_console_info
+except Exception:
+    from h3_console import h3_console_info as _h3_console_info
+
+try:
     from .h3_notify import (
         h3_error as _h3_error,
         h3_info as _h3_info,
@@ -64,9 +69,9 @@ def h3_prepare_sigmas_and_sampler(model, scheduler, steps, sigmas,
     if sigmas is not None and len(sigmas) > 1:
     # KursatAs 2026-08-23: A supplied sigma schedule overrides derived settings.
         steps = int(len(sigmas)) - 1
-        print("[%s] custom sigmas supplied (%d steps): the steps and "
-              "scheduler widgets are ignored for this run."
-              % ("MultishotAdvanceSampler", steps), flush=True)
+        _h3_console_info(
+            "custom sigmas supplied (%d steps): the steps and scheduler "
+            "widgets are ignored for this run.", steps)
     else:
         sigmas = ncs.BasicScheduler().get_sigmas(model, scheduler,
                                                  steps, 1.0)[0]

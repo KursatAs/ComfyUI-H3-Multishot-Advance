@@ -9,7 +9,9 @@ from enum import Enum
 from typing import Iterable, Mapping
 
 
-H3_PROMPT_CONTRACT_REVISION = 9
+# KursatAs 2026-08-24: Revision 10 preserves sparse semantic Subject IDs and
+# reports undefined Subject usage without aborting otherwise valid renders.
+H3_PROMPT_CONTRACT_REVISION = 10
 
 
 class PromptContract(str, Enum):
@@ -1077,16 +1079,20 @@ def _validate_reference_labels(sections: Mapping[str, str]) -> tuple[PromptIssue
             "Reference labels are defined more than once: " + ", ".join(duplicates) + ".",
         ))
     tracked_set = set(tracked)
-    embedded_must_be_tracked = sorted(
+    embedded_subjects = sorted(
         label for label in available - tracked_set
-        if label.startswith("<Subject ") or label.startswith("<Audio ")
+        if label.startswith("<Subject ")
     )
-    if embedded_must_be_tracked:
+    embedded_audio = sorted(
+        label for label in available - tracked_set
+        if label.startswith("<Audio ")
+    )
+    if embedded_audio:
         issues.append(PromptIssue(
             PromptIssueLevel.ERROR,
-            "missing_standalone_definition",
-            "Subject and Audio labels need their own subject_definitions lines: "
-            + ", ".join(embedded_must_be_tracked) + ".",
+            "missing_standalone_audio_definition",
+            "Audio labels need their own subject_definitions lines: "
+            + ", ".join(embedded_audio) + ".",
         ))
     missing_retention = sorted(set(tracked) - retention_labels)
     if missing_retention:
@@ -1096,21 +1102,47 @@ def _validate_reference_labels(sections: Mapping[str, str]) -> tuple[PromptIssue
             "Tracked reference labels need retention entries: "
             + ", ".join(missing_retention) + ".",
         ))
+    undefined_subject_usage: dict[str, set[str]] = {
+        label: {"subject_definitions"} for label in embedded_subjects
+    }
     for section_name in (
             "summary", "retention_analysis", "detailed_description",
             "overall_soundscape", "non_diegetic_music"):
-        unknown = sorted(_all_labels(sections.get(section_name, "")) - available)
-        if unknown:
+        section_labels = _all_labels(sections.get(section_name, ""))
+        for label in section_labels:
+            if label.startswith("<Subject ") and label not in tracked_set:
+                undefined_subject_usage.setdefault(label, set()).add(section_name)
+        unknown_runtime = sorted(
+            label for label in section_labels - available
+            if not label.startswith("<Subject ")
+        )
+        if unknown_runtime:
             issues.append(PromptIssue(
                 PromptIssueLevel.ERROR,
                 "undefined_reference_label",
                 f"{section_name} uses labels not established in "
-                f"subject_definitions: {', '.join(unknown)}.",
+                f"subject_definitions: {', '.join(unknown_runtime)}.",
             ))
+    if undefined_subject_usage:
+        details = []
+        for label, section_names in sorted(undefined_subject_usage.items()):
+            details.append("%s in %s" % (
+                label, ", ".join(sorted(section_names))))
+        issues.append(PromptIssue(
+            PromptIssueLevel.WARNING,
+            "undefined_subject_reference",
+            "Subject labels without standalone definitions were kept unchanged: "
+            + "; ".join(details)
+            + ". Rendering continues; verify the intended Subject numbers.",
+        ))
     by_kind: dict[str, set[int]] = {}
     for match in _LABEL_RE.finditer(definitions):
         by_kind.setdefault(match.group(1).casefold(), set()).add(int(match.group(2)))
     for kind, indices in sorted(by_kind.items()):
+        # KursatAs 2026-08-24: Subject numbers are semantic names, so gaps are
+        # valid. Transport-backed Picture/Video/Audio labels stay contiguous.
+        if kind == "subject":
+            continue
         expected = set(range(1, max(indices) + 1))
         if indices != expected:
             issues.append(PromptIssue(

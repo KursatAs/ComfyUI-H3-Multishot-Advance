@@ -7,6 +7,7 @@ const THEMED_NODE_TYPES = new Set([
     "MultishotAdvanceMarkdownPreview",
     "MultishotAdvanceVideoSavePlayer",
     "MultishotAdvanceProject",
+    "MultishotAdvanceProjectCachePreview",
     "MultishotAdvanceCartridgeLoader",
     "MultishotAdvanceControls",
     "MultishotAdvanceSpeedBoosters",
