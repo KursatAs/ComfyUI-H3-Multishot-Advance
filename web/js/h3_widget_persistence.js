@@ -2163,6 +2163,130 @@ function setWidgetValue(node, name, value) {
     return true;
 }
 
+function withProjectWidgetSync(node, callback) {
+    node.__h3ProjectWidgetSyncDepth =
+        Number(node.__h3ProjectWidgetSyncDepth || 0) + 1;
+    try {
+        return callback();
+    } finally {
+        node.__h3ProjectWidgetSyncDepth = Math.max(
+            0, Number(node.__h3ProjectWidgetSyncDepth || 1) - 1);
+    }
+}
+
+function updateProjectWidgetUi(node) {
+    if (isPromptBuilderNode(node)) {
+        syncPromptBuilderDomPanelFromWidgets(node);
+        schedulePromptBuilderTextLayout(node);
+    }
+    node?.setDirtyCanvas?.(true, true);
+    app.graph?.setDirtyCanvas?.(true, true);
+}
+
+function notifyProjectPickerMismatch(node, projectName, pickedProject) {
+    const marker = `${projectName}\u001f${pickedProject}`;
+    if (node.__h3ProjectPickerMismatchMarker === marker) return;
+    node.__h3ProjectPickerMismatchMarker = marker;
+    const message = `project_name '${projectName}' replaced the stale project_picker '${pickedProject}'; the picker was reset to manual.`;
+    h3Console("warn", message);
+    window.dispatchEvent(new CustomEvent(MULTISHOT_ADVANCE_ALERT_EVENT, {
+        detail: {
+            severity: "warning",
+            title: "Multishot Advance: project selection corrected",
+            message,
+            timeout_ms: 9000,
+        },
+    }));
+}
+
+function setProjectWidgetValue(node, widget, value) {
+    if (!widget || widget.value === value) return false;
+    withProjectWidgetSync(node, () => {
+        widget.value = value;
+        widget.callback?.call(widget, value);
+    });
+    return true;
+}
+
+function reconcileProjectNamePicker(node, preferredName = undefined) {
+    if (!isProjectNode(node) && !isPromptBuilderNode(node)) return false;
+    const nameWidget = widgetByName(node, "project_name");
+    const pickerWidget = widgetByName(node, "project_picker");
+    if (!nameWidget || !pickerWidget) return false;
+
+    const projectName = String(
+        preferredName === undefined ? nameWidget.value : preferredName
+    ).trim();
+    const pickedProject = String(pickerWidget.value || "").trim();
+    if (!pickedProject || pickedProject === PROJECT_PICKER_MANUAL) return false;
+    if (!projectName) {
+        const changed = setProjectWidgetValue(node, nameWidget, pickedProject);
+        if (changed) updateProjectWidgetUi(node);
+        return changed;
+    }
+    if (projectName === pickedProject) return false;
+
+    // KursatAs 2026-08-24: A mismatched persisted pair is unsafe because the
+    // old picker could redirect a newly typed name into another project.
+    setProjectWidgetValue(node, nameWidget, projectName);
+    setProjectWidgetValue(node, pickerWidget, PROJECT_PICKER_MANUAL);
+    notifyProjectPickerMismatch(node, projectName, pickedProject);
+    updateProjectWidgetUi(node);
+    return true;
+}
+
+function installProjectNamePickerSync(node) {
+    if ((!isProjectNode(node) && !isPromptBuilderNode(node))
+            || node.__h3ProjectNamePickerSyncInstalled) return;
+    const nameWidget = widgetByName(node, "project_name");
+    const pickerWidget = widgetByName(node, "project_picker");
+    if (!nameWidget || !pickerWidget) return;
+
+    const originalNameCallback = nameWidget.callback;
+    nameWidget.callback = function (value) {
+        const result = originalNameCallback?.apply(this, arguments);
+        if (node.__h3ProjectWidgetSyncDepth
+                || node.__h3ProjectWidgetsRestoring) return result;
+        const projectName = String(nameWidget.value ?? value ?? "").trim();
+        const pickedProject = String(pickerWidget.value || "").trim();
+        if (pickedProject && pickedProject !== PROJECT_PICKER_MANUAL
+                && projectName !== pickedProject) {
+            setProjectWidgetValue(node, pickerWidget, PROJECT_PICKER_MANUAL);
+            notifyProjectPickerMismatch(node, projectName, pickedProject);
+            updateProjectWidgetUi(node);
+        }
+        return result;
+    };
+
+    const originalPickerCallback = pickerWidget.callback;
+    pickerWidget.callback = function (value) {
+        const result = originalPickerCallback?.apply(this, arguments);
+        if (node.__h3ProjectWidgetSyncDepth
+                || node.__h3ProjectWidgetsRestoring) return result;
+        const pickedProject = String(pickerWidget.value ?? value ?? "").trim();
+        if (pickedProject && pickedProject !== PROJECT_PICKER_MANUAL) {
+            setProjectWidgetValue(node, nameWidget, pickedProject);
+            node.__h3ProjectPickerMismatchMarker = "";
+            updateProjectWidgetUi(node);
+        }
+        return result;
+    };
+    node.__h3ProjectNamePickerSyncInstalled = true;
+}
+
+function resolvedProjectNameFromWidgets(node) {
+    const projectName = String(
+        widgetByName(node, "project_name")?.value || "").trim();
+    const pickedProject = String(
+        widgetByName(node, "project_picker")?.value || "").trim();
+    if (pickedProject && pickedProject !== PROJECT_PICKER_MANUAL
+            && (!projectName || pickedProject === projectName)) {
+        return pickedProject;
+    }
+    return projectName || (
+        pickedProject === PROJECT_PICKER_MANUAL ? "" : pickedProject);
+}
+
 function setPromptBuilderFields(node, state) {
     let applied = 0;
     for (const name of PROMPT_BUILDER_FIELDS) {
@@ -2257,10 +2381,12 @@ function applyProjectExecutionState(sourceNode, state) {
         const sameProject = node === sourceNode
             || String(nameWidget?.value || "").trim() === projectName;
         if (!sameProject) continue;
-        if (node === sourceNode && nameWidget) {
-            setWidgetValue(node, "project_name", projectName);
-        }
-        setWidgetValue(node, "project_picker", projectName);
+        withProjectWidgetSync(node, () => {
+            if (node === sourceNode && nameWidget) {
+                setWidgetValue(node, "project_name", projectName);
+            }
+            setWidgetValue(node, "project_picker", projectName);
+        });
         if (isPromptBuilderNode(node)) {
             syncPromptBuilderDomPanelFromWidgets(node);
             schedulePromptBuilderTextLayout(node);
@@ -2341,10 +2467,8 @@ function installPromptBuilderExternalImportHandler(node) {
 }
 
 async function loadPromptBuilderProject(node) {
-    const picked = String(widgetByName(node, "project_picker")?.value || "").trim();
-    const projectName = (picked && picked !== PROJECT_PICKER_MANUAL)
-        ? picked
-        : String(widgetByName(node, "project_name")?.value || "").trim();
+    reconcileProjectNamePicker(node);
+    const projectName = resolvedProjectNameFromWidgets(node);
     if (!projectName) {
         alert("Multishot Advance Prompt Builder: select a project or enter project_name first.");
         return;
@@ -2425,10 +2549,14 @@ app.registerExtension({
             setTimeout(() => {
                 for (const node of app.graph?._nodes || []) {
                     if (isPromptBuilderNode(node)) {
+                        installProjectNamePickerSync(node);
                         installPromptBuilderExternalImportHandler(node);
                         schedulePromptBuilderTextLayout(node);
                     }
-                    if (isProjectNode(node)) installProjectExecutionHandler(node);
+                    if (isProjectNode(node)) {
+                        installProjectNamePickerSync(node);
+                        installProjectExecutionHandler(node);
+                    }
                     if (isMultiLoaderNode(node)) applyMultiLoaderModelState(node);
                 }
             }, delay);
@@ -2437,10 +2565,12 @@ app.registerExtension({
 
     nodeCreated(node) {
         if (isPromptBuilderNode(node)) {
+            installProjectNamePickerSync(node);
             installPromptBuilderExternalImportHandler(node);
             schedulePromptBuilderTextLayout(node);
         }
         if (isProjectNode(node)) {
+            installProjectNamePickerSync(node);
             installProjectExecutionHandler(node);
         }
         if (isMultiLoaderNode(node)) {
@@ -2502,21 +2632,29 @@ app.registerExtension({
 
         const origConfigure = nodeType.prototype.onConfigure;
         nodeType.prototype.onConfigure = function (o) {
-            origConfigure?.apply(this, arguments);
             const saved = o?.properties?.[PROP];
-            if (!saved || !this.widgets?.length) {
-                if (isPromptBuilderNode(this)) {
-                    schedulePromptBuilderTextLayout(this);
+            this.__h3ProjectWidgetsRestoring = true;
+            try {
+                origConfigure?.apply(this, arguments);
+                if (saved && this.widgets?.length) {
+                    for (const w of this.widgets) {
+                        if (!(w.name in saved)) continue;
+                        const v = saved[w.name];
+                        const opts = w.options?.values;
+                        if (Array.isArray(opts) && !opts.includes(v)) continue;
+                        w.value = v;
+                        w.callback?.(v);
+                    }
                 }
-                return;
+            } finally {
+                this.__h3ProjectWidgetsRestoring = false;
             }
-            for (const w of this.widgets) {
-                if (!(w.name in saved)) continue;
-                const v = saved[w.name];
-                const opts = w.options?.values;
-                if (Array.isArray(opts) && !opts.includes(v)) continue;
-                w.value = v;
-                w.callback?.(v);
+            if (isProjectNode(this) || isPromptBuilderNode(this)) {
+                installProjectNamePickerSync(this);
+                reconcileProjectNamePicker(
+                    this,
+                    saved && "project_name" in saved
+                        ? saved.project_name : undefined);
             }
             if (isPromptBuilderNode(this)) {
                 schedulePromptBuilderTextLayout(this);

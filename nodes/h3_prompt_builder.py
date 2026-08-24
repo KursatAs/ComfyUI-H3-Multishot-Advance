@@ -198,6 +198,23 @@ def _h3_pb_project_picker_value(value):
     return _h3_project_picker_value(value)
 
 
+def _h3_pb_resolve_project_name(project_name, project_picker):
+    try:
+        from .h3_project import _h3_project_resolve_name
+    except Exception:
+        try:
+            from h3_project import _h3_project_resolve_name
+        except Exception:
+            typed_name = _h3_pb_one_line(project_name)
+            picked_name = _h3_pb_project_picker_value(project_picker)
+            if picked_name and (not typed_name or picked_name == typed_name):
+                return picked_name, "project_picker", False
+            return (typed_name, "project_name",
+                    bool(picked_name and typed_name
+                         and picked_name != typed_name))
+    return _h3_project_resolve_name(project_name, project_picker)
+
+
 _H3_PB_PRESET_SCHEMA = "multishot_advance_prompt_preset"
 _H3_PB_PRESET_VERSION = "1.4.0"
 _H3_PB_PRESET_UNCATEGORIZED = "Uncategorized"
@@ -1537,8 +1554,11 @@ class MultishotAdvancePromptBuilder:
         project_name = (_h3_pb_one_line(project_name)
                         or "My_MultiShot_Advance_Project")
         picked_project = _h3_pb_project_picker_value(project_picker)
-        if picked_project:
-            project_name = picked_project
+        project_name, project_name_source, project_picker_mismatch = (
+            _h3_pb_resolve_project_name(project_name, project_picker))
+        effective_project_picker = (
+            picked_project if project_name_source == "project_picker"
+            else "(manual / new project_name)")
         requested = max(0, _h3_pb_int(shot_count, 0))
         reference_images = _h3_pb_clamp_int(reference_images, 0, 16, 1)
         reference_videos = _h3_pb_clamp_int(reference_videos, 0, 4, 0)
@@ -1664,6 +1684,20 @@ class MultishotAdvancePromptBuilder:
                 reference_videos, reference_audios, reference_image_groups,
                 image_groups, reference_image_role, prompt_contract, task_mode,
                 reference_video_role, resolved_contract_label)
+        if project_picker_mismatch:
+            # KursatAs 2026-08-24: Preserve an explicitly typed project name
+            # when an older workflow carries a picker from another project.
+            warnings.insert(
+                0,
+                "The saved project_picker '%s' did not match project_name "
+                "'%s'; project_name was used and the stale picker was ignored."
+                % (picked_project, project_name))
+            print(
+                "[Multishot-Advance] prompt warning "
+                "project_picker_mismatch: saved picker %r was ignored in "
+                "favor of project_name %r."
+                % (picked_project, project_name),
+                flush=True)
         reference_subjects_out = _h3_pb_reference_subjects_out(
             image_groups or [])
         compiled_preview = _h3_pb_compiled_preview(
@@ -1708,7 +1742,8 @@ class MultishotAdvancePromptBuilder:
             "prompt_contract": prompt_contract,
             "resolved_prompt_contract": resolved_contract_label,
             "task_mode": task_mode,
-            "project_picker": picked_project or "(manual / new project_name)",
+            "project_picker": effective_project_picker,
+            "project_name_source": project_name_source,
             "script_text": script_out,
             "effective_shot_count": int(effective_count),
             "reference_subjects_out": reference_subjects_out,
@@ -1721,6 +1756,7 @@ class MultishotAdvancePromptBuilder:
         report_lines = [
             "Multishot Advance Prompt Builder",
             "project: %s" % project_name,
+            "project source: %s" % project_name_source,
             "identity mode: %s" % identity_mode,
             "global placement: %s" % global_placement,
             "speech policy: %s" % speech_policy,

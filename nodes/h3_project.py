@@ -7,6 +7,15 @@ import json as _json
 import os as _os
 import re as _re
 
+try:
+    from .h3_notify import h3_warning as _h3_warning
+except Exception:
+    try:
+        from h3_notify import h3_warning as _h3_warning
+    except Exception:
+        def _h3_warning(*_args, **_kwargs):
+            return False
+
 
 _MULTISHOT_ADVANCE_PROJECT_VERSION = 2
 _MULTISHOT_ADVANCE_PROJECT_TYPE = "MULTISHOT_ADVANCE_PROJECT"
@@ -65,6 +74,29 @@ def _h3_project_picker_value(value):
     if not value or value == _H3_PROJECT_PICKER_MANUAL:
         return ""
     return value
+
+
+def _h3_project_resolve_name(project_name, project_picker,
+                             project_name_override=""):
+    """Resolve explicit project names without trusting a stale picker."""
+    typed_name = str(project_name or "").strip()
+    picked_name = _h3_project_picker_value(project_picker)
+    override_name = str(project_name_override or "").strip()
+
+    # KursatAs 2026-08-24: A connected name is explicit runtime intent and must
+    # never be redirected by a picker value persisted from an earlier project.
+    if override_name:
+        return (override_name, "project_name_override",
+                bool(picked_name and picked_name != override_name))
+
+    # KursatAs 2026-08-24: The frontend keeps picker and text values equal when
+    # a project is deliberately selected. A mismatch is therefore ambiguous
+    # legacy state; preserve the visible text name instead of risking a write
+    # into an unrelated existing project.
+    if picked_name and (not typed_name or picked_name == typed_name):
+        return picked_name, "project_picker", False
+    return (typed_name, "project_name",
+            bool(picked_name and typed_name and picked_name != typed_name))
 
 
 def _h3_project_sha256_text(text):
@@ -693,12 +725,8 @@ class MultishotAdvanceProject:
     @classmethod
     def IS_CHANGED(cls, project_name, project_picker=_H3_PROJECT_PICKER_MANUAL,
                    project_name_override="", **_kwargs):
-        effective_name = str(project_name_override or "").strip()
-        if not effective_name:
-            effective_name = str(project_name or "").strip()
-        picked_project = _h3_project_picker_value(project_picker)
-        if picked_project:
-            effective_name = picked_project
+        effective_name, _source, _mismatch = _h3_project_resolve_name(
+            project_name, project_picker, project_name_override)
         # KursatAs 2026-08-24: Re-execute only when reusable project state
         # changes; timestamps alone must not invalidate an unchanged project.
         return _h3_project_runtime_revision(effective_name)
@@ -711,14 +739,22 @@ class MultishotAdvanceProject:
         mode = str(mode or "load_or_create")
         if mode not in ("load_or_create", "read_only", "rebuild_project"):
             mode = "load_or_create"
-        project_name_source = "project_name"
-        if str(project_name_override or "").strip():
-            project_name = str(project_name_override or "").strip()
-            project_name_source = "project_name_override"
         picked_project = _h3_project_picker_value(project_picker)
-        if picked_project:
-            project_name = picked_project
-            project_name_source = "project_picker"
+        project_name, project_name_source, project_picker_mismatch = (
+            _h3_project_resolve_name(
+                project_name, project_picker, project_name_override))
+
+        if project_picker_mismatch:
+            message = (
+                "The explicit project name '%s' did not match the saved "
+                "project_picker '%s'. The explicit name was used and the "
+                "stale picker was ignored."
+                % (project_name, picked_project))
+            print("[Multishot-Advance] WARNING: " + message, flush=True)
+            _h3_warning(
+                message,
+                title="Multishot Advance: project selection corrected",
+                tag="H3Project:project-picker-mismatch")
 
         slug = _h3_project_slug(project_name)
         root = _h3_project_root()
@@ -837,6 +873,10 @@ class MultishotAdvanceProject:
             f"shots: {effective_shot_count}",
             f"folder: {project_dir}",
         ]
+        if project_picker_mismatch:
+            report_lines.append(
+                "project picker mismatch: ignored stale selection %r"
+                % picked_project)
         if read_error:
             report_lines.append(f"manifest read error: {read_error}")
         elif previous is None:
