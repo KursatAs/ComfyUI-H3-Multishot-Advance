@@ -3,7 +3,7 @@ name = "ComfyUI-H3-Multishot-Advance"
 description = "Advanced multi-shot chaining for MiniMax-H3 audio+video with resumable cache, continuity controls, and unified model loading."
 # KursatAs 2026-08-19 21:05: bump minor version for the Multishot Advance Project.
 # KursatAs 2026-08-24: bump the patch release for prompt and Builder fixes.
-version = "1.2.2"
+version = "1.2.3"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 
@@ -22,5 +22,6 @@ Documentation = "https://github.com/KursatAs/ComfyUI-H3-Multishot-Advance/wiki"
 PublisherId = "kursatas"
 DisplayName = "H3 Multishot Advance"
 Icon = ""
-includes = []
+#includes = []
+includes = ["example_workflows"]
 # "requires-comfyui" = ">=1.0.0"  # ComfyUI version compatibility
