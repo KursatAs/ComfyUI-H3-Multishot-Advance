@@ -296,11 +296,8 @@ def h3_memory_sampler_input_types():
                        "~0.21s gap - an ordinary breath), with a "
                        "frame-0 keyframe pin of the previous last "
                        "frame; end_anchor + the bank carry the rest."}),
-        # NEW WIDGETS GO LAST, ALWAYS: saved canvases map widgets_values
-        # by index, and a widget inserted mid-list silently shifts every
-        # value after it on the next load (the v1.4 lesson). Sockets
-        # (IMAGE/AUDIO/forceInput STRING) take no widget slot, so their
-        # position here is free.
+        # KursatAs 2026-08-23: Append widgets to preserve positional saved values;
+        # force-input sockets do not consume widget slots.
         "reference_images": ("IMAGE", {
             "tooltip": "Optional SUBJECT/CHARACTER reference images (batch "
                        "= multiple refs, e.g. via Batch Images), carried "
@@ -423,10 +420,7 @@ def h3_memory_sampler_input_types():
                        "only: texture drift is NOT fixable after the fact, "
                        "because the only lever is blur and blur destroys "
                        "real detail along with the invented kind."}),
-        # APPEND-ONLY from here. Inserting a widget above this line shifts
-        # every saved workflow's values by one (v1.2 did exactly that with
-        # seed_per_shot, and users got "Value 4 bigger than max of 3:
-        # memory_frames" on graphs they had never edited).
+        # KursatAs 2026-08-23: This widget section is append-only for saved graphs.
         "pin_frames": (["22", "5", "39", "56"], {
             "default": "22",
             "tooltip": "context_pin only: how many frames of the previous "
@@ -481,11 +475,7 @@ def h3_memory_sampler_input_types():
                        "composition. One seed, one canvas. A scalar "
                        "rescale moves no structure, so unlike a pixel "
                        "correction it cannot blur detail."}),
-        # NEW IN 2.2.4 - appended at the very END of the optional block on
-        # purpose. widgets_values is a POSITIONAL array, so inserting a
-        # widget anywhere but the end silently shifts every value after it
-        # in workflows people have already saved. That is what produced the
-        # per-shot sharpening incident; never insert mid-list.
+        # KursatAs 2026-08-23: Continue append-only positional widget ordering.
         "reference_subjects": ("STRING", {
             "default": "",
             "tooltip": "How your reference pictures group into PEOPLE. "
@@ -518,7 +508,7 @@ def h3_memory_sampler_input_types():
                        "empty. Its audio role is independent from the visual "
                        "video role and is selected in Prompt Builder; voice "
                        "timbre enters only speech-active clips."}),
-        # APPENDED LAST (saved-graph widget order).
+        # KursatAs 2026-08-23: Appended for saved-graph compatibility.
         "low_ram_master": ("BOOLEAN", {
             "default": False,
             "tooltip": "Stream the master to disk instead of holding every "
@@ -568,5 +558,5 @@ def h3_memory_sampler_input_types():
                        "composition. For every per-clip boundary, use "
                        "continuity=flf_chain with exactly N+1 keyframe_images."}),
     },
-        # hidden inputs are not widgets, so saved workflows are unaffected
+        # KursatAs 2026-08-23: Hidden inputs do not alter saved widget order.
         "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"}}

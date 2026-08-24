@@ -3,13 +3,7 @@
 
 
 def _vhs_glitch_frames(frames, seed, strength=1.0):
-    """Diegetic VHS tracking glitch over a short frame run (join masking).
-
-    Horizontal displacement bands, a slight chroma shift, dropout flecks and
-    a noise veil, peaking mid-run and fading at both ends so the artifact
-    reads as one tape hiccup rather than a processed boundary. Deterministic
-    per seed. frames [N,H,W,C] in 0..1; returns a new tensor.
-    """
+    """Apply a seeded VHS tracking glitch that fades at both join edges."""
     import torch
     g = torch.Generator().manual_seed(seed)
     out = frames.clone()
@@ -50,7 +44,8 @@ def _vhs_glitch_audio(wav, sr, at_start, seed, ms=90):
     out = wav.clone()
     seg = out[..., :n] if at_start else out[..., -n:]
     t = torch.linspace(0, 1, n)
-    env = torch.sin(t * 3.14159265)          # fade the hiccup in and out
+    # KursatAs 2026-08-23: Fade the synthetic audio hiccup at both edges.
+    env = torch.sin(t * 3.14159265)
     hiss = 0.05 * torch.randn(seg.shape, generator=g).to(seg.device,
                                                          seg.dtype)
     seg = seg * (1.0 - 0.6 * env) + hiss * env

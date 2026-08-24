@@ -31,15 +31,7 @@ def _h3_studio_resolution(aspect_ratio, megapixels, multiple):
 
 
 class MultishotAdvanceControls:
-    """ONE set of widgets that drives BOTH stages of the studio graph.
-
-    The two-stage chain has duplicated settings (stage A's conditioning node
-    and stage B's multishot sampler each carry width/height/frames/steps/
-    sampler/scheduler). Editing one and forgetting the other produces
-    mismatched renders that fail at the concat - or worse, succeed at two
-    different qualities. This node is the single source: wire its outputs to
-    both stages and there is exactly one place to change anything.
-    """
+    """Provide one control source for both stages of a studio graph."""
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -90,8 +82,7 @@ class MultishotAdvanceControls:
                 "tooltip": "Legacy prompt-source flag. OFF = manual prompt "
                            "entry; ON = external prompt-set source when the "
                            "workflow provides its own switch."}),
-            # EXTEND TAKE (2026-08-17): give it a length instead of shots x
-            # frames. 0 = off (everything above behaves exactly as before).
+            # KursatAs 2026-08-23: Zero preserves manual shot control.
             "take_seconds": ("FLOAT", {
                 "default": 0.0, "min": 0.0, "max": 600.0, "step": 0.5,
                 "tooltip": "EXTEND TAKE: 0 = off. Any other value = the length "

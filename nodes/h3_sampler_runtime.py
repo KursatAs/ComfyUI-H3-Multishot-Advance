@@ -46,13 +46,7 @@ def _solattn_inner_layout_init(fn):
 
 
 def h3_motion_context_allow_solattn_layout(mc_cls):
-    """Allow H3 Motion-Context to compose with Sol-Attn's neutral layout hook.
-
-    Motion-Context normally refuses any foreign PackedLayout wrapper. Sol-Attn's
-    H3 wrapper is different: it calls the original constructor unchanged and
-    only records the target video span for its attention hook. Letting
-    Motion-Context install over that wrapper preserves both behaviors.
-    """
+    """Compose Motion-Context with Sol-Attn's neutral H3 layout wrapper."""
     try:
         import comfy.ldm.minimax.model as mmodel
         import sys as sys_mod
@@ -125,9 +119,8 @@ def _motion_context_class_or_fail():
     if mc_cls is not None:
         return mc_cls
 
-    # ethanfel's ComfyUI-MiniMaxH3-Contex-Loop is a fork of the same project,
-    # but it deliberately does NOT re-register MiniMaxH3MotionContext - that id
-    # stays with upstream, by its own design.
+    # KursatAs 2026-08-23: The complementary Context-Loop fork intentionally
+    # leaves MiniMaxH3MotionContext registration to the upstream pack.
     fork = any(
         key in core_nodes.NODE_CLASS_MAPPINGS
         for key in ("MiniMaxH3ChainLoopStart",
@@ -222,10 +215,7 @@ def _preflight_motion_context_hook(module, ensure_name, checker_name,
     return True
 
 
-# KursatAs 2026-08-23: Resolve and validate lazy Motion-Context hooks once,
-# after cache restoration but before the first sampling call. A missing pack or
-# a changed private preflight API is recoverable; an explicit hook rejection is
-# not, because continuing would postpone the same failure to a later clip.
+# KursatAs 2026-08-23: Validate uncached context_pin hooks before sampling.
 def h3_preflight_context_pin(continuity, total_shots, render_start):
     """Resolve early readiness while preserving recoverable fallback paths."""
     if (continuity != "context_pin"
@@ -275,9 +265,8 @@ def h3_preflight_context_pin(continuity, total_shots, render_start):
             "remains active." % " and ".join(missing_checks))
         print("[Multishot-Advance] WARNING: " + msg, flush=True)
         _h3_warning(msg, topic="context_pin", tag="MultishotAdvanceSampler")
-        # KursatAs 2026-08-23: Keep the original just-in-time lookup path when
-        # this installed version cannot be certified early. That preserves its
-        # own future/legacy setup logic instead of treating uncertainty as ready.
+        # KursatAs 2026-08-23: Preserve just-in-time setup when early private
+        # hook verification is unavailable.
         return _H3_MC_LOOKUP_AT_USE
     else:
         print("[Multishot-Advance] context_pin preflight: Motion-Context "
@@ -287,8 +276,7 @@ def h3_preflight_context_pin(continuity, total_shots, render_start):
 
 
 def _renorm_context_pin(pin_src, pin_sig0):
-    # BEFORE the noise: pin_noise is scaled to sigma, so the renorm has to land
-    # first or it would be measuring a sigma the noise is about to change.
+    # KursatAs 2026-08-23: Renormalize before sigma-scaled pin noise.
     zr = pin_src["samples"]
     v0 = zr.unbind()[0] if getattr(zr, "is_nested", False) else zr
     sigma = float(v0.float().std())
@@ -313,11 +301,8 @@ def _renorm_context_pin(pin_src, pin_sig0):
 
 
 def _flatten_context_pin(pin_src, pin_hf0, cg_ref, cg_last_raw):
-    # THE OTHER HALF OF FLATTEN. chain_gain_control=flatten levels decoded
-    # frames and the bank, but context_pin carries the previous shot's RAW
-    # LATENTS - and their accreted fine detail is what the next shot conditions
-    # on. Level the pin's high-frequency energy to shot 1's tail before it is
-    # pinned. Video half only. After renorm, before pin_noise.
+    # KursatAs 2026-08-23: Match the raw video pin's high-frequency energy to
+    # shot 1 before applying pin noise.
     import torch.nn.functional as functional
 
     zr = pin_src["samples"]
@@ -373,18 +358,15 @@ def _flatten_context_pin(pin_src, pin_hf0, cg_ref, cg_last_raw):
 
 
 def _noise_context_pin(pin_src, pin_noise, shot_seed):
-    # noised clean condition, applied to the carrier. The pin is this model's
-    # own output; left pristine the model treats it as ground truth and adds
-    # detail on top of detail, once per hop. Seeded so same-seed A/B arms are
-    # comparable. Only the VIDEO half is noised; noising the audio component
-    # dulls the voice.
+    # KursatAs 2026-08-23: Add reproducible variance-preserving noise only to
+    # the video carrier, preventing texture ratchet without dulling audio.
     import torch
 
     t = float(pin_noise)
     sigmas = []
 
     def noise_one(z):
-        # Variance-preserving, scaled to the latent's OWN standard deviation.
+        # KursatAs 2026-08-23: Scale noise to the latent's own deviation.
         generator = torch.Generator(device=z.device).manual_seed(
             shot_seed ^ 0x91EE)
         sigma = z.float().std()
@@ -434,9 +416,7 @@ def h3_apply_context_pin(cond, continuity, si, cp_prev, video_vae, latent,
     if mc_cls is None:
         return cond, 0, pin_sig0, pin_hf0
 
-    # The pin is raw latents from the PREVIOUS shot, sampled at full
-    # resolution. Pass 1 runs on a smaller grid, so the pin has to be resampled
-    # onto that grid or the shapes do not meet.
+    # KursatAs 2026-08-23: Match a previous full-resolution pin to pass 1's grid.
     pin_src = cp_prev
     if two_pass_upscale and cp_prev is not None:
         pin_src = _upscale_av_exact(tp_tr, cp_prev, tp_lat_h1, tp_lat_w1)
@@ -485,9 +465,8 @@ def h3_patch_handoff_guider(guider, model, latent, spine, si, frames_per_shot,
             or (continuity == "latent_handoff" and ho_v is not None)):
         return guider
 
-    # one denoise trajectory: every model call sees the previous shot's tail
-    # latents, renoised to the CURRENT sigma, sitting in the overlap slots of
-    # both streams. The prediction then continues that state.
+    # KursatAs 2026-08-23: Inject the previous tail at current sigma throughout
+    # one denoise trajectory.
     import torch
     from comfy.ldm.minimax.model import time_shift_sigma as time_shift_sigma
 
@@ -513,9 +492,7 @@ def h3_patch_handoff_guider(guider, model, latent, spine, si, frames_per_shot,
     audio_shape = tuple(comps0[1].shape) if len(comps0) > 1 else None
     spine_segment = None
     if spine is not None and audio_shape is not None:
-        # this shot's time-slice of the spine: shots advance by
-        # (frames_per_shot - trim) in output time, and the trim depends on the
-        # continuity mode.
+        # KursatAs 2026-08-23: Slice the spine on the delivered output timeline.
         audio_start = int(round(si * (frames_per_shot - trim) / 24.0 * 40.0))
         audio_start = max(0, min(
             audio_start, max(0, spine.shape[-1] - 1)))
@@ -564,9 +541,7 @@ def h3_patch_handoff_guider(guider, model, latent, spine, si, frames_per_shot,
                     xv[:, :, _r0:_r0 + tv.shape[2]] = _ms.noise_scaling(
                         step_video, torch.randn_like(tv), tv)
                     if _tp > 0 and _tsrc is not None:
-                        # graded taper: bias the rows AFTER the hard lock
-                        # toward the previous tail at linearly decaying
-                        # strength, so the pose has a ramp instead of a cliff.
+                        # KursatAs 2026-08-23: Taper pose influence after the lock.
                         t0 = _r0 + tv.shape[2]
                         tn = min(_tp, xv.shape[2] - t0)
                         if tn > 0:
@@ -580,12 +555,9 @@ def h3_patch_handoff_guider(guider, model, latent, spine, si, frames_per_shot,
                                     (1.0 - weight) * xv[:, :, t0 + index]
                                     + weight * target)
 
-                # AUDIO stays locked through EVERY step: video release exists
-                # so detail steps can reconcile texture, but audio content must
-                # be exact.
+                # KursatAs 2026-08-23: Keep audio locked after video release.
                 if _Na and _hs is not None:
-                    # spine mode: the WHOLE audio stream is a locked slice of
-                    # one continuous track - nothing left for the model to plan.
+                    # KursatAs 2026-08-23: Spine mode supplies the full audio slice.
                     xa = x[:, 0, _Nv:_Nv + _Na].reshape(
                         (x.shape[0],) + _as[1:])
                     ts = _hs.to(device=x.device, dtype=x.dtype) * _asc

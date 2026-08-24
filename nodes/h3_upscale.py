@@ -34,18 +34,10 @@ def _up_model_list():
 
 
 def _load_up_model(name):
-    """Load an upscale model by NAME, through ComfyUI's own loader node.
-
-    Do not reimplement this. The first version here copied the loader's body
-    from an older ComfyUI - state dict, spandrel, eval() - and missed that the
-    current one also attaches a CoreModelPatcher, which ImageUpscaleWithModel
-    then reads as upscale_model.patcher.load_device. It crashed AFTER shot 1
-    had rendered. Calling the real node means this cannot drift out of sync
-    with whatever ComfyUI does next.
-    """
+    """Load an upscale model through ComfyUI's current loader node."""
     from comfy_extras.nodes_upscale_model import UpscaleModelLoader
     out = UpscaleModelLoader().load_model(name)
-    # the V3 node API returns a NodeOutput; older returns a plain tuple
+    # KursatAs 2026-08-23: Accept both V3 NodeOutput and legacy tuple results.
     for attr in ("result", "results"):
         if hasattr(out, attr):
             out = getattr(out, attr)
@@ -64,17 +56,7 @@ def _load_up_model(name):
 
 
 def _write_shot_mp4(imgs, wav, sr, prefix, label, tag):
-    """Write one decoded shot to disk immediately, and never let that kill
-    the render.
-
-    A long chain represents hours of GPU time that only becomes a file at
-    the very end, when the master is muxed. Anything that fails after the
-    last shot - a mux OOM, a full disk, a cancelled tab - has historically
-    destroyed every shot at once (issue #13). Each shot written as it
-    decodes turns that from lost work into a joining job.
-
-    Returns the path written, or None (already reported) on failure.
-    """
+    """Save a decoded shot without allowing save failure to stop rendering."""
     try:
         import os
         from fractions import Fraction
@@ -98,12 +80,7 @@ def _write_shot_mp4(imgs, wav, sr, prefix, label, tag):
 
 
 def _up_model_factor(model, default=4.0):
-    """The fixed enlargement factor of a loaded upscale model.
-
-    Needed to predict output size before anything is upscaled. ESRGAN-family
-    models expose it as `scale`; fall back to 4x, which is what almost every
-    model in circulation is, rather than refusing to predict.
-    """
+    """Return a model's fixed enlargement factor for cost prediction."""
     for attr in ("scale", "scale_factor", "upscale_factor"):
         v = getattr(model, attr, None)
         if v is None:
@@ -117,16 +94,7 @@ def _up_model_factor(model, default=4.0):
 
 
 def _upscale_frames(imgs, scale, model, tag):
-    """Enlarge decoded frames, AFTER sampling. Pixels, never latents.
-
-    The old two-pass path interpolated the raw latent between passes; H3's
-    latent is not spatially smooth, so that landed off-manifold and produced
-    colour noise no matter how the schedule was split. Anything done here is
-    downstream of the VAE, so it cannot leave the manifold - the worst case is
-    a soft picture, not a broken one.
-
-    Per shot, so peak memory is one shot's frames rather than the whole chain.
-    """
+    """Upscale decoded pixels one shot at a time."""
     if model is None and (not scale or abs(scale - 1.0) < 1e-6):
         return imgs
     import comfy.utils
@@ -136,10 +104,8 @@ def _upscale_frames(imgs, scale, model, tag):
         import comfy.model_management as _mm
         import os as _os
         import torch as _t
-        # Chunked. One call with every frame allocates the whole upscaled batch
-        # in fp32 on the CPU on top of the input - 11 GB for 243 frames at
-        # 1472x2560, which is where a 12-shot 736x1280 run died after two hours.
-        # Writing into a preallocated output holds (output + one chunk) instead.
+        # KursatAs 2026-08-23: Preallocate output and process chunks to avoid a
+        # second full fp32 shot allocation.
         _n = int(imgs.shape[0])
         _ch = max(1, int(_os.environ.get("H3_UPSCALE_CHUNK", "16")))
         if _n > _ch:
@@ -153,15 +119,11 @@ def _upscale_frames(imgs, scale, model, tag):
             imgs = _out
         else:
             imgs = ImageUpscaleWithModel().upscale(model, imgs)[0]
-        # Free it AT ONCE. Left resident it survives into the next shot, and
-        # the DiT can then only load partially - measured 18.5 s/it on shot 1
-        # (full load) against 349 s/it on shot 2 (431 MB offloaded), a 19x
-        # collapse from ~65 MB of upscaler weights holding the door open.
+        # KursatAs 2026-08-23: Evict the upscaler before the next DiT load.
         try:
             _upscale_device = (getattr(model, "load_device", None)
                                or _mm.get_torch_device())
-            # Device-scoped model-management eviction also tears down Dynamic
-            # VRAM arenas. A bare module.to(cpu) can leave those pages behind.
+            # KursatAs 2026-08-23: Model management also releases DynamicVRAM arenas.
             _mm.free_memory(1e30, _upscale_device)
             _mm.soft_empty_cache()
         except Exception as _e:
@@ -171,7 +133,7 @@ def _upscale_frames(imgs, scale, model, tag):
         print("[%s] upscale: model %dx%d -> %dx%d" %
               (tag, w, h, int(imgs.shape[2]), int(imgs.shape[1])), flush=True)
         if scale and abs(scale - 1.0) > 1e-6:
-            # the model has a fixed factor; land on the size actually asked for
+            # KursatAs 2026-08-23: Resize the fixed-factor result to requested size.
             th, tw = int(round(h * scale)), int(round(w * scale))
             x = imgs.movedim(-1, 1)
             x = comfy.utils.common_upscale(x, tw, th, "lanczos", "disabled")
@@ -205,12 +167,7 @@ _UPSCALER_UTILS = None
 
 
 def _load_upscaler_utils():
-    """Load ComfyUI-MiniMaxH3_LatentUpscaler's utils.py by path (cached).
-
-    Two-pass upscale reuses that pack's NestedTensor upscale + CONST re-noise
-    math rather than duplicating it. Works whether this file is installed
-    loose in custom_nodes or inside ComfyUI-H3-Multishot-Advance/.
-    """
+    """Load and cache the optional latent-upscaler utility module."""
     global _UPSCALER_UTILS
     if _UPSCALER_UTILS is not None:
         return _UPSCALER_UTILS
@@ -250,18 +207,14 @@ def _load_upscaler_utils():
 
 
 def _upscale_av_exact(tr, latent_dict, target_h, target_w):
-    """Spatially upscale the VIDEO member of an AV latent to EXACT latent dims.
-
-    The pack's own upscaler works from a single scale_by, which can round to a
-    grid one cell off the requested resolution; sampling to a fixed widget
-    resolution needs exact dims so every shot decodes to width x height.
-    """
+    """Resize only the video member of an AV latent to exact grid dimensions."""
     import torch.nn.functional as F
     members, was_nested = tr.extract_tensor(latent_dict["samples"])
     v = members[0]
     orig = tuple(v.shape)
     x = v
-    if len(orig) > 4:  # [B,C,T,H,W] -> [B*T,C,H,W]
+    # KursatAs 2026-08-23: Flatten time for 2D spatial interpolation.
+    if len(orig) > 4:
         x = x.reshape(orig[0], orig[1], -1, orig[-2], orig[-1])
         x = x.movedim(2, 1).reshape(-1, orig[1], orig[-2], orig[-1])
     x = F.interpolate(x, size=(target_h, target_w), mode="bilinear",

@@ -8,8 +8,7 @@ def h3_decode_shot_outputs(out, continuity, handoff_taper, ho_rows, ho_acols,
                            ho_taper_src=None, ho_v=None, ho_a=None):
     lat = out["samples"]
     if continuity == "context_pin":
-        # the WHOLE AV latent, exactly as sampled - the next shot pins its tail
-        # bit-identically, no decode in the path.
+        # KursatAs 2026-08-23: Preserve the exact AV latent for the next pin.
         cp_prev = {"samples": out["samples"]}
 
     audio_lat = None
@@ -18,9 +17,8 @@ def h3_decode_shot_outputs(out, continuity, handoff_taper, ho_rows, ho_acols,
         audio_lat = comps[1] if len(comps) > 1 else None
         lat = comps[0]
 
-    # issue #12: keep each shot's latent exactly as sampled. Trimming here
-    # would be throwing the pin material away on the user's behalf, and the pin
-    # is the part that cannot be recovered later.
+    # KursatAs 2026-08-23: Export untrimmed shot latents so pin material remains
+    # recoverable outside the sampler.
     lat_v_parts.append(lat.detach().cpu())
     if audio_lat is not None:
         lat_a_parts.append(audio_lat.detach().cpu())

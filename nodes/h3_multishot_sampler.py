@@ -1,14 +1,5 @@
 # -*- coding: utf-8 -*-
-"""H3 multishot sampler node - single-script prompting for the
-MiniMax H3 chained workflow.
-
-Accepts these script formats:
-  - JSON: {"prompts": ["shot 1 ...", "shot 2 ...", "shot 3 ..."]}
-  - plain text with --- separators between shots
-Feeds up to 4 shot prompts as separate STRING outputs. Missing shots fall
-back to the previous shot's prompt so a 2-shot script still runs a 3-shot
-graph without erroring.
-"""
+"""MiniMax H3 chained sampling from JSON or --- separated clip prompts."""
 import json
 import re
 
@@ -278,20 +269,14 @@ def _h3_fail(message, exc_type=RuntimeError,
 
 
 def _repair_json(text):
-    """Parse JSON, auto-closing unterminated brackets/quotes.
-
-    Long multi-prompt scripts get truncated or lose their final brace all the
-    time (a 4,500-char script with the closing '}' missing is not a typo the
-    author can see). Returns (data, note): data is None on real failure and
-    note carries the error; note is a description when a repair was applied,
-    or "" when the text parsed clean.
-    """
+    """Parse JSON and report safe repairs for unfinished delimiters."""
     try:
         return json.loads(text), ""
     except json.JSONDecodeError as e:
-        first_err = str(e)   # bind now; Python clears the except-name on exit
+        # KursatAs 2026-08-23: Preserve the error beyond the except scope.
+        first_err = str(e)
 
-    # walk the text tracking string state, then close what is still open
+    # KursatAs 2026-08-23: Track strings before closing unfinished containers.
     stack, in_str, esc = [], False, False
     for ch in text:
         if in_str:
@@ -319,7 +304,7 @@ def _repair_json(text):
     if candidate.endswith(","):
         candidate = candidate[:-1]
         fixes.append("dropped a trailing comma")
-    # trailing comma before a closer, e.g.  ["a","b",]  or  {"k":1,}
+    # KursatAs 2026-08-23: Remove commas immediately before a closer.
     cleaned = re.sub(r",(\s*[\]}])", r"\1", candidate)
     if cleaned != candidate:
         candidate = cleaned
@@ -383,22 +368,7 @@ def _parse_script(text):
 
 
 class MultishotAdvanceSampler:
-    """Multishot with a MEMORY BANK.
-
-    There is no keyframe here. Shots are not continued pixel-wise from their
-    predecessor; each is generated fresh and held together by a bank of past
-    shots injected as reference conditioning. That architecture is why chains
-    do not accumulate texture drift: a shot is
-    never a pure function of the shot before it, because the bank always
-    contains the beginning of the episode.
-
-    Bank slot = a short video clip from the MIDDLE of a shot + the audio under
-    it, injected as an H3 `video_audio` reference. The first `bank_pinned`
-    slots are never evicted; the rest is a bounded recency window.
-
-    REQUIRES a ref2va checkpoint - reference rows are what this node is built
-    on, and fl2va was not trained with them.
-    """
+    """Sample chained clips with pinned and recent reference-bank slots."""
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -431,16 +401,9 @@ class MultishotAdvanceSampler:
 
     @classmethod
     def VALIDATE_INPUTS(cls, memory_frames):
-        # Naming memory_frames here hands ITS range check to us and leaves
-        # every other input on ComfyUI's own validation.
-        #
-        # Out of range almost never means the user typed it. v1.2 inserted
-        # seed_per_shot at widget index 8, ahead of memory_frames, so a
-        # workflow saved on v1.0/v1.1 reads its old anchor_frames (0-9) into
-        # memory_frames (0-3) - and the stock message, "Value 4 bigger than
-        # max of 3", sends people hunting a dial they never touched. The JS
-        # extension repairs that on load; this is the backstop for anyone
-        # running with custom frontend extensions disabled.
+        # KursatAs 2026-08-23: Own only this range check so legacy positional
+        # widget shifts receive an actionable message without replacing stock
+        # validation for other inputs.
         if not 0 <= int(memory_frames) <= 3:
             return (f"memory_frames is {memory_frames}, but the range is 0-3 "
                     f"(H3 holds at most 3 references, pinned + recent).\n"
@@ -473,23 +436,11 @@ class MultishotAdvanceSampler:
             low_ram_master=False, audio_pin_frames=0, shot_cache="use_cache",
             project=None, first_frame=None, last_frame=None,
             prompt=None, extra_pnginfo=None):
-        # Keep the hidden PROMPT before anything can shadow it: the shot loop
-        # rebinds `prompt` to this shot's conditioning TEXT, so by finalize()
-        # the API graph is gone and the streamed master was tagged with the
-        # last shot's script (24 GB test-lab finding F014, 2026-08-16 - core SaveVideo wrote
-        # a 42-node dict, the streamed master a 1254-char string, same run).
+        # KursatAs 2026-08-23: Preserve API metadata before `prompt` is rebound
+        # to per-shot conditioning text.
         _api_prompt, _api_pnginfo = prompt, extra_pnginfo
-        # two_pass_upscale is REMOVED as of 2.1.3. It spatially interpolated
-        # the raw latent between passes, and H3's latent is not a spatially
-        # smooth representation - interpolated values land off-manifold and
-        # pass 2, running at low sigma, has no room to pull them back. Three
-        # A/Bs at the previously documented recipe (14 steps, beta57) came
-        # back as colour-noise mush against clean single-pass controls, with
-        # shot 1 - which carries no pin at all - destroyed identically, so it
-        # was never about the chaining. Upscaling now happens AFTER decode
-        # (output_scale / upscale_model), where it cannot leave the manifold.
-        # The branches below are kept only so the diff stays readable; they
-        # are unreachable.
+        # KursatAs 2026-08-23: Latent two-pass upscaling remains disabled;
+        # post-decode pixel upscaling avoids off-manifold interpolation.
         two_pass_upscale = False
         upscale_factor, pass1_fraction, upscale_audio_denoise = 1.5, 0.4, 0.35
         sampler_name, scheduler = h3_apply_sampler_overrides(
@@ -507,12 +458,10 @@ class MultishotAdvanceSampler:
         steps, sigmas, sampler = h3_prepare_sigmas_and_sampler(
             model, scheduler, steps, sigmas, sampler_name, ncs)
 
-        # --- voice anchor: encode ONCE, ride in every shot's conditioning ---
-        # The bank already carries voice from shot 2 on, but shot 1 renders
-        # against an empty bank; an explicit ref covers the whole chain.
+        # KursatAs 2026-08-23: Encode an explicit voice once for every shot.
         voice_block = _h3_build_voice_anchor(audio_vae, voice_ref)
 
-        # --- subject/character reference images: encode ONCE, fixed slots ---
+        # KursatAs 2026-08-23: Encode subject references once in fixed slots.
         ref_image_items, ref_image_blocks = _h3_build_reference_image_slots(
             mmh3, video_vae, reference_images, reference_image_size,
             width, height)
@@ -540,7 +489,7 @@ class MultishotAdvanceSampler:
         _stream_assembler = h3_make_stream_assembler(
             low_ram_master, join_fx, color_level)
 
-        _lat_v_parts, _lat_a_parts = [], []   # issue #12: raw per-shot latents
+        _lat_v_parts, _lat_a_parts = [], []
         upscale_model = h3_load_upscale_model(
             upscale_model_name, output_scale, width, height, frames_per_shot,
             len(shots))
@@ -553,7 +502,7 @@ class MultishotAdvanceSampler:
         _HO_R0 = _geom["ho_r0"]
         _HO_ACOLS = _geom["ho_acols"]
         _OV_HO = _geom["ov_ho"]
-        _spine = None          # encoded audio spine (guide_audio)
+        _spine = None
         _TRIM = _geom["trim"]
         if guide_audio is not None:
             _gw3, _g_sr = _wav_for_vae(audio_vae, guide_audio, "audio spine")
@@ -566,10 +515,8 @@ class MultishotAdvanceSampler:
                      _gw3.shape[-1] / float(_g_sr)),
                   flush=True)
             if two_pass_upscale:
-                # the spine lock lives in a predict_noise patch built around
-                # ONE guider; pass 2 runs its own guider, so half the
-                # trajectory would sample unlocked audio and the voice would
-                # move exactly where the spine exists to hold it still
+                # KursatAs 2026-08-23: An audio spine cannot span two separate
+                # guider trajectories.
                 _msg = (
                     "two_pass_upscale cannot be combined with an audio spine "
                     "(guide_audio). The spine locks audio through every "
@@ -582,10 +529,7 @@ class MultishotAdvanceSampler:
             chain_gain_control, continuity, n, bank_pinned, cap, _is_fl,
             bank_clip_frames, _jb_grid)
 
-        # KursatAs 2026-08-18: shot_cache is a CPU/disk prefix cache,
-        # not a GPU cache. A cache hit restores the exact sampler state after
-        # the last unchanged --- prompt and starts rendering at the first
-        # changed shot, so prompt edits near the end do not re-pay shot 1..N.
+        # KursatAs 2026-08-23: Restore unchanged CPU/disk prefixes only.
         _project_active = h3_advance_project_active(project)
         _prompt_builder_state = (
             project.get("prompt_builder_state")
@@ -666,11 +610,7 @@ class MultishotAdvanceSampler:
                             project, _cache.base_key, _base_obj)
                     _cache_start, _state = _cache.restore_prefix()
                     if _cache_start < n:
-                        # KursatAs 2026-08-21: prompt edits create new prefix
-                        # keys from the first changed shot onward. The old
-                        # files are no longer reachable but can be huge, so
-                        # prune that stale tail before writing the replacement
-                        # prefixes. Read-only project mode has write disabled.
+                        # KursatAs 2026-08-23: Prune the replaced writable cache tail.
                         _cache.prune_stale_prefixes(_cache_start + 1)
                     if _state is not None:
                         (
@@ -684,10 +624,7 @@ class MultishotAdvanceSampler:
                 except Exception as _e:
                     _cache.disable_due_to_error(_e)
 
-        # KursatAs 2026-08-23: Motion-Context installs its process-wide hooks
-        # lazily, but context_pin first consumes them only after clip 1 exists.
-        # Preflight after cache restore avoids both a delayed clip-2 failure and
-        # a false failure when every requested clip came from a valid cache.
+        # KursatAs 2026-08-23: Preflight uncached context_pin work before clip 1.
         try:
             _motion_context_cls = h3_preflight_context_pin(
                 continuity, n, _cache_start)
@@ -698,10 +635,7 @@ class MultishotAdvanceSampler:
 
         for si, prompt in enumerate(shots[_cache_start:], start=_cache_start):
             shot_seed = (seed + si) if seed_per_shot else seed
-            # KursatAs 2026-08-19: decide per-shot whether foreground
-            # speech is explicitly requested. Defaulting to silent is deliberate
-            # because the failure mode is invented speech when the prompt only
-            # asked for action/ambience.
+            # KursatAs 2026-08-23: Default to silence unless speech is explicit.
             if (_prompt_builder_state
                     and _prompt_builder_state.get("speech_policy") == "force_silent"):
                 speech_active, speech_reason = False, "builder force_silent"
@@ -765,10 +699,8 @@ class MultishotAdvanceSampler:
                 speech_active=speech_active,
                 prompt_builder_state=_prompt_builder_state)
 
-            # context_pin: reuse the Motion-Context node as a library via
-            # the registry - OUR features (bank, colour levels, join fx)
-            # stay; THEIR mechanism (interior latent pin + timeline audio
-            # ref + payload coexistence patches) rides on the conditioning.
+            # KursatAs 2026-08-23: Compose Motion-Context conditioning with
+            # this sampler's bank, color and join features.
             state.cp_trim = 0
             cond, state.cp_trim, state.pin_sig0, state.pin_hf0 = \
                 h3_apply_context_pin(
@@ -779,10 +711,8 @@ class MultishotAdvanceSampler:
                 state.cg_last_raw, pin_noise, shot_seed, audio_pin_frames,
                 motion_context_cls=_motion_context_cls)
 
-            # Payload identity must be set before anything can ask the model
-            # for memory_required(). Guider construction is normally lazy, but
-            # keeping this boundary explicit also protects future ComfyUI
-            # versions that may preflight the model earlier.
+            # KursatAs 2026-08-23: Set payload identity before any possible
+            # memory_required preflight.
             _audio_ref_count = sum(
                 1 for item in ref_items if item["type"] == "audio")
             _auto_set_payload(
@@ -857,17 +787,8 @@ class MultishotAdvanceSampler:
                 state.dbg_pins, handoff_depth, state.ho_wav_tail)
 
             if self_anchor_voice and voice_block is None and speech_active:
-                # KursatAs 2026-08-19: self-anchor now starts from the
-                # first speaking shot, not blindly shot 1. A silent shot can
-                # contain ambience, but that must never become the chain voice.
-                # THE self-anchor: the first rendered SPEAKING shot becomes
-                # the reference for later speaking shots. Silent shots must
-                # not seed the voice anchor with ambience, and they must not
-                # receive that anchor back as conditioning. The bank carries voice as
-                # part of a video_audio slot that keeps rolling; this pins
-                # the ORIGINAL performance and never moves. The decoded audio
-                # is already at the VAE's rate and stereo - just trim and
-                # encode.
+                # KursatAs 2026-08-23: Use the first speaking shot as the fixed
+                # voice anchor; silent ambience must never define the voice.
                 _aw = wav[:1] if wav.ndim == 3 else wav.unsqueeze(0)[:1]
                 _alim = 15 * sr
                 if _aw.shape[-1] > _alim:
@@ -879,15 +800,11 @@ class MultishotAdvanceSampler:
                       "<Audio 1> for the remaining %d shot(s)."
                       % (si + 1, _aw.shape[-1] / sr, max(0, n - si - 1)),
                       flush=True)
-            # store this shot as a bank slot: centre clip + the audio under it
+            # KursatAs 2026-08-23: Bank a centered clip with matching audio.
             clip_imgs, clip_start = _jb_centre_clip(imgs, bank_clip_frames)
             if bank_ref_noise > 0:
-                # noised-clean-condition for the bank: the texture ratchet
-                # rides reference clips exactly as it rode keyframes - the
-                # model copies its own "pristine" output and adds ~1.2x
-                # detail (worst on faces). A little seeded noise makes the
-                # clip read as capture, so texture is regenerated, not
-                # enhanced. The noised clip never reaches the final cut.
+                # KursatAs 2026-08-23: Seeded reference noise prevents the bank
+                # from compounding copied texture; it never reaches final output.
                 _gn = torch.Generator().manual_seed(shot_seed ^ 0xBA9C)
                 clip_imgs = (clip_imgs + bank_ref_noise * torch.randn(
                     clip_imgs.shape, generator=_gn).to(
@@ -896,26 +813,19 @@ class MultishotAdvanceSampler:
                       _jb_audio_window(wav, sr, clip_start,
                                        clip_imgs.shape[0])))
 
-            # Upscale AFTER the bank has taken its clip: the bank must keep
-            # base-resolution reference clips or the conditioning payload -
-            # and the VRAM it costs - grows with output_scale for no gain.
-            # Downstream of the VAE, so unlike the old two-pass path this
-            # cannot leave the latent manifold. Frame COUNT is untouched, so
-            # every seam-trim index below still means what it meant.
+            # KursatAs 2026-08-23: Bank base-resolution frames, then upscale
+            # decoded pixels without changing seam indices.
             imgs, upscale_model = _upscale_frames_with_fallback(
                 imgs, output_scale, upscale_model,
                 "MultishotAdvanceSampler", si + 1)
             if si == 0 and preview_first_shot:
-                # shot 1 as early as possible, so a bad take can be cancelled
-                # instead of waited out
+                # KursatAs 2026-08-23: Save shot 1 early for fast review.
                 _write_shot_mp4(imgs, wav, sr,
                                 "video/H3_FIRSTSHOT/firstshot",
                                 "FIRST-SHOT PREVIEW saved", "MultishotAdvanceSampler")
             if save_every_shot:
-                # before the seam trim, so consecutive files overlap ~1s - a
-                # chain that dies at the mux can still be joined by hand
-                # KursatAs 2026-08-19: align per-shot debug videos with
-                # the Multishot Advance output folder naming convention.
+                # KursatAs 2026-08-23: Save pre-trim overlap so interrupted
+                # chains remain manually recoverable.
                 _write_shot_mp4(imgs, wav, sr,
                                 "video/multishot_advance_shots/shot",
                                 f"shot {si + 1}/{n} saved", "MultishotAdvanceSampler")
@@ -932,11 +842,9 @@ class MultishotAdvanceSampler:
                 audio_lock=audio_lock, spine_present=_spine is not None,
                 shot_seed=shot_seed, seed=seed, join_fx=join_fx, sr=sr)
 
-            # fp16: the encoder quantises to uint8 downstream, and this
-            # timeline is what exhausted host RAM at 6 shots x 243f.
+            # KursatAs 2026-08-23: Keep the accumulated pixel timeline in fp16.
             if _stream_assembler is not None:
-                # streaming: the shot goes to lossless disk NOW and its RAM is
-                # returned; only 1-D statistics stay behind.
+                # KursatAs 2026-08-23: Stage lossless frames and release shot RAM.
                 _stream_assembler.add(imgs.cpu().float())
             else:
                 frames_parts.append(imgs.cpu().half())

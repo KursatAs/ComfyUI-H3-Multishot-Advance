@@ -1,8 +1,4 @@
-// Multishot Advance toast notifications.
-//
-// KursatAs 2026-08-17: backend H3 warnings/errors emit a websocket event;
-// this frontend listener shows them in the ComfyUI browser instead of leaving
-// them buried in the console.
+// KursatAs 2026-08-23: Display backend and frontend H3 events as browser toasts.
 
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
@@ -19,9 +15,7 @@ function ensureStyle() {
         style.id = STYLE_ID;
         document.head.appendChild(style);
     }
-    // KursatAs 2026-08-22: refresh an existing style element as well. Older
-    // frontend sessions used red warning CSS; retaining that DOM node made a
-    // real severity="warning" event continue to look like a hard error.
+    // KursatAs 2026-08-23: Refresh stale CSS so warnings stay visually distinct.
     style.textContent = `
         #${CONTAINER_ID} {
             position: fixed;
@@ -194,14 +188,10 @@ app.registerExtension({
 
     setup() {
         api.addEventListener(EVENT, (event) => showToast(event.detail || {}));
-        // KursatAs 2026-08-21: frontend-only actions, such as the blocked
-        // external-prompt import pass, use the same toast renderer without
-        // requiring a second backend websocket event.
+        // KursatAs 2026-08-23: Frontend actions share the same toast renderer.
         window.addEventListener(
             EVENT, (event) => showToast(event.detail || {}));
-        // KursatAs 2026-08-18: catch native ComfyUI execution failures
-        // from Multishot Advance nodes too, so hard errors still become red browser toasts
-        // even when a backend path forgot to emit h3multishotadvance.alert first.
+        // KursatAs 2026-08-23: Surface native node failures as hard-error toasts.
         api.addEventListener("execution_error",
             (event) => showExecutionError(event.detail || {}));
     },

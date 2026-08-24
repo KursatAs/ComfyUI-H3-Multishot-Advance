@@ -48,8 +48,7 @@ function ensureStyle() {
         style.id = STYLE_ID;
         document.head?.appendChild(style);
     }
-    // KursatAs 2026-08-22: align the player DOM with the package-wide flat
-    // node identity; no gradients, shadows, or rounding.
+    // KursatAs 2026-08-23: Apply the package-wide flat player theme.
     style.textContent = `
         .h3-vsp-settings,
         .h3-vsp-root {
@@ -513,9 +512,7 @@ function installAdvancedPanel(node) {
         applyAdvancedPanelState(node);
     });
 
-    // KursatAs 2026-08-23: keep backend widget order untouched for workflow
-    // compatibility while presenting the exact save_output -> Advanced ->
-    // preview_height layout in one collapse-aware DOM widget.
+    // KursatAs 2026-08-23: Preserve serialized order behind the compact panel.
     node._h3VspSettingsUI = { root, toggle, chevron, body, bindings };
     const settingsWidget = node.addDOMWidget?.(
         "h3_video_save_player_settings",
@@ -645,8 +642,7 @@ function prepareVideoAudio(video) {
     video.volume = 0;
 }
 
-// KursatAs 2026-08-23: keep transport, frame numbering, and server extraction
-// on one FPS source; browser duration supplies the fallback frame count.
+// KursatAs 2026-08-23: Use one FPS source for transport and frame export.
 function playerFps(ui) {
     const fps = Number(ui?.entry?.fps);
     return Number.isFinite(fps) && fps > 0 ? fps : FALLBACK_FPS;
@@ -819,9 +815,7 @@ function applyHeight(node) {
             return [Math.max(Number(width) || 0, MIN_PLAYER_NODE_WIDTH), widgetHeight(node)];
         };
     }
-    // KursatAs 2026-08-20: mirror the ImagePathSelector fix: update
-    // the DOM widget height and force LiteGraph to recompute the outer node
-    // size, so shrinking preview_height also shrinks the canvas node.
+    // KursatAs 2026-08-23: Resize the node when preview_height shrinks.
     forceNodeResize(node);
 }
 
@@ -889,9 +883,7 @@ function install(node) {
     placeholder.textContent = "Run the workflow to save and preview the video here.";
     stage.append(video, placeholder);
 
-    // KursatAs 2026-08-23: normal node playback uses a persistent themed
-    // control strip below the frame; fullscreen hands control back to the
-    // browser so its familiar overlay can auto-hide over the video.
+    // KursatAs 2026-08-23: Keep controls fixed except in browser fullscreen.
     const controls = document.createElement("div");
     controls.className = "h3-vsp-player-controls";
     const firstButton = makePlayerButton("|◀", "First frame", () => seekToFrame(node, 0));
@@ -978,8 +970,7 @@ function install(node) {
         el.addEventListener("pointerdown", (event) => event.stopPropagation());
         el.addEventListener("wheel", (event) => event.stopPropagation());
     }
-    // KursatAs 2026-08-23: restore direct click-to-play/pause on the normal
-    // video surface; fullscreen retains the browser's native click behavior.
+    // KursatAs 2026-08-23: Use click playback outside browser fullscreen.
     video.addEventListener("click", () => {
         if (!videoIsFullscreen(video)) togglePlayback();
     });
@@ -1058,9 +1049,7 @@ function install(node) {
         };
         node._h3VspWidget = widget;
     }
-    // KursatAs 2026-08-23: the transport and audio controls define the true
-    // horizontal floor; enforce it after DOM-widget creation as well as while
-    // the user drags the LiteGraph resize handle.
+    // KursatAs 2026-08-23: Controls define the node's minimum width.
     clampPlayerNodeWidth(node);
     forceNodeResize(node);
 
@@ -1085,9 +1074,7 @@ app.registerExtension({
         const origComputeSize = nodeType.prototype.computeSize;
         nodeType.prototype.computeSize = function () {
             const size = origComputeSize?.apply(this, arguments) || [0, 0];
-            // KursatAs 2026-08-23: Classic LiteGraph clamps drag-resizing from
-            // node.computeSize(); expose the player's real horizontal floor
-            // there so its fixed transport controls can never be clipped.
+            // KursatAs 2026-08-23: Enforce the control width in Classic LiteGraph.
             if (isPlayerSize(size)) size[0] = Math.max(MIN_PLAYER_NODE_WIDTH, Number(size[0]) || 0);
             return size;
         };
@@ -1130,8 +1117,7 @@ app.registerExtension({
 
         const origRemoved = nodeType.prototype.onRemoved;
         nodeType.prototype.onRemoved = function () {
-            // KursatAs 2026-08-23: document-level fullscreen listeners must
-            // not survive after their owning LiteGraph node is removed.
+            // KursatAs 2026-08-23: Remove document listeners with their node.
             const handler = this._h3VspUI?.fullscreenHandler;
             if (handler) {
                 document.removeEventListener("fullscreenchange", handler);

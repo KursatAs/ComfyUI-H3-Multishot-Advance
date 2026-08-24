@@ -1,29 +1,5 @@
-// H3 widget persistence + a repair for the one historical layout shift.
-//
-// ComfyUI serializes widgets_values as a POSITIONAL array. Insert a widget in
-// the middle of INPUT_TYPES and every saved value after it lands in the wrong
-// slot - silently, with no warning, until something happens to be out of range
-// and the queue dies on a message that names the wrong dial. That is exactly
-// what "Value 4 bigger than max of 3: memory_frames" is: a workflow saved
-// before v1.2 reading its old anchor_frames into memory_frames.
-//
-// Two parts:
-//
-// 1. PERSISTENCE (forward-looking). On serialize, also store {name: value} in
-//    node.properties - a dict, so it is immune to ordering. On configure,
-//    re-apply by name after the stock positional restore. From the first save
-//    under this extension onward, no future layout change can shift anything.
-//    NOTE for anyone editing workflow JSON by hand: values now live in TWO
-//    places. Patch h3_advance_widget_values as well as widgets_values, or the shadow
-//    copy restores over your edit on load.
-//
-// 2. REPAIR (backward-looking). Persistence cannot help a workflow saved
-//    before it existed, so the one shift that already shipped is repaired on
-//    load. v1.2 (2026-08-05) inserted seed_per_shot at widget index 8, ahead
-//    of memory_frames and anchor_frames. Discriminator: index 8 is a BOOLEAN
-//    in every version from v1.2 on, and an INT (memory_frames, 0-3) in v1.0 /
-//    v1.1. If it is not a boolean, splice the default back in and everything
-//    downstream falls back into place.
+// KursatAs 2026-08-23: Persist widgets by name and repair the historical
+// seed_per_shot positional shift when older workflows are loaded.
 
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
@@ -176,6 +152,18 @@ const PROMPT_BUILDER_TEXT_FIELD_ORDER = [
     "music_prompt",
     "shot_script",
 ];
+// KursatAs 2026-08-24: Keep serialized keys stable while presenting only
+// official MiniMax H3 section names in the prompt editor.
+const PROMPT_BUILDER_TEXT_FIELD_LABELS = Object.freeze({
+    subject_description: "subject_definitions — <Subject 1>",
+    retention_focus: "retention_analysis — <Subject 1>",
+    secondary_subjects: "subject_definitions — additional <Subject N>",
+    global_prompt: "integrated_multimodal_description / detailed_description — context",
+    style_prompt: "integrated_multimodal_description / detailed_description — style",
+    soundscape_prompt: "overall_soundscape",
+    music_prompt: "non_diegetic_music",
+    shot_script: "integrated_multimodal_description / detailed_description — shots",
+});
 const PROMPT_BUILDER_TEXT_LAYOUT = {
     subject_description: { minRows: 3 },
     shot_script: { minRows: 5 },
@@ -224,9 +212,7 @@ const STUDIO_ASPECT_RATIOS = {
     "21:9 (Ultrawide)": [21, 9],
 };
 
-// v1.1 and earlier: [script, shot_count, width, height, frames_per_shot,
-//                    seed, (seed control), steps, memory_frames, anchor_frames]
-// v1.2 and later:   [..., steps, seed_per_shot, memory_frames, anchor_frames]
+// KursatAs 2026-08-23: seed_per_shot was inserted at index 8 in v1.2.
 const SEED_PER_SHOT_INDEX = 8;
 
 function h3Console(method, message, ...args) {
@@ -242,9 +228,8 @@ function h3Console(method, message, ...args) {
 function repairLegacyLayout(node) {
     const wv = node?.widgets_values;
     if (!Array.isArray(wv) || wv.length <= SEED_PER_SHOT_INDEX) return false;
-    if (typeof wv[SEED_PER_SHOT_INDEX] === "boolean") return false;  // current layout
-    // A pre-v1.2 save: an INT (the old memory_frames) sits where the boolean
-    // belongs. seed_per_shot defaults ON, and that is the measured recipe.
+    if (typeof wv[SEED_PER_SHOT_INDEX] === "boolean") return false;
+    // KursatAs 2026-08-23: Restore the missing boolean before old memory values.
     wv.splice(SEED_PER_SHOT_INDEX, 0, true);
     return true;
 }
@@ -268,10 +253,7 @@ function repairMultishotAdvanceControlsLayout(node) {
     if (!Array.isArray(wv)) return false;
     if (typeof wv[0] === "string") {
         if (typeof wv[5] !== "string") return false;
-        // KursatAs 2026-08-18: insert the new Multishot Advance Controls seed
-        // widget after frames_per_shot for saves made after aspect/MP/snap
-        // was integrated but before Multishot Advance Controls owned the
-        // sampler seed.
+        // KursatAs 2026-08-23: Repair saves created before Controls owned seed.
         wv.splice(4, 0, 0);
         return true;
     }
@@ -292,8 +274,7 @@ function repairMultishotAdvanceControlsLayout(node) {
     const takeSeconds = named.take_seconds ?? wv[8] ?? 0;
     const window = named.window ?? wv[9] ?? "auto";
     const pinFrames = named.pin_frames ?? wv[10] ?? 22;
-    // KursatAs 2026-08-18: convert the old width/height H3 controls
-    // widget layout to the integrated aspect/MP/snap layout before restore.
+    // KursatAs 2026-08-23: Convert legacy dimensions before restoration.
     node.widgets_values = [aspect, megapixels, multiple, frames, seed, steps,
         sampler, scheduler, shots, filePrompts, takeSeconds, window, pinFrames];
     return true;
@@ -489,8 +470,7 @@ function repairPromptBuilderLayout(node, links) {
         node.properties[PROP] = canonicalSaved;
     }
 
-    // KursatAs 2026-08-22: migrate positional values, serialized widget-input
-    // order and incoming target slots as one atomic Prompt Builder layout fix.
+    // KursatAs 2026-08-23: Migrate Prompt Builder values and links atomically.
     return valuesChanged || inputsChanged || linksChanged;
 }
 
@@ -604,8 +584,7 @@ function repairProjectLayout(node, links) {
         node.properties[PROP] = canonicalSaved;
     }
 
-    // KursatAs 2026-08-22: migrate Project widget values and converted-widget
-    // target slots together so existing workflows keep their exact wiring.
+    // KursatAs 2026-08-23: Migrate Project values and links atomically.
     return valuesChanged || inputsChanged || linksChanged || inputMetadataChanged;
 }
 
@@ -626,9 +605,7 @@ function setMultiLoaderModelWidgetState(widget, inactive) {
     if (!widget) return;
     widget.__h3MultiLoaderInactive = Boolean(inactive);
     widget.options = widget.options || {};
-    // KursatAs 2026-08-20: inactive model slots are still editable combo boxes.
-    // Do not use widget.disabled or draw an overlay on the combo; both can
-    // block ComfyUI's normal model-list interaction in classic canvas mode.
+    // KursatAs 2026-08-23: Keep inactive model slots editable in Classic mode.
     widget.disabled = false;
     widget.readonly = false;
     widget.options.disabled = false;
@@ -686,8 +663,7 @@ function ensurePromptBuilderStyle() {
         style.id = PROMPT_BUILDER_STYLE_ID;
         document.head?.appendChild(style);
     }
-    // KursatAs 2026-08-22: refresh the shared style element on every layout
-    // pass so a frontend hot-reload cannot retain the previous rounded theme.
+    // KursatAs 2026-08-23: Refresh shared CSS after frontend hot reloads.
     style.textContent = `
         .h3-prompt-builder-panel {
             --h3-theme-main: ${H3_FLAT_THEME.title};
@@ -1048,8 +1024,7 @@ function markPromptBuilderDirty(node) {
 
 function promptBuilderHasNodeSize(node) {
     const size = node?.size;
-    // KursatAs 2026-08-20: current LiteGraph stores node.size as Float32Array.
-    // Array.isArray(size) rejects it and silently disables explicit shrinking.
+    // KursatAs 2026-08-23: LiteGraph may store node.size as Float32Array.
     return size != null
         && Number.isFinite(Number(size[0]))
         && Number.isFinite(Number(size[1]));
@@ -1061,8 +1036,7 @@ function promptBuilderFieldRows(fieldName) {
 }
 
 function promptBuilderFieldMinHeight(fieldName) {
-    // KursatAs 2026-08-20: textarea minimums are line-based now:
-    // normal prompt fields start at 3 lines, shot_script starts at 5 lines.
+    // KursatAs 2026-08-23: Textarea minimums follow each field's row count.
     return promptBuilderFieldRows(fieldName) * 20 + 18;
 }
 
@@ -1071,11 +1045,7 @@ function elementOuterHeight(element) {
     const style = window.getComputedStyle?.(element);
     const marginTop = Number.parseFloat(style?.marginTop || "0") || 0;
     const marginBottom = Number.parseFloat(style?.marginBottom || "0") || 0;
-    // KursatAs 2026-08-20: offsetHeight is deliberately used before the
-    // bounding rectangle. getBoundingClientRect() includes the ComfyUI canvas
-    // zoom transform, while LiteGraph node.size uses unscaled layout pixels.
-    // Mixing those units makes the textarea escape below the node at non-100%
-    // zoom levels.
+    // KursatAs 2026-08-23: Prefer unscaled layout height over canvas zoom units.
     const layoutHeight = Number(element.offsetHeight || element.clientHeight || 0);
     const fallbackHeight = Number(element.getBoundingClientRect?.().height || 0);
     return Math.ceil(layoutHeight || fallbackHeight) + marginTop + marginBottom;
@@ -1091,10 +1061,7 @@ function promptBuilderPanelFieldHeight(field) {
     let measured = marginTop + marginBottom;
     if (label instanceof HTMLElement) measured += elementOuterHeight(label);
     if (textarea instanceof HTMLTextAreaElement) {
-        // KursatAs 2026-08-20: manual textarea resizing can overflow its field
-        // before the parent container reports the new size. Measure the actual
-        // textarea box directly so the LiteGraph node follows the visible
-        // bottom edge instead of leaving the textarea outside the canvas node.
+        // KursatAs 2026-08-23: Measure the textarea during manual resizing.
         measured += elementOuterHeight(textarea);
     } else {
         measured += Math.ceil(field.offsetHeight || field.getBoundingClientRect?.().height || 0);
@@ -1128,9 +1095,7 @@ function promptBuilderFallbackPanelTop(node, panelWidget) {
 }
 
 function promptBuilderPanelTop(node, panelWidget) {
-    // KursatAs 2026-08-20: y is the current LiteGraph layout position. last_y
-    // is only refreshed while drawing and can still contain the previous frame
-    // when ResizeObserver fires during a textarea drag.
+    // KursatAs 2026-08-23: Prefer the current layout position during DOM resize.
     const direct = Number(panelWidget?.y ?? panelWidget?.last_y);
     if (Number.isFinite(direct) && direct > 0) return direct;
     return promptBuilderFallbackPanelTop(node, panelWidget);
@@ -1144,10 +1109,7 @@ function promptBuilderTargetNodeHeight(node, panelWidget, panelHeight) {
 }
 
 function promptBuilderPanelHeight(root) {
-    // KursatAs 2026-08-20: never measure the DOM widget root itself for node
-    // sizing. ComfyUI can stretch that root to the allocated widget slot, and
-    // feeding that stretched height back into setSize creates an infinite
-    // grow-only layout loop.
+    // KursatAs 2026-08-23: Measure content, not ComfyUI's stretched root slot.
     if (root instanceof HTMLElement) {
         const style = window.getComputedStyle?.(root);
         const paddingTop = Number.parseFloat(style?.paddingTop || "0") || 0;
@@ -1155,9 +1117,7 @@ function promptBuilderPanelHeight(root) {
         const borderTop = Number.parseFloat(style?.borderTopWidth || "0") || 0;
         const borderBottom = Number.parseFloat(style?.borderBottomWidth || "0") || 0;
 
-        // KursatAs 2026-08-22: the flat editor owns only direct brand, status,
-        // and section blocks. Sum those blocks exactly once; measuring both a
-        // section and its nested fields would make every resize overgrow.
+        // KursatAs 2026-08-23: Count each direct editor block once.
         let measured = paddingTop + paddingBottom + borderTop + borderBottom;
         for (const child of root.children) {
             measured += elementOuterHeight(child);
@@ -1299,9 +1259,7 @@ function collapseNativePromptTextWidget(widget) {
     widget.options.hidden = true;
     widget.__h3OriginalComputeSize = widget.computeSize;
     widget.__h3OriginalDraw = widget.draw;
-    // KursatAs 2026-08-20: keep the Python STRING widget as the
-    // serialised value carrier, but remove the classic canvas editor because
-    // it cannot expose a real browser textarea resize handle.
+    // KursatAs 2026-08-23: Keep serialization while replacing the canvas editor.
     widget.computeSize = () => [0, -4];
     widget.draw = () => undefined;
 }
@@ -1345,10 +1303,7 @@ function requestPromptBuilderPanelResize(node) {
             ? promptBuilderTargetNodeHeight(node, widget, height)
             : 0;
 
-        // KursatAs 2026-08-20: LiteGraph automatically grows a node when a DOM
-        // widget becomes taller, but intentionally does not shrink it again.
-        // Apply negative textarea height deltas directly to the current node
-        // body and retain that exact target through subsequent layout frames.
+        // KursatAs 2026-08-23: Apply negative deltas because LiteGraph will not.
         if (queuedTextareaDelta < -0.5 && currentNodeHeight > 0) {
             targetHeight = Math.max(
                 PROMPT_BUILDER_MIN_NODE_HEIGHT,
@@ -1387,10 +1342,7 @@ function requestPromptBuilderPanelResize(node) {
         }
         if (promptBuilderHasNodeSize(node)) {
             const width = Number(node.size[0]) || PROMPT_BUILDER_DEFAULT_SIZE[0];
-            // KursatAs 2026-08-20: keep Prompt Builder node sizing
-            // deterministic. node.computeSize() can include the current saved
-            // node height in some ComfyUI/LiteGraph paths; feeding that value
-            // back into setSize is the grow-forever workflow-load bug.
+            // KursatAs 2026-08-23: Avoid computeSize feedback during restoration.
             if (targetHeight > 0 && Math.abs((Number(node.size[1]) || 0) - targetHeight) > 1) {
                 node.setSize?.([width, targetHeight]);
             }
@@ -1424,7 +1376,7 @@ function createPromptBuilderPanelTextarea(node, fieldName) {
 
     const label = document.createElement("label");
     label.className = "h3-prompt-builder-panel-label";
-    label.textContent = fieldName;
+    label.textContent = PROMPT_BUILDER_TEXT_FIELD_LABELS[fieldName] || fieldName;
 
     const textarea = document.createElement("textarea");
     textarea.className = "h3-prompt-builder-panel-textarea";
@@ -1865,8 +1817,7 @@ function ensurePromptBuilderPresetBank(node, panelRoot) {
         ? node.__h3PromptPresetControls.root
         : null;
 
-    // KursatAs 2026-08-22: keep the preset controls inside their numbered flat
-    // section while still removing duplicates created by repeated layout passes.
+    // KursatAs 2026-08-23: Keep preset controls unique within their section.
     for (const bank of existingBanks) {
         if (bank !== keep) bank.remove();
     }
@@ -1906,9 +1857,7 @@ function installPromptBuilderTextPanel(node) {
     root.addEventListener("pointerup", stopCanvasEvent);
     root.addEventListener("wheel", stopCanvasEvent);
 
-    // KursatAs 2026-08-22: the editor is deliberately divided into flat,
-    // numbered functional sections. Hidden Python widgets remain the sole
-    // serialized value carriers, preserving existing workflows by name.
+    // KursatAs 2026-08-23: Hidden Python widgets remain serialization carriers.
     root.append(createPromptBuilderBrand());
     root.append(createPromptBuilderStatusStrip(node));
 
@@ -1946,15 +1895,15 @@ function installPromptBuilderTextPanel(node) {
     root.append(presetSection.section);
 
     const identitySection = createPromptBuilderFlatSection(
-        3, "IDENTITY", "REFERENCE IDENTITY CONTRACT", "identity");
+        3, "SUBJECT DEFINITIONS", "RETENTION ANALYSIS", "identity");
     identitySection.body.classList.add("fields");
 
     const sceneSection = createPromptBuilderFlatSection(
-        4, "SCENE", "GLOBAL / STYLE / SOUND", "scene");
+        4, "DESCRIPTION + AUDIO", "OFFICIAL H3 OUTPUT SECTIONS", "scene");
     sceneSection.body.classList.add("fields");
 
     const shotSection = createPromptBuilderFlatSection(
-        5, "SHOT SCRIPT", "CUTS STAY INSIDE THIS CLIP", "shot-script");
+        5, "TARGET DESCRIPTION", "INTEGRATED / DETAILED DESCRIPTION", "shot-script");
     shotSection.body.classList.add("fields");
 
     node.__h3PromptBuilderTextareas = new Map();
@@ -2001,16 +1950,14 @@ function installPromptBuilderTextPanel(node) {
         collapseNativePromptTextWidget(widgetByName(node, fieldName));
     }
 
-    // KursatAs 2026-08-22: project/preset controls and grouped prompt bodies
-    // live in one DOM panel, so native multiline widgets cannot overlap them.
+    // KursatAs 2026-08-23: Prevent native text widgets from overlapping the panel.
     syncPromptBuilderDomPanelFromWidgets(node);
     requestPromptBuilderPanelResize(node);
 }
 
 function applyPromptBuilderFlatNodeIdentity(node) {
     if (!isPromptBuilderNode(node)) return;
-    // KursatAs 2026-08-22: keep the canvas identity synchronized with the
-    // package-wide palette used by the Prompt Builder DOM editor.
+    // KursatAs 2026-08-23: Synchronize the canvas and DOM theme identities.
     node.color = H3_FLAT_THEME.title;
     node.bgcolor = H3_FLAT_THEME.body;
     node.boxcolor = H3_FLAT_THEME.accent;
@@ -2256,10 +2203,7 @@ function applyPromptBuilderExternalImport(node, payload, sourceLabel = "executio
         return false;
     }
 
-    // KursatAs 2026-08-21: the blocked first execution only mutates editable
-    // Prompt Builder fields and its private fingerprint. Project identity and
-    // preset files remain untouched; there is deliberately no automatic
-    // queue call, so rendering requires the user's second Run.
+    // KursatAs 2026-08-23: Import fields only; rendering requires another Run.
     const applied = setPromptBuilderFields(node, payload.state);
     if (hashWidget && fingerprint) {
         setWidgetValue(
@@ -2275,9 +2219,7 @@ function applyPromptBuilderExternalImport(node, payload, sourceLabel = "executio
             || "External prompt imported. Review the fields, then Run again to render.");
     schedulePromptBuilderTextLayout(node);
     markPromptBuilderDirty(node);
-    // KursatAs 2026-08-21: this is the deliberate pause between importing
-    // external text and rendering. Make that state visible without queuing
-    // the workflow automatically; the user still starts the second Run.
+    // KursatAs 2026-08-23: Report the deliberate review pause without queuing.
     window.dispatchEvent(new CustomEvent(MULTISHOT_ADVANCE_ALERT_EVENT, {
         detail: {
             severity: "info",
@@ -2382,9 +2324,7 @@ app.registerExtension({
             }
         });
 
-        // KursatAs 2026-08-20: also scan existing graph nodes because
-        // some ComfyUI frontend modes can create/restore nodes before a custom
-        // class-level onNodeCreated patch has finished installing.
+        // KursatAs 2026-08-23: Revisit nodes restored before the class patch.
         for (const delay of [0, 100, 500, 1500]) {
             setTimeout(() => {
                 for (const node of app.graph?._nodes || []) {
@@ -2409,8 +2349,7 @@ app.registerExtension({
     },
 
     beforeConfigureGraph(graphData) {
-        // Runs before the nodes are built, so the splice lands before any
-        // widget reads its value - and before ComfyUI range-checks it.
+        // KursatAs 2026-08-23: Repair positions before widget validation.
         let n = 0, c = 0, p = 0, r = 0;
         for (const node of graphData?.nodes ?? []) {
             if (PROMPT_BUILDER_NODES.has(node?.type)
@@ -2421,13 +2360,11 @@ app.registerExtension({
             if (SAMPLER_NODES.has(node?.type) && repairLegacyLayout(node)) n++;
         }
         if (p) {
-            // KursatAs 2026-08-22: old Prompt Builder saves are repaired by
-            // widget name, including converted-widget input target slots.
+            // KursatAs 2026-08-23: Report Prompt Builder name-based repair.
             h3Console("warn", `mapped ${p} Multishot Advance Prompt Builder panel(s) to the grouped control/options/text layout. Save the workflow to make the repair permanent.`);
         }
         if (r) {
-            // KursatAs 2026-08-22: keep setup, script and override fields in
-            // their intended Project order without shifting saved values.
+            // KursatAs 2026-08-23: Report Project field-order repair.
             h3Console("warn", `mapped ${r} Multishot Advance Project panel(s) to the setup/script/override layout. Save the workflow to make the repair permanent.`);
         }
         if (c) {
@@ -2477,7 +2414,7 @@ app.registerExtension({
                 if (!(w.name in saved)) continue;
                 const v = saved[w.name];
                 const opts = w.options?.values;
-                if (Array.isArray(opts) && !opts.includes(v)) continue;  // renamed combo option
+                if (Array.isArray(opts) && !opts.includes(v)) continue;
                 w.value = v;
                 w.callback?.(v);
             }

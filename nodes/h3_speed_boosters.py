@@ -1,28 +1,7 @@
-"""Multishot Advance Speed Boosters: one switch panel for the third-party accelerators.
-
-Why this node exists instead of shipping the accelerator nodes in the canvas:
-ComfyUI refuses to queue a workflow containing ANY node class that is not
-installed - even bypassed (the v2 sol-attn lesson, reported by users). This
-class ships in the pack, so the graph always queues; each booster is applied
-at runtime only if its pack is installed, and a missing pack costs a printed
-install pointer, never the render.
-
-Measured on the same seed, ship shape (640x1152, 192f, 14 steps, 2026-08-16):
-  baseline 621s | Spectrum 441s (-29%) | TeaCache@0.15 531s (-14%)
-  | TeaCache@0.30 491s (-21%) | blockcache 551s (-11%)
-  | Spectrum+TeaCache stacked 450s - NOT faster than Spectrum alone.
-CORRECTION 2026-08-17: the block cache logs "cached 0/14 model forwards" on
-EVERY run at 14 steps, on both a 5090 and a 3090 (11 of 11 runs checked) -
-it is inert at the shipped step count; the -11% above did not reproduce and
-its "indistinguishable" output was indistinguishable because it did nothing.
-Ships OFF now; useful only at 30+ steps where consecutive residuals get
-under its 0.12 threshold. Spectrum and TeaCache:
-visible distortion on PEOPLE (rooms fine). Stacked Spectrum+TeaCache:
-severely damaged. Ambient audio fine on all arms.
-"""
+"""Apply optional H3 accelerators without requiring their nodes in a graph."""
 
 _PACKS = {
-    "easycache": ("EasyCache", None),   # core ComfyUI - no install needed
+    "easycache": ("EasyCache", None),
     "spectrum": ("SpectrumApplyMiniMaxH3",
                  "https://github.com/xmarre/ComfyUI-Spectrum-MiniMax-H3"),
     "teacache": ("MiniMaxH3TeaCache",
@@ -101,8 +80,7 @@ def _apply(model, class_name, url, label, **kw):
     if out is None:
         return _bypass("empty output")
     print("[Multishot-Advance] %s applied." % label, flush=True)
-    # V3-schema nodes (ComfyUI 0.33.1+) return a NodeOutput carrying the
-    # values in .args - passing it through as the MODEL crashes downstream
+    # KursatAs 2026-08-23: Unwrap V3 NodeOutput values before returning MODEL.
     a = getattr(out, "args", None)
     if isinstance(a, tuple):
         if not a or a[0] is None:
@@ -147,7 +125,7 @@ class MultishotAdvanceSpeedBoosters:
                 "tooltip": "About 21% quicker and built into ComfyUI - "
                            "nothing to install. Same advice as the others: "
                            "compare one scene with it on and off."}),
-            # appended last (2.6.0) so saved panels load unchanged
+            # KursatAs 2026-08-23: Appended to preserve saved panel order.
             "blockcache_threshold": ("FLOAT", {
                 "default": 0.12, "min": 0.0, "max": 1.0, "step": 0.01,
                 "tooltip": "How different two consecutive steps may be before "

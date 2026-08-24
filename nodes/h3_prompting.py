@@ -5,14 +5,7 @@ import re
 
 
 def _parse_ref_groups(spec, n_image):
-    """"3,3" -> [1,1,1,2,2,2]: which subject each reference picture belongs to.
-
-    Empty/invalid returns None, meaning "every picture is <Subject 1>" - the
-    behaviour every release before 2.2.4 had. Counts that do not add up to
-    n_image are corrected rather than rejected: a trailing shortfall joins the
-    last subject, an overshoot is truncated. A user who mutes a reference image
-    should not get a hard error out of a text field.
-    """
+    """Expand subject group counts and tolerate a changed reference count."""
     if not spec or not str(spec).strip() or n_image <= 0:
         return None
     try:
@@ -85,27 +78,9 @@ def _compose_ref2va(subject_defs, summary, retention, body):
 
 def _subject_defs(n_image, n_audio, n_video, speaker="the person",
                   image_subjects=None, speaking=True, return_parts=False):
-    """Official H3 ref2va subject_definitions + retention_analysis block.
-
-    The tokenizer emits reference items as bare "<Picture k>: ",
-    "<Audio j>: " and "<Video k>: " labels BEFORE the prompt text
-    (comfy/text_encoders/minimax.py). Without a subject_definitions section
-    the model gets labelled references and is never told what they are or
-    what to keep - which is why identity, room, colour and especially VOICE
-    drift between chained shots. Syntax follows the MiniMax-H3 model card's
-    Ref2VA case; retention keywords are fully_preserved / partially_copy /
-    reference.
-
-    image_subjects (2.2.4) is an optional list, one entry per reference
-    picture, giving the subject number that picture belongs to. Until 2.2.4
-    every picture was declared a photograph of <Subject 1> unconditionally, so
-    references for two different people told the model all of them showed the
-    same individual and it rendered the average - reported on Civitai as
-    "the video doesn't contain anything that resembles the reference people".
-    None keeps the old single-subject behaviour exactly.
-    """
+    """Build H3 subject definitions and retention text for runtime references."""
     import os as _os
-    if _os.environ.get("H3_NO_SUBJECT_DEFS"):   # A/B switch for testing
+    if _os.environ.get("H3_NO_SUBJECT_DEFS"):
         return ""
     if not (n_image or n_audio or n_video):
         return ""
@@ -121,29 +96,20 @@ def _subject_defs(n_image, n_audio, n_video, speaker="the person",
     if n_sub <= 1:
         d = ["subject_definitions:", subject_1]
     else:
-        # Only <Subject 1> is described as speaking; H3's voice conditioning is
-        # single-speaker and naming several speakers competes for the audio lane.
+        # KursatAs 2026-08-23: Assign the single voice lane only to Subject 1.
         d = ["subject_definitions:", subject_1]
         for s in range(2, n_sub + 1):
             d.append("<Subject %d> is a different individual who also appears "
                      "in this scene." % s)
-    # Do NOT enumerate accessories here. This block is unconditional text on a
-    # BasicGuider path - cfg 1.0, no negative branch - so anything named is
-    # ADDED and can never be subtracted by the user's prompt. Naming "glasses"
-    # made every ref2va render force thick frames onto the subject no matter
-    # what the prompt asked for, and "remove the glasses" only put the word in
-    # the conditioning a second time (reported on Civitai 2026-08-13).
-    # Face, skin, hair and wardrobe are identity; eyewear, hats and jewellery
-    # are wardrobe choices that belong to the prompt.
+    # KursatAs 2026-08-23: Keep unconditional identity prose free of optional
+    # accessories; cfg-1 has no negative branch to remove named concepts.
     r = ["retention_analysis:",
          "<Subject 1> (appears in [Shot 1]): fully_preserved - <Subject 1> "
          "retains the same face, skin and hair, and "
          "stays in the same room under the same lighting and colour "
          "temperature."]
     for s in range(2, n_sub + 1):
-        # KursatAs 2026-08-21: keep retention affirmative on H3's cfg-1 path.
-        # KursatAs 2026-08-21: negated concepts still enter conditioning
-        # KursatAs 2026-08-21: because there is no negative branch.
+        # KursatAs 2026-08-23: Use affirmative retention on the cfg-1 path.
         r.append("<Subject %d> (appears in [Shot 1]): fully_preserved - "
                  "<Subject %d> retains their own distinct face, skin and hair."
                  % (s, s))

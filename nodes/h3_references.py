@@ -10,7 +10,8 @@ def _h3_build_voice_anchor(audio_vae, voice_ref):
     if waveform.ndim == 2:
         waveform = waveform.unsqueeze(0)
     waveform = waveform[:1]
-    if waveform.shape[1] == 1:          # mono crashes the packed layout
+    # KursatAs 2026-08-23: Packed reference audio requires stereo channels.
+    if waveform.shape[1] == 1:
         waveform = waveform.repeat(1, 2, 1)
     elif waveform.shape[1] > 2:
         waveform = waveform[:, :2]
@@ -23,7 +24,8 @@ def _h3_build_voice_anchor(audio_vae, voice_ref):
             waveform, sample_rate, vae_sample_rate)
         sample_rate = vae_sample_rate
 
-    limit = 15 * sample_rate               # ref rows cost speed EVERY step
+    # KursatAs 2026-08-23: Cap reference rows that affect every sampling step.
+    limit = 15 * sample_rate
     if waveform.shape[-1] > limit:
         waveform = waveform[..., :limit]
 

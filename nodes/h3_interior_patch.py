@@ -1,39 +1,4 @@
-"""Enable interior keyframe anchors in ComfyUI's MiniMax H3 layout, at runtime.
-
-Stock ComfyUI supports keyframes at the FIRST and LAST frame only. Anything in
-between raises:
-
-    ValueError: only first/last keyframe anchors are supported
-
-That restriction is a positional-math limitation, not a model limitation. In
-`PackedLayout.__init__` the two supported cases are computed as:
-
-    p = 0        ->  cond_t = text_len
-    p = fc - 1   ->  cond_t = text_len + sum(_video_t_spans(latent_t)) - FRAME_RESCALE
-
-and because `sum(_video_t_spans(latent_t)) == FRAME_RESCALE * frame_count` on
-every valid 17k+5 frame count, BOTH collapse to one general expression:
-
-    cond_t = text_len + FRAME_RESCALE * p
-
-which is defined for every p, not just the endpoints. This module rewrites that
-branch in memory so arbitrary anchors become expressible.
-
-Verified empirically on an RTX 5090 (243 frames, anchor at pixel frame 121):
-the rendered frame most resembling the anchor image was frame 122 of 243 -- the
-requested position, off by one frame -- reached by continuous motion with no cut
-(peak frame-to-frame delta 2.3x median). Audio ran unbroken across it.
-
-One caveat worth knowing: if the two images have no continuous path between them
-(different rooms, say), H3 satisfies the anchor with a hard CUT rather than a
-move. Stock first/last does exactly the same thing with such a pair, so this is
-the model being sensible, not a defect of interior anchors.
-
-Nothing here touches disk. The patch is applied to the imported module object,
-is idempotent, and self-tests against the stock formula before it commits: if
-the recompiled code does not reproduce stock first/last positions exactly, it is
-discarded and stock behaviour is left in place.
-"""
+"""Enable self-tested interior MiniMax H3 keyframe anchors at runtime."""
 
 import inspect
 import textwrap
@@ -48,8 +13,7 @@ _OLD = """                if pixel_index == 0:
                     raise ValueError("only first/last keyframe anchors are supported")
 """
 
-_NEW = """                # PATCHED (h3_interior_patch): general form of the two stock
-                # cases, so anchors between the endpoints are expressible.
+_NEW = """                # KursatAs 2026-08-23: Generalized stock anchor position.
                 cond_t = float(text_len) + FRAME_RESCALE * float(pixel_index)
 """
 
@@ -80,17 +44,7 @@ def _selftest(module, cls):
 
 
 def _motion_context_status():
-    """Return Motion-Context registration and active layout-patch status.
-
-    KursatAs 2026-08-17: avoid folder-name false positives; a disabled
-    or broken pack directory does not mean the runtime patch is active.
-
-    KursatAs 2026-08-17: separate node registration from active layout
-    ownership. The node can be registered while its runtime patch is not active.
-
-    A custom_nodes folder name is not enough: disabled/broken packs can leave a
-    directory behind without registering their node or patching PackedLayout.
-    """
+    """Return independent Motion-Context registration and patch ownership."""
     registered = None
     layout_owner = None
     try:
@@ -155,15 +109,14 @@ def ensure_interior_keyframes(verbose=True):
         return True, _state["msg"]
 
     try:
-        # match against the RAW source: the anchor is indented as a method body,
-        # and dedenting first would strip the class indent off it and never match
+        # KursatAs 2026-08-23: Match before dedenting so stock indentation remains.
         raw = inspect.getsource(cls.__init__)
     except Exception as e:                                    # pragma: no cover
         _state["msg"] = f"could not read PackedLayout source ({e})"
         return False, _state["msg"]
 
     if "FRAME_RESCALE * float(pixel_index)" in raw:
-        # someone already generalised it (e.g. a hand-edited core file)
+        # KursatAs 2026-08-23: Accept an equivalent pre-existing core patch.
         cls._h3_interior_keyframes_patched = True
         _state["ok"] = True
         _state["msg"] = "core already supports interior anchors; nothing to do"
@@ -188,7 +141,8 @@ def ensure_interior_keyframes(verbose=True):
     cls.__init__ = patched
     ok, msg = _selftest(mm, cls)
     if not ok:
-        cls.__init__ = original                                # roll back
+        # KursatAs 2026-08-23: Restore stock behavior after failed self-test.
+        cls.__init__ = original
         _state["msg"] = msg + " - rolled back, stock behaviour kept"
         return False, _state["msg"]
 

@@ -1,25 +1,4 @@
-"""Teach ComfyUI-GGUF the `minimax_h3` architecture, in memory, at import time.
-
-ComfyUI-GGUF validates a UNET GGUF's architecture against a hardcoded set
-(`IMG_ARCH_LIST` in its loader.py). Upstream does not include `minimax_h3`, so
-every MiniMax-H3 DiT GGUF is rejected before a single tensor is read:
-
-    ValueError: Unexpected architecture type in GGUF file: 'minimax_h3'
-
-The pack used to ship `apply_gguf_arch_patch.py`, which edited that file on
-disk. That worked but required the user to find it, run it, and re-run it after
-every ComfyUI-GGUF update - and most people never got that far, which produced
-a steady trickle of "your quants are broken" reports that were really "our
-install instructions were a footnote".
-
-This module does the same thing without touching the filesystem: it finds the
-loaded ComfyUI-GGUF loader module and adds the architecture to the live set.
-`gguf_sd_loader` reads that global on every call, so mutating the set in place
-is enough, it survives ComfyUI-GGUF updates, and it cannot corrupt a file.
-
-Idempotent and never fatal: if ComfyUI-GGUF is absent or has been restructured,
-this logs and returns False rather than breaking the pack's other nodes.
-"""
+"""Register the MiniMax H3 architecture in ComfyUI-GGUF at runtime."""
 
 import sys
 
@@ -63,7 +42,7 @@ def ensure_minimax_arch(quiet=False):
                 "no files modified)", ARCH)
         _done = True
         return True
-    except Exception as e:                                  # never fatal
+    except Exception as e:
         h3_console_warning(
             "could not patch ComfyUI-GGUF's architecture list (%s). "
             "MiniMax-H3 DiT GGUFs will fail to load with \"Unexpected "

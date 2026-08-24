@@ -32,9 +32,7 @@ function isThemedNode(node) {
 
 function applyFlatNodeTheme(node) {
     if (!isThemedNode(node)) return;
-    // KursatAs 2026-08-22: all Multishot Advance nodes share one flat canvas
-    // identity. This changes presentation only; widget order, values, links,
-    // and backend node contracts remain untouched.
+    // KursatAs 2026-08-23: Apply one presentation-only canvas identity.
     node.color = H3_FLAT_THEME.title;
     node.bgcolor = H3_FLAT_THEME.body;
     node.boxcolor = H3_FLAT_THEME.accent;
@@ -58,8 +56,7 @@ function patchNodeType(nodeType) {
     const originalConfigure = prototype.onConfigure;
     prototype.onConfigure = function () {
         const result = originalConfigure?.apply(this, arguments);
-        // KursatAs 2026-08-22: workflow JSON may restore an older saved node
-        // color after creation, so reapply the product theme after configure.
+        // KursatAs 2026-08-23: Reapply colors after workflow restoration.
         queueMicrotask(() => applyFlatNodeTheme(this));
         return result;
     };
