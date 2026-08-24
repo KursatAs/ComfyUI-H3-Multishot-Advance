@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+import asyncio
 import json
 import math
 import mimetypes
@@ -11,10 +13,10 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 import wave
-import asyncio
 
 try:
     from .h3_notify import h3_warning as _h3_warning
@@ -25,10 +27,53 @@ except Exception:
         def _h3_warning(*_args, **_kwargs):
             return False
 
-# KursatAs 2026-08-20: browser preview may need to serve files outside
-# ComfyUI's /view roots. Keep that access tokenized and process-local; never
-# expose arbitrary filesystem paths as direct query parameters.
-_VIDEO_TOKENS = {}
+# KursatAs 2026-08-24: Browser access to external videos stays process-local,
+# idle-bounded and LRU-capped; user-selected folders remain unrestricted.
+_VIDEO_TOKENS = OrderedDict()
+_VIDEO_TOKEN_TTL_SECONDS = 24 * 60 * 60
+_VIDEO_TOKEN_LIMIT = 512
+_VIDEO_TOKEN_LOCK = threading.RLock()
+
+# KursatAs 2026-08-24: Local video paths remain unrestricted; validation is
+# based only on a supported extension, matching container and real video stream.
+_VIDEO_EXTENSION_FORMATS = {
+    ".mp4": {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+    ".m4v": {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+    ".mov": {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+    ".3gp": {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+    ".3g2": {"mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+    ".webm": {"matroska", "webm"},
+    ".mkv": {"matroska", "webm"},
+    ".avi": {"avi"},
+    ".mpg": {"mpeg", "mpegvideo"},
+    ".mpeg": {"mpeg", "mpegvideo"},
+    ".m2v": {"mpeg", "mpegvideo"},
+    ".vob": {"mpeg"},
+    ".ts": {"mpegts"},
+    ".mts": {"mpegts"},
+    ".m2ts": {"mpegts"},
+    ".wmv": {"asf"},
+    ".asf": {"asf"},
+    ".flv": {"flv"},
+    ".f4v": {"flv", "mov", "mp4", "m4a", "3gp", "3g2", "mj2"},
+    ".ogv": {"ogg"},
+    ".mxf": {"mxf"},
+    ".dv": {"dv"},
+}
+_VIDEO_EXTENSION_MIME = {
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
+    ".3gp": "video/3gpp", ".3g2": "video/3gpp2", ".webm": "video/webm",
+    ".mkv": "video/x-matroska", ".avi": "video/x-msvideo",
+    ".mpg": "video/mpeg", ".mpeg": "video/mpeg", ".m2v": "video/mpeg",
+    ".vob": "video/mpeg", ".ts": "video/mp2t", ".mts": "video/mp2t",
+    ".m2ts": "video/mp2t", ".wmv": "video/x-ms-wmv",
+    ".asf": "video/x-ms-asf", ".flv": "video/x-flv",
+    ".f4v": "video/mp4", ".ogv": "video/ogg", ".mxf": "application/mxf",
+    ".dv": "video/dv",
+}
+_VIDEO_PROBE_CACHE = OrderedDict()
+_VIDEO_PROBE_CACHE_LIMIT = 128
+_VIDEO_PROBE_LOCK = threading.RLock()
 
 _CONTAINERS = ["MP4", "MOV", "WebM", "MKV"]
 _VIDEO_CODECS = [
@@ -77,24 +122,259 @@ def _resolve_ffmpeg():
     return shutil.which("ffmpeg")
 
 
-def _register_video_path(path):
+def _resolve_ffprobe():
+    ffmpeg = _resolve_ffmpeg()
+    if ffmpeg:
+        suffix = ".exe" if os.name == "nt" else ""
+        sibling = os.path.join(os.path.dirname(ffmpeg), "ffprobe" + suffix)
+        if os.path.isfile(sibling):
+            return sibling
+    return shutil.which("ffprobe")
+
+
+def _video_fraction(value):
+    raw = str(value or "").strip()
+    try:
+        if "/" in raw:
+            numerator, denominator = raw.split("/", 1)
+            denominator = float(denominator)
+            return float(numerator) / denominator if denominator else 0.0
+        return float(raw)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return 0.0
+
+
+def _video_probe_store(stamp, result):
+    cached = dict(result)
+    cached["_stamp"] = stamp
+    with _VIDEO_PROBE_LOCK:
+        stale = [key for key in _VIDEO_PROBE_CACHE if key[0] == stamp[0]
+                 and key != stamp]
+        for key in stale:
+            _VIDEO_PROBE_CACHE.pop(key, None)
+        _VIDEO_PROBE_CACHE[stamp] = cached
+        _VIDEO_PROBE_CACHE.move_to_end(stamp)
+        while len(_VIDEO_PROBE_CACHE) > _VIDEO_PROBE_CACHE_LIMIT:
+            _VIDEO_PROBE_CACHE.popitem(last=False)
+    return dict(cached)
+
+
+def _video_probe_with_ffmpeg(ffmpeg, path):
+    try:
+        result = subprocess.run([
+            ffmpeg, "-hide_banner", "-v", "error", "-i", path,
+            "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-",
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "video format validation timed out"}
+    except Exception as exc:
+        return {"ok": False, "error": "video format validation failed: %s" % exc}
+    if result.returncode != 0:
+        return {
+            "ok": False,
+            "error": "FFmpeg could not decode a real video stream",
+        }
+    return {"ok": True}
+
+
+def _probe_video_path(path):
+    raw_path = str(path or "").strip().strip('"')
+    # KursatAs 2026-08-24: realpath("") resolves to the working directory;
+    # preserve an empty widget as empty so auto mode does not warn needlessly.
+    real = os.path.realpath(raw_path) if raw_path else ""
+    if not real or not os.path.isfile(real):
+        return {"ok": False, "error": "video file was not found", "path": real}
+    try:
+        stat = os.stat(real)
+    except OSError as exc:
+        return {"ok": False, "error": "video file is unreadable: %s" % exc,
+                "path": real}
+    stamp = (real, int(stat.st_size), int(stat.st_mtime_ns))
+    with _VIDEO_PROBE_LOCK:
+        cached = _VIDEO_PROBE_CACHE.get(stamp)
+        if cached is not None:
+            _VIDEO_PROBE_CACHE.move_to_end(stamp)
+            return dict(cached)
+
+    extension = os.path.splitext(real)[1].lower()
+    base = {
+        "path": real,
+        "extension": extension,
+        "mime": _VIDEO_EXTENSION_MIME.get(extension, "video/mp4"),
+        "size": int(stat.st_size),
+    }
+    if extension not in _VIDEO_EXTENSION_FORMATS:
+        return _video_probe_store(stamp, {
+            **base, "ok": False,
+            "error": "unsupported video extension '%s'" % (extension or "(none)"),
+        })
+    if stat.st_size <= 0:
+        return _video_probe_store(stamp, {
+            **base, "ok": False, "error": "video file is empty",
+        })
+
+    ffprobe = _resolve_ffprobe()
+    if not ffprobe:
+        ffmpeg = _resolve_ffmpeg()
+        if not ffmpeg:
+            return _video_probe_store(stamp, {
+                **base, "ok": False,
+                "error": "FFprobe/FFmpeg is unavailable for video validation",
+            })
+        fallback = _video_probe_with_ffmpeg(ffmpeg, real)
+        return _video_probe_store(stamp, {**base, **fallback})
+
+    try:
+        result = subprocess.run([
+            ffprobe, "-v", "error", "-print_format", "json",
+            "-show_entries",
+            "format=format_name,duration:"
+            "stream=codec_type,codec_name,width,height,avg_frame_rate,"
+            "r_frame_rate,duration,nb_frames:"
+            "stream_disposition=attached_pic",
+            real,
+        ], capture_output=True, text=True, encoding="utf-8",
+           errors="replace", timeout=20)
+    except subprocess.TimeoutExpired:
+        return _video_probe_store(stamp, {
+            **base, "ok": False, "error": "video format validation timed out",
+        })
+    except Exception as exc:
+        return _video_probe_store(stamp, {
+            **base, "ok": False,
+            "error": "video format validation failed: %s" % exc,
+        })
+    if result.returncode != 0:
+        return _video_probe_store(stamp, {
+            **base, "ok": False,
+            "error": "FFprobe rejected the file as an unreadable video",
+        })
+    try:
+        payload = json.loads(result.stdout or "{}")
+    except (TypeError, ValueError):
+        return _video_probe_store(stamp, {
+            **base, "ok": False,
+            "error": "FFprobe returned invalid video metadata",
+        })
+    format_names = {
+        item.strip().lower()
+        for item in str((payload.get("format") or {}).get(
+            "format_name") or "").split(",") if item.strip()
+    }
+    if not format_names.intersection(_VIDEO_EXTENSION_FORMATS[extension]):
+        return _video_probe_store(stamp, {
+            **base, "ok": False,
+            "error": "video container does not match the '%s' extension"
+                     % extension,
+        })
+    streams = [item for item in payload.get("streams") or []
+               if isinstance(item, dict)]
+    video = next((item for item in streams
+                  if item.get("codec_type") == "video" and not int(
+                      (item.get("disposition") or {}).get("attached_pic") or 0)),
+                 None)
+    if video is None:
+        return _video_probe_store(stamp, {
+            **base, "ok": False, "error": "file contains no video stream",
+        })
+    fps = _video_fraction(video.get("avg_frame_rate") or
+                          video.get("r_frame_rate"))
+    duration = _video_fraction(video.get("duration")) or _video_fraction(
+        (payload.get("format") or {}).get("duration"))
+    try:
+        frame_count = int(video.get("nb_frames") or 0)
+    except (TypeError, ValueError):
+        frame_count = 0
+    if frame_count <= 0 and fps > 0 and duration > 0:
+        frame_count = max(1, int(round(fps * duration)))
+    return _video_probe_store(stamp, {
+        **base,
+        "ok": True,
+        "format": ",".join(sorted(format_names)),
+        "codec": str(video.get("codec_name") or ""),
+        "width": int(video.get("width") or 0),
+        "height": int(video.get("height") or 0),
+        "fps": float(fps),
+        "frames": int(frame_count),
+        "duration": float(duration),
+        "has_audio": any(item.get("codec_type") == "audio" for item in streams),
+    })
+
+
+def _prune_video_tokens_locked(now):
+    expired = []
+    for token, record in _VIDEO_TOKENS.items():
+        last_access = record.get("last_access", 0.0) \
+            if isinstance(record, dict) else 0.0
+        if now - float(last_access or 0.0) >= _VIDEO_TOKEN_TTL_SECONDS:
+            expired.append(token)
+    for token in expired:
+        _VIDEO_TOKENS.pop(token, None)
+    while len(_VIDEO_TOKENS) > _VIDEO_TOKEN_LIMIT:
+        _VIDEO_TOKENS.popitem(last=False)
+
+
+def _register_video_path(path, media_info=None):
     real = os.path.realpath(str(path or ""))
-    token = uuid.uuid4().hex
-    _VIDEO_TOKENS[token] = real
-    return token
+    info = dict(media_info or _probe_video_path(real))
+    if not info.get("ok"):
+        raise ValueError(info.get("error") or "video format validation failed")
+    stamp = info.get("_stamp")
+    now = time.monotonic()
+    with _VIDEO_TOKEN_LOCK:
+        _prune_video_tokens_locked(now)
+        for token, record in list(_VIDEO_TOKENS.items()):
+            if not isinstance(record, dict) or record.get("path") != real:
+                continue
+            if record.get("stamp") == stamp:
+                record["last_access"] = now
+                _VIDEO_TOKENS.move_to_end(token)
+                return token
+            _VIDEO_TOKENS.pop(token, None)
+
+        token = uuid.uuid4().hex
+        _VIDEO_TOKENS[token] = {
+            "path": real,
+            "stamp": stamp,
+            "last_access": now,
+        }
+        _prune_video_tokens_locked(now)
+        return token
 
 
 def _guess_mime(path, fallback="video/mp4"):
-    guessed = mimetypes.guess_type(str(path or ""))[0]
+    extension = os.path.splitext(str(path or ""))[1].lower()
+    guessed = _VIDEO_EXTENSION_MIME.get(extension) or \
+        mimetypes.guess_type(str(path or ""))[0]
     return guessed or fallback
 
 
 def _token_path(token):
-    path = _VIDEO_TOKENS.get(str(token or ""))
+    key = str(token or "")
+    now = time.monotonic()
+    with _VIDEO_TOKEN_LOCK:
+        _prune_video_tokens_locked(now)
+        record = _VIDEO_TOKENS.get(key)
+        if not isinstance(record, dict):
+            _VIDEO_TOKENS.pop(key, None)
+            return None
+        record["last_access"] = now
+        _VIDEO_TOKENS.move_to_end(key)
+        record = dict(record)
+    path = str(record.get("path") or "")
     if not path:
+        with _VIDEO_TOKEN_LOCK:
+            _VIDEO_TOKENS.pop(key, None)
         return None
     real = os.path.realpath(path)
-    return real if os.path.isfile(real) else None
+    info = _probe_video_path(real)
+    expected_stamp = record.get("stamp")
+    if not info.get("ok") or (expected_stamp and
+                              expected_stamp != info.get("_stamp")):
+        with _VIDEO_TOKEN_LOCK:
+            _VIDEO_TOKENS.pop(key, None)
+        return None
+    return real
 
 
 # KursatAs 2026-08-23: persisted players may outlive process-local tokens, so
@@ -133,11 +413,14 @@ def _frame_source(payload):
     path = _token_path(payload.get("token", ""))
     if path:
         return path
-    return _rooted_video_path(
+    candidate = _rooted_video_path(
         payload.get("filename", ""),
         payload.get("subfolder", ""),
         payload.get("type", ""),
     )
+    if candidate and _probe_video_path(candidate).get("ok"):
+        return candidate
+    return None
 
 
 try:
@@ -158,7 +441,9 @@ try:
     # fragmented H.264 MP4 for browser compatibility without creating sidecars.
     @PromptServer.instance.routes.get("/h3_multishot_advance/video_preview")
     async def _h3_video_preview(request):
-        path = _token_path(request.rel_url.query.get("token", ""))
+        # KursatAs 2026-08-24: A persisted ComfyUI-rooted entry may rebuild its
+        # preview after restart; external files still require a fresh token.
+        path = _frame_source(request.rel_url.query)
         ffmpeg = _resolve_ffmpeg()
         if not path:
             return web.Response(status=404, text="Video not found")
@@ -687,6 +972,8 @@ def _available_encoders(ffmpeg):
             [ffmpeg, "-hide_banner", "-encoders"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=15,
         )
         if res.returncode == 0:
@@ -882,12 +1169,17 @@ def _encode_video(
                     pass
 
 
-def _entry_for_path(path, output_type_hint=None, meta=None, mime=None):
+def _entry_for_path(path, output_type_hint=None, meta=None, mime=None,
+                    media_info=None):
     import folder_paths
 
     # KursatAs 2026-08-20: produce a normal /view-compatible entry for
     # ComfyUI roots, but also attach a token for external or transcoded preview.
     real = os.path.realpath(path)
+    probe = dict(media_info or _probe_video_path(real))
+    if not probe.get("ok"):
+        raise ValueError(
+            probe.get("error") or "video format validation failed")
     filename = os.path.basename(real)
     roots = [
         ("output", folder_paths.get_output_directory()),
@@ -901,9 +1193,12 @@ def _entry_for_path(path, output_type_hint=None, meta=None, mime=None):
         "filename": filename,
         "subfolder": "",
         "type": output_type_hint or "external",
-        "format": mime or _guess_mime(real),
-        "path": real,
+        "format": mime or probe.get("mime") or _guess_mime(real),
     }
+    for key in ("width", "height", "frames", "fps", "duration", "codec",
+                "has_audio"):
+        if key in probe:
+            entry[key] = probe[key]
     for kind, root in roots:
         try:
             root_real = os.path.realpath(root)
@@ -915,7 +1210,7 @@ def _entry_for_path(path, output_type_hint=None, meta=None, mime=None):
         except Exception:
             continue
 
-    token = _register_video_path(real)
+    token = _register_video_path(real, probe)
     entry["token"] = token
     if meta:
         entry.update(meta)
@@ -946,6 +1241,31 @@ def _needs_preview_transcode(container, codec):
     if container == "WebM" and codec in {"VP9", "AV1"}:
         return False
     return True
+
+
+def _source_preview_transcode(media_info):
+    mime = str((media_info or {}).get("mime") or "")
+    codec = str((media_info or {}).get("codec") or "").lower()
+    if mime == "video/mp4" and codec in {"h264", "av1"}:
+        return False
+    if mime == "video/webm" and codec in {"vp8", "vp9", "av1"}:
+        return False
+    return True
+
+
+def _video_source_warning(message, preview_height, has_image_fallback):
+    print("[Multishot-Advance] WARNING: " + message, flush=True)
+    _h3_warning(message, title="H3 video source fallback",
+                tag="H3VideoSavePlayer:source-fallback")
+    if has_image_fallback:
+        return None
+    return {
+        "ui": {"h3_video_save_player": [{
+            "error": message,
+            "preview_height": int(preview_height),
+        }]},
+        "result": ("", 0, 0.0),
+    }
 
 
 class MultishotAdvanceVideoSavePlayer:
@@ -1044,47 +1364,70 @@ class MultishotAdvanceVideoSavePlayer:
 
         fps = max(0.1, float(fps))
         source_mode = str(source_mode or "auto")
-        existing = os.path.realpath(str(video_path or "").strip().strip('"'))
+        raw_video_path = str(video_path or "").strip().strip('"')
+        # KursatAs 2026-08-24: Blank video_path means no path source; Windows
+        # must not reinterpret it as ComfyUI's current working directory.
+        existing = os.path.realpath(raw_video_path) if raw_video_path else ""
+        source_warning = ""
 
         # KursatAs 2026-08-20: low_ram_master already saved the master
         # video; auto mode should display that file instead of re-encoding the
         # one-frame placeholder from master_frames.
         if source_mode in {"auto", "use_video_path"} and existing and os.path.isfile(existing):
-            mime = _guess_mime(existing)
-            entry = _entry_for_path(
-                existing,
-                meta={
-                    "source": "video_path",
-                    "fps": float(fps),
-                    "preview_height": int(preview_height),
-                    "autoplay": False,
-                    "muted": True,
-                    "volume": 0,
-                    "preview_transcode": not (
-                        mime == "video/mp4" or mime == "video/webm"
+            media_info = _probe_video_path(existing)
+            if media_info.get("ok"):
+                entry = _entry_for_path(
+                    existing,
+                    meta={
+                        "source": "video_path",
+                        "fps": float(media_info.get("fps") or fps),
+                        "preview_height": int(preview_height),
+                        "autoplay": False,
+                        "muted": True,
+                        "volume": 0,
+                        "preview_transcode": _source_preview_transcode(
+                            media_info),
+                    },
+                    mime=media_info.get("mime"),
+                    media_info=media_info,
+                )
+                return {
+                    # KursatAs 2026-08-20: do not return ui.images here.
+                    # The custom player owns preview; ui.images makes ComfyUI add
+                    # an unrelated image/video frame under the node.
+                    "ui": {"h3_video_save_player": [entry]},
+                    "result": (
+                        existing,
+                        int(entry.get("frames") or 0),
+                        float(entry.get("duration") or 0.0),
                     ),
-                },
-                mime=mime,
-            )
-            return {
-                # KursatAs 2026-08-20: do not return ui.images here.
-                # The custom player owns preview; ui.images makes ComfyUI add
-                # an unrelated image/video frame under the node.
-                "ui": {"h3_video_save_player": [entry]},
-                "result": (existing, int(entry.get("frames") or 0), float(entry.get("duration") or 0.0)),
-            }
-        if source_mode == "use_video_path":
-            if images is None:
-                raise ValueError(
-                    "source_mode=use_video_path but video_path is empty or not "
-                    "found, and no IMAGE fallback is connected.")
-            msg = (
-                "source_mode=use_video_path could not resolve video_path; the "
-                "connected IMAGE frames will be encoded instead."
-            )
-            print("[Multishot-Advance] WARNING: " + msg, flush=True)
-            _h3_warning(msg, title="H3 video source fallback",
-                        tag="H3VideoSavePlayer:source-fallback")
+                }
+            source_warning = (
+                "video_path was ignored because it is not a supported video: %s"
+                % (media_info.get("error") or "format validation failed"))
+        elif source_mode == "use_video_path":
+            source_warning = (
+                "source_mode=use_video_path could not find the selected video")
+        elif source_mode == "auto" and existing and not os.path.isfile(existing):
+            source_warning = "video_path was ignored because the file was not found"
+
+        if source_warning:
+            warning_result = _video_source_warning(
+                source_warning, preview_height, images is not None)
+            if warning_result is not None:
+                return warning_result
+        elif source_mode == "use_video_path" and not existing:
+            warning_result = _video_source_warning(
+                "source_mode=use_video_path has no selected video",
+                preview_height, images is not None)
+            if warning_result is not None:
+                return warning_result
+        elif source_mode == "auto" and images is None:
+            warning_result = _video_source_warning(
+                "No valid video_path or connected IMAGE input is available",
+                preview_height, False)
+            if warning_result is not None:
+                return warning_result
 
         frame_count, _in_w, _in_h, out_w, out_h, _channels = _shape_and_dims(
             images, dimension_policy

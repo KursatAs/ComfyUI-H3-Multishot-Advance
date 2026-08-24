@@ -20,6 +20,8 @@ except Exception:
 _MULTISHOT_ADVANCE_PROJECT_VERSION = 2
 _MULTISHOT_ADVANCE_PROJECT_TYPE = "MULTISHOT_ADVANCE_PROJECT"
 _H3_PROJECT_PICKER_MANUAL = "(manual / new project_name)"
+_H3_PROJECT_SLUG_LIMIT = 96
+_H3_PROJECT_SLUG_HASH_LENGTH = 12
 
 
 def _h3_project_root():
@@ -34,15 +36,53 @@ def _h3_project_root():
                                           "multishot_advance_projects"))
 
 
-def _h3_project_slug(project_name):
+def _h3_project_identity_name(project_name):
     name = str(project_name or "").strip()
     if not name:
         name = "Untitled_Project"
-    name = _re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", name)
-    name = _re.sub(r"\s+", "_", name).strip(" ._")
-    if not name:
-        name = "Untitled_Project"
-    return name[:96]
+    return name
+
+
+def _h3_project_slug(project_name):
+    identity = _h3_project_identity_name(project_name)
+    readable = _re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", identity)
+    readable = _re.sub(r"\s+", "_", readable).strip(" ._")
+    if not readable:
+        readable = "Untitled_Project"
+    digest = _hashlib.sha256(
+        identity.encode("utf-8", "replace")).hexdigest()[
+            :_H3_PROJECT_SLUG_HASH_LENGTH]
+    readable_limit = max(
+        1, _H3_PROJECT_SLUG_LIMIT - _H3_PROJECT_SLUG_HASH_LENGTH - 2)
+    return "%s--%s" % (readable[:readable_limit], digest)
+
+
+def _h3_project_manifest_identity_error(manifest, project_name,
+                                        project_slug=None):
+    if not isinstance(manifest, dict):
+        return "project.json does not contain a valid project manifest"
+    expected_name = _h3_project_identity_name(project_name)
+    expected_slug = str(project_slug or _h3_project_slug(expected_name))
+    actual_name = str(manifest.get("project_name") or "").strip()
+    actual_slug = str(manifest.get("project_slug") or "").strip()
+    if actual_name != expected_name:
+        return (
+            "project folder identity mismatch: requested %r but project.json "
+            "belongs to %r" % (expected_name, actual_name or "(missing)"))
+    if actual_slug != expected_slug:
+        return (
+            "project slug identity mismatch: expected %r but project.json "
+            "declares %r" % (expected_slug, actual_slug or "(missing)"))
+    return ""
+
+
+def _h3_project_warn_identity(message):
+    message = str(message or "project manifest identity mismatch")
+    print("[Multishot-Advance] WARNING: " + message, flush=True)
+    _h3_warning(
+        message,
+        title="Multishot Advance: project identity protected",
+        tag="H3Project:manifest-identity-conflict")
 
 
 def _h3_project_picker_names():
@@ -60,10 +100,13 @@ def _h3_project_picker_names():
             _h3_project_manifest_path(path))
         if isinstance(manifest, dict):
             name = str(manifest.get("project_name") or "").strip()
-            if not name:
-                name = str(manifest.get("project_slug") or "").strip()
+            expected_slug = _h3_project_slug(name) if name else ""
+            if (not name or entry != expected_slug or
+                    _h3_project_manifest_identity_error(
+                        manifest, name, expected_slug)):
+                continue
         else:
-            name = entry
+            continue
         if name and name not in names:
             names.append(name)
     return [_H3_PROJECT_PICKER_MANUAL] + names
@@ -89,10 +132,8 @@ def _h3_project_resolve_name(project_name, project_picker,
         return (override_name, "project_name_override",
                 bool(picked_name and picked_name != override_name))
 
-    # KursatAs 2026-08-24: The frontend keeps picker and text values equal when
-    # a project is deliberately selected. A mismatch is therefore ambiguous
-    # legacy state; preserve the visible text name instead of risking a write
-    # into an unrelated existing project.
+    # KursatAs 2026-08-24: A different typed name is the normal new-project
+    # path. Preserve it and treat the persisted picker as inactive state.
     if picked_name and (not typed_name or picked_name == typed_name):
         return picked_name, "project_picker", False
     return (typed_name, "project_name",
@@ -413,6 +454,7 @@ def h3_advance_project_active(project):
         isinstance(project, dict)
         and project.get("type") == _MULTISHOT_ADVANCE_PROJECT_TYPE
         and project.get("project_dir")
+        and not project.get("identity_error")
     )
 
 
@@ -432,6 +474,13 @@ def h3_advance_project_record_prefix(project, shot_index, total_shots,
     if manifest is None:
         manifest = dict(project.get("manifest") or {})
     if not manifest:
+        return False
+    identity_error = _h3_project_manifest_identity_error(
+        manifest, project.get("name"), project.get("slug"))
+    if identity_error:
+        project["identity_error"] = identity_error
+        project["safe_prefix_shots"] = 0
+        _h3_project_warn_identity(identity_error)
         return False
 
     idx = int(shot_index)
@@ -497,6 +546,15 @@ def h3_advance_project_refresh_runtime(project):
               "disabled (%s)." % project["runtime_refresh_error"], flush=True)
         return False
 
+    identity_error = _h3_project_manifest_identity_error(
+        manifest, project.get("name"), project.get("slug"))
+    if identity_error:
+        project["safe_prefix_shots"] = 0
+        project["runtime_refresh_error"] = identity_error
+        project["identity_error"] = identity_error
+        _h3_project_warn_identity(identity_error)
+        return False
+
     current_hashes = [str(value) for value in project.get("shot_hashes") or []]
     if not current_hashes:
         current_hashes = [
@@ -542,6 +600,7 @@ def h3_advance_project_refresh_runtime(project):
 
 
 def _h3_project_runtime_revision(project_name):
+    project_name = _h3_project_identity_name(project_name)
     slug = _h3_project_slug(project_name)
     project_dir = _os.path.join(_h3_project_root(), slug)
     manifest, read_error = _h3_project_read_manifest(
@@ -549,6 +608,11 @@ def _h3_project_runtime_revision(project_name):
     if manifest is None:
         return _h3_project_sha256_text(
             "%s:%s" % (slug, read_error or "missing"))
+    identity_error = _h3_project_manifest_identity_error(
+        manifest, project_name, slug)
+    if identity_error:
+        return _h3_project_sha256_text(
+            "%s:identity:%s" % (slug, identity_error))
     cache = manifest.get("cache") or {}
     sampler = manifest.get("sampler") or {}
     semantic_state = {
@@ -619,6 +683,13 @@ def h3_advance_project_record_sampler_config(project, base_key, cache_base):
         manifest = dict(project.get("manifest") or {})
     if not manifest:
         return False
+    identity_error = _h3_project_manifest_identity_error(
+        manifest, project.get("name"), project.get("slug"))
+    if identity_error:
+        project["identity_error"] = identity_error
+        project["safe_prefix_shots"] = 0
+        _h3_project_warn_identity(identity_error)
+        return False
 
     now = _datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     previous_base_key = str(
@@ -669,7 +740,7 @@ class MultishotAdvanceProject:
                 "default": "My_MultiShot_Advance_Project",
                 "tooltip": "Project folder name under ComfyUI/user/"
                            "multishot_advance_projects. The name is "
-                           "sanitized for disk."
+                           "sanitized and receives a stable identity suffix."
             }),
             "project_picker": (_h3_project_picker_names(), {
                 "default": _H3_PROJECT_PICKER_MANUAL,
@@ -743,8 +814,9 @@ class MultishotAdvanceProject:
     @classmethod
     def IS_CHANGED(cls, project_name, project_picker=_H3_PROJECT_PICKER_MANUAL,
                    project_name_override="", **_kwargs):
-        effective_name, _source, _mismatch = _h3_project_resolve_name(
-            project_name, project_picker, project_name_override)
+        effective_name, _source, _picker_was_ignored = (
+            _h3_project_resolve_name(
+                project_name, project_picker, project_name_override))
         # KursatAs 2026-08-24: Re-execute only when reusable project state
         # changes; timestamps alone must not invalidate an unchanged project.
         return _h3_project_runtime_revision(effective_name)
@@ -758,21 +830,10 @@ class MultishotAdvanceProject:
         if mode not in ("load_or_create", "read_only", "rebuild_project"):
             mode = "load_or_create"
         picked_project = _h3_project_picker_value(project_picker)
-        project_name, project_name_source, project_picker_mismatch = (
+        project_name, project_name_source, project_picker_was_ignored = (
             _h3_project_resolve_name(
                 project_name, project_picker, project_name_override))
-
-        if project_picker_mismatch:
-            message = (
-                "The explicit project name '%s' did not match the saved "
-                "project_picker '%s'. The explicit name was used and the "
-                "stale picker was ignored."
-                % (project_name, picked_project))
-            print("[Multishot-Advance] WARNING: " + message, flush=True)
-            _h3_warning(
-                message,
-                title="Multishot Advance: project selection corrected",
-                tag="H3Project:project-picker-mismatch")
+        project_name = _h3_project_identity_name(project_name)
 
         slug = _h3_project_slug(project_name)
         root = _h3_project_root()
@@ -781,6 +842,15 @@ class MultishotAdvanceProject:
         cache_dir = _h3_project_cache_dir(project_dir)
 
         previous, read_error = _h3_project_read_manifest(manifest_path)
+        identity_error = ""
+        if previous is not None and read_error is None:
+            identity_error = _h3_project_manifest_identity_error(
+                previous, project_name, slug)
+            if identity_error:
+                _h3_project_warn_identity(
+                    identity_error + "; project persistence and cache reuse "
+                    "were disabled for this run")
+                previous = None
         input_script = str(script or "")
         input_has_script = bool(input_script.strip())
         requested_shot_count = max(0, _h3_project_int(shot_count, 0))
@@ -871,7 +941,9 @@ class MultishotAdvanceProject:
         wrote_manifest = False
         write_error = None
         if mode != "read_only":
-            if read_error and mode != "rebuild_project":
+            if identity_error:
+                write_error = identity_error
+            elif read_error and mode != "rebuild_project":
                 write_error = ("Existing project.json is unreadable; choose "
                                "rebuild_project to replace it. Error: "
                                + read_error)
@@ -891,11 +963,18 @@ class MultishotAdvanceProject:
             f"shots: {effective_shot_count}",
             f"folder: {project_dir}",
         ]
-        if project_picker_mismatch:
+        # KursatAs 2026-08-24: Keep this normal transition in the report for
+        # diagnostics, but never raise a console or UI warning for it.
+        if project_picker_was_ignored:
             report_lines.append(
-                "project picker mismatch: ignored stale selection %r"
+                "project selection: explicit name used; prior picker %r "
+                "was ignored"
                 % picked_project)
-        if read_error:
+        if identity_error:
+            report_lines.append("project identity conflict: " + identity_error)
+            report_lines.append(
+                "project persistence/cache: disabled for this run")
+        elif read_error:
             report_lines.append(f"manifest read error: {read_error}")
         elif previous is None:
             report_lines.append("previous manifest: none")
@@ -958,12 +1037,16 @@ class MultishotAdvanceProject:
             "name": str(project_name or ""),
             "slug": slug,
             "project_name_source": project_name_source,
-            "project_picker": str(project_picker or ""),
+            "project_picker": (
+                str(project_name or "") if project_picker_was_ignored
+                else str(project_picker or "")),
             "mode": mode,
             "project_root": root,
-            "project_dir": project_dir,
-            "manifest_path": manifest_path,
-            "cache_dir": cache_dir,
+            "project_dir": "" if identity_error else project_dir,
+            "manifest_path": "" if identity_error else manifest_path,
+            "cache_dir": "" if identity_error else cache_dir,
+            "requested_project_dir": project_dir,
+            "identity_error": identity_error,
             "script_hash": script_hash,
             "script_text": script_text,
             "script_loaded_from_manifest": loaded_script_from_manifest,
@@ -998,7 +1081,7 @@ class MultishotAdvanceProject:
             "sampler_base_key": str(
                 ((manifest.get("sampler") or {}).get("base_key") or "")),
             "manifest_written": wrote_manifest,
-            "manifest_error": write_error or read_error,
+            "manifest_error": write_error or read_error or identity_error,
         }
         return {
             "ui": {"h3_project_state": [{
@@ -1007,6 +1090,7 @@ class MultishotAdvanceProject:
                 "project_picker_names": _h3_project_picker_names(),
                 "project_name_source": project_name_source,
                 "manifest_written": wrote_manifest,
+                "identity_conflict": bool(identity_error),
                 "project_available": bool(
                     wrote_manifest or (previous is not None and not read_error)),
             }]},
@@ -1050,6 +1134,17 @@ try:
                 "project_slug": slug,
                 "error": "project not found",
             }, status=404)
+
+        identity_error = _h3_project_manifest_identity_error(
+            manifest, name, slug)
+        if identity_error:
+            return _h3_web.json_response({
+                "ok": False,
+                "project_name": name,
+                "project_slug": slug,
+                "identity_conflict": True,
+                "error": identity_error,
+            }, status=409)
 
         builder = manifest.get("prompt_builder")
         if not isinstance(builder, dict):

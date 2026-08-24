@@ -222,8 +222,6 @@
           "subfolder": "video",
           "type": "output",
           "format": "video/mp4",
-          "path": "F:\\Comfyui_windows_portable\\Comfyui\\output\\video\\H3_Full_Reference_20260823_055045_00001.mp4",
-          "token": "6860b0888e7e4526b1ee95b5874870f0",
           "width": 800,
           "height": 1056,
           "frames": 464,

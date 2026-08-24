@@ -333,8 +333,12 @@ normal output folders. The project stores editable render state:
 Project folders are created under:
 
 ```text
-ComfyUI/user/multishot_advance_projects/<project_name>/
+ComfyUI/user/multishot_advance_projects/<readable_name>--<identity_hash>/
 ```
+
+The short identity suffix keeps project names that differ only by case,
+unsupported filename characters or a long shared prefix in separate folders.
+Use the original `project_name` in the node; folder naming is automatic.
 
 ### Basic wiring
 
@@ -531,11 +535,11 @@ longer need them.
 They are stored under:
 
 ```text
-ComfyUI/user/multishot_advance_projects/<project_name>/
+ComfyUI/user/multishot_advance_projects/<readable_name>--<identity_hash>/
 ComfyUI/user/multishot_advance_shot_cache/
 ```
 
-Project-owned cache files are kept inside the corresponding `<project_name>`
+Project-owned cache files are kept inside the corresponding hashed project
 folder. The standalone shot-cache folder is used by workflows that do not use
 Multishot Advance Project.
 

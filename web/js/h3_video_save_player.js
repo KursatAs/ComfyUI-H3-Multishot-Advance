@@ -7,6 +7,18 @@ const CACHE_PREVIEW_NODE_TYPES = new Set(["MultishotAdvanceProjectCachePreview"]
 const NODE_TYPES = new Set([...SAVE_PLAYER_NODE_TYPES, ...CACHE_PREVIEW_NODE_TYPES]);
 const STYLE_ID = "h3-video-save-player-style";
 const PROP_LAST_ENTRY = "h3_video_save_player_last_entry";
+const ROOTED_MEDIA_TYPES = new Set(["input", "output", "temp"]);
+const PERSISTED_ENTRY_STRING_FIELDS = [
+    "format", "source", "codec", "encoder", "container", "bit_depth",
+    "audio_codec", "audio_bitrate",
+];
+const PERSISTED_ENTRY_NUMBER_FIELDS = [
+    "width", "height", "frames", "fps", "duration", "quality",
+    "preview_height", "volume",
+];
+const PERSISTED_ENTRY_BOOLEAN_FIELDS = [
+    "has_audio", "autoplay", "muted", "preview_transcode",
+];
 const PROP_ADVANCED_EXPANDED = "h3_video_save_player_advanced_expanded";
 const ADVANCED_WIDGET_NAMES = [
     "container",
@@ -588,18 +600,64 @@ function forceNodeResize(node) {
     app.canvas?.setDirty?.(true, true);
 }
 
+// KursatAs 2026-08-24: Persist only portable player metadata. Filesystem paths
+// and process-local capabilities remain in the current browser session.
+function workflowSafeEntry(entry) {
+    if (!entry || typeof entry !== "object") return null;
+    const filename = String(entry.filename || "").split(/[\\/]/).pop();
+    if (!filename) return null;
+
+    const requestedType = String(entry.type || "external");
+    const type = ROOTED_MEDIA_TYPES.has(requestedType) ? requestedType : "external";
+    let subfolder = "";
+    if (ROOTED_MEDIA_TYPES.has(type)) {
+        const parts = String(entry.subfolder || "").replace(/\\/g, "/")
+            .split("/").filter((part) => part && part !== ".");
+        if (!parts.includes("..") && !parts.some((part) => part.includes(":"))) {
+            subfolder = parts.join("/");
+        }
+    }
+
+    const safe = { filename, subfolder, type };
+    for (const key of PERSISTED_ENTRY_STRING_FIELDS) {
+        if (entry[key] !== undefined && entry[key] !== null) safe[key] = String(entry[key]);
+    }
+    for (const key of PERSISTED_ENTRY_NUMBER_FIELDS) {
+        const value = Number(entry[key]);
+        if (Number.isFinite(value)) safe[key] = value;
+    }
+    for (const key of PERSISTED_ENTRY_BOOLEAN_FIELDS) {
+        if (typeof entry[key] === "boolean") safe[key] = entry[key];
+    }
+    return safe;
+}
+
 function viewUrl(entry) {
     if (!entry) return "";
     const bust = Date.now().toString();
-    if (entry.preview_transcode && entry.preview_token) {
-        return api.apiURL(`/h3_multishot_advance/video_preview?token=${encodeURIComponent(entry.preview_token)}&t=${bust}`);
+    if (entry.preview_transcode) {
+        const previewToken = entry.preview_token || entry.token;
+        if (previewToken) {
+            return api.apiURL(`/h3_multishot_advance/video_preview?token=${encodeURIComponent(previewToken)}&t=${bust}`);
+        }
+        if (ROOTED_MEDIA_TYPES.has(entry.type)) {
+            const params = new URLSearchParams({
+                filename: entry.filename || "",
+                subfolder: entry.subfolder || "",
+                type: entry.type,
+                t: bust,
+            });
+            return api.apiURL(`/h3_multishot_advance/video_preview?${params}`);
+        }
+        return "";
     }
     if (entry.token && entry.type === "external") {
         return api.apiURL(`/h3_multishot_advance/video_file?token=${encodeURIComponent(entry.token)}&t=${bust}`);
     }
-    if (entry.token && entry.path && !["input", "output", "temp"].includes(entry.type)) {
+    if (entry.token && !ROOTED_MEDIA_TYPES.has(entry.type)) {
         return api.apiURL(`/h3_multishot_advance/video_file?token=${encodeURIComponent(entry.token)}&t=${bust}`);
     }
+    if (!ROOTED_MEDIA_TYPES.has(entry.type)) return "";
     const params = new URLSearchParams({
         filename: entry.filename || "",
         subfolder: entry.subfolder || "",
@@ -839,6 +897,12 @@ function applyEntry(node, entry) {
     video.src = "";
     video.style.display = "none";
 
+    const persisted = workflowSafeEntry(entry);
+    if (persisted) {
+        node.properties = node.properties || {};
+        node.properties[PROP_LAST_ENTRY] = persisted;
+    }
+
     if (!entry?.filename && !entry?.token) {
         ui.placeholder.textContent = entry?.error
             || (node._h3ProjectCachePreview
@@ -851,6 +915,13 @@ function applyEntry(node, entry) {
     }
 
     const src = viewUrl(entry);
+    if (!src) {
+        ui.placeholder.textContent = "Run this node to restore the external video preview.";
+        ui.placeholder.style.display = "flex";
+        ui.info.textContent = describe(entry);
+        updatePlayerControls(node);
+        return;
+    }
     ui.placeholder.textContent = "Loading saved video preview...";
     ui.placeholder.style.display = "flex";
     ui.info.textContent = describe(entry);
@@ -858,9 +929,6 @@ function applyEntry(node, entry) {
     video.load();
     prepareVideoAudio(video);
     updatePlayerControls(node);
-
-    node.properties = node.properties || {};
-    node.properties[PROP_LAST_ENTRY] = entry;
 }
 
 function install(node) {
@@ -1103,9 +1171,31 @@ app.registerExtension({
             const r = origConfigure?.apply(this, arguments);
             queueMicrotask(() => {
                 install(this);
-                const entry = this.properties?.[PROP_LAST_ENTRY];
+                const entry = workflowSafeEntry(this.properties?.[PROP_LAST_ENTRY]);
+                if (entry) {
+                    this.properties = this.properties || {};
+                    this.properties[PROP_LAST_ENTRY] = entry;
+                } else if (this.properties) {
+                    delete this.properties[PROP_LAST_ENTRY];
+                }
                 if (entry) applyEntry(this, entry);
             });
+            return r;
+        };
+
+        const origSerialize = nodeType.prototype.onSerialize;
+        nodeType.prototype.onSerialize = function (info) {
+            const entry = workflowSafeEntry(
+                this._h3VspUI?.entry || this.properties?.[PROP_LAST_ENTRY]
+            );
+            this.properties = this.properties || {};
+            if (entry) this.properties[PROP_LAST_ENTRY] = entry;
+            else delete this.properties[PROP_LAST_ENTRY];
+            const r = origSerialize?.apply(this, arguments);
+            if (info?.properties) {
+                if (entry) info.properties[PROP_LAST_ENTRY] = entry;
+                else delete info.properties[PROP_LAST_ENTRY];
+            }
             return r;
         };
 

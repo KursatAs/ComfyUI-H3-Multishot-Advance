@@ -2183,22 +2183,6 @@ function updateProjectWidgetUi(node) {
     app.graph?.setDirtyCanvas?.(true, true);
 }
 
-function notifyProjectPickerMismatch(node, projectName, pickedProject) {
-    const marker = `${projectName}\u001f${pickedProject}`;
-    if (node.__h3ProjectPickerMismatchMarker === marker) return;
-    node.__h3ProjectPickerMismatchMarker = marker;
-    const message = `project_name '${projectName}' replaced the stale project_picker '${pickedProject}'; the picker was reset to manual.`;
-    h3Console("warn", message);
-    window.dispatchEvent(new CustomEvent(MULTISHOT_ADVANCE_ALERT_EVENT, {
-        detail: {
-            severity: "warning",
-            title: "Multishot Advance: project selection corrected",
-            message,
-            timeout_ms: 9000,
-        },
-    }));
-}
-
 function setProjectWidgetValue(node, widget, value) {
     if (!widget || widget.value === value) return false;
     withProjectWidgetSync(node, () => {
@@ -2226,11 +2210,10 @@ function reconcileProjectNamePicker(node, preferredName = undefined) {
     }
     if (projectName === pickedProject) return false;
 
-    // KursatAs 2026-08-24: A mismatched persisted pair is unsafe because the
-    // old picker could redirect a newly typed name into another project.
+    // KursatAs 2026-08-24: Typing a different name is the normal new-project
+    // path. Reset the saved picker silently while keeping the explicit name.
     setProjectWidgetValue(node, nameWidget, projectName);
     setProjectWidgetValue(node, pickerWidget, PROJECT_PICKER_MANUAL);
-    notifyProjectPickerMismatch(node, projectName, pickedProject);
     updateProjectWidgetUi(node);
     return true;
 }
@@ -2252,7 +2235,6 @@ function installProjectNamePickerSync(node) {
         if (pickedProject && pickedProject !== PROJECT_PICKER_MANUAL
                 && projectName !== pickedProject) {
             setProjectWidgetValue(node, pickerWidget, PROJECT_PICKER_MANUAL);
-            notifyProjectPickerMismatch(node, projectName, pickedProject);
             updateProjectWidgetUi(node);
         }
         return result;
@@ -2266,7 +2248,6 @@ function installProjectNamePickerSync(node) {
         const pickedProject = String(pickerWidget.value ?? value ?? "").trim();
         if (pickedProject && pickedProject !== PROJECT_PICKER_MANUAL) {
             setProjectWidgetValue(node, nameWidget, pickedProject);
-            node.__h3ProjectPickerMismatchMarker = "";
             updateProjectWidgetUi(node);
         }
         return result;
