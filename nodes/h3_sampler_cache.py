@@ -34,10 +34,7 @@ def h3_build_sampler_cache_base(
         "version": _H3_SHOT_CACHE_VERSION,
         "prompt_contract_revision": H3_PROMPT_CONTRACT_REVISION,
         "node": "MultishotAdvanceSampler",
-        # KursatAs 2026-08-19: project cache must survive a ComfyUI
-        # restart, so volatile runtime object ids are excluded in project
-        # mode. Compatibility is still guarded by checkpoint names, settings,
-        # prompt-prefix keys, and input tensor fingerprints.
+        # KursatAs 2026-08-23: Exclude volatile IDs from persistent projects.
         "project_cache": 1 if project_mode else 0,
         # KursatAs 2026-08-19: speech guard changes conditioning refs;
         # old prefix caches were built with voice/audio always riding along.

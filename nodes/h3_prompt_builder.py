@@ -36,6 +36,7 @@ try:
         canonicalize_full_reference_summary_body as _h3_canonicalize_summary,
         compile_base_prompt as _h3_compile_base_prompt,
         compile_full_reference_prompt as _h3_compile_full_reference_prompt,
+        parse_prompt as _h3_parse_prompt,
         renumber_shot_declarations as _h3_renumber_shot_declarations,
         shot_declarations as _h3_shot_declarations,
         validate_shot_timeline as _h3_validate_shot_timeline,
@@ -60,6 +61,7 @@ except ImportError:
         canonicalize_full_reference_summary_body as _h3_canonicalize_summary,
         compile_base_prompt as _h3_compile_base_prompt,
         compile_full_reference_prompt as _h3_compile_full_reference_prompt,
+        parse_prompt as _h3_parse_prompt,
         renumber_shot_declarations as _h3_renumber_shot_declarations,
         shot_declarations as _h3_shot_declarations,
         validate_shot_timeline as _h3_validate_shot_timeline,
@@ -70,6 +72,12 @@ except ImportError:
         h3_detect_foreground_speech as _h3_detect_foreground_speech,
     )
 _H3_PB_CARTRIDGE_METADATA_TYPE = "MULTISHOT_ADVANCE_CARTRIDGE_METADATA"
+_H3_PB_MISPLACED_AUDIO_FIELD_RE = _re.compile(
+    r"^\s*(?:overall_soundscape|non_diegetic_music)\s*:\s*(?P<value>.*)$",
+    _re.IGNORECASE,
+)
+_H3_PB_EMPTY_AUDIO_VALUE_RE = _re.compile(
+    r"^\s*(?:n\s*/?\s*a|none)\s*$", _re.IGNORECASE)
 
 
 def _h3_pb_clean_block(text):
@@ -89,6 +97,38 @@ def _h3_pb_clean_block(text):
             out.append("")
             blank = True
     return "\n".join(out).strip()
+
+
+def _h3_pb_strip_misplaced_audio_fields(text):
+    output = []
+    discard_placeholder = False
+    for line in str(text or "").splitlines():
+        match = _H3_PB_MISPLACED_AUDIO_FIELD_RE.match(line)
+        if match:
+            discard_placeholder = not match.group("value").strip()
+            continue
+        if discard_placeholder:
+            if not line.strip():
+                continue
+            discard_placeholder = False
+            if _H3_PB_EMPTY_AUDIO_VALUE_RE.fullmatch(line):
+                continue
+        output.append(line)
+    return _h3_pb_clean_block("\n".join(output))
+
+
+def _h3_pb_description_body(text):
+    clean = _h3_pb_clean_block(text)
+    parsed = _h3_parse_prompt(clean)
+    # KursatAs 2026-08-24: A pasted official prompt contributes its editable
+    # description only; runtime tensors regenerate the alignment instruction.
+    if parsed.contract == _H3PromptContract.BASE:
+        return parsed.sections.get("integrated_multimodal_description", clean)
+    if parsed.contract == _H3PromptContract.FULL_REFERENCE:
+        return parsed.sections.get("detailed_description", clean)
+    # KursatAs 2026-08-24: Audio fields have dedicated editors. Silently
+    # discard misplaced section declarations from the visual shot editor.
+    return _h3_pb_strip_misplaced_audio_fields(clean)
 
 
 def _h3_pb_one_line(text):
@@ -849,7 +889,7 @@ def _h3_pb_resolve_prompt_contract(prompt_contract, shot_template,
 
 def _h3_pb_local_shot_body(shot, camera_preset, shot_template,
                            description_preamble, base_contract):
-    text = _h3_pb_clean_block(shot) or "N/A"
+    text = _h3_pb_description_body(shot) or "N/A"
     text, declaration_count = _h3_renumber_shot_declarations(text)
     if not declaration_count:
         text = "[Shot 1] " + text
@@ -979,6 +1019,13 @@ def _h3_pb_lint(raw_shots, effective, requested, subject_description,
             suggestions.append(
                 "Clip %d has no obvious sound/audio instruction; template will "
                 "use the default soundscape" % idx)
+        # KursatAs 2026-08-24: Timeline syntax is advisory at Builder time;
+        # show it in the preview without blocking an otherwise runnable clip.
+        for issue in _h3_validate_shot_timeline(
+                _h3_pb_description_body(clean)):
+            if issue.level.value == "warning":
+                warnings.append(
+                    "Clip %d timeline: %s" % (idx, issue.message))
 
     for idx, shot in enumerate(effective, 1):
         if len(shot) > 7000:
@@ -1353,11 +1400,7 @@ class MultishotAdvancePromptBuilder:
         if (external_text and external_fingerprint
                 and external_fingerprint != str(
                     external_prompt_import_hash or "")):
-            # KursatAs 2026-08-21: only a genuinely connected, non-empty
-            # external STRING can enter this branch. The first Run fills the
-            # visible fields and blocks every downstream output. The frontend
-            # stores the fingerprint; the user's second Run then follows the
-            # unchanged normal build/render path below.
+            # KursatAs 2026-08-23: Import once, then require a reviewed second Run.
             imported_state = _h3_pb_import_external_prompt(external_text)
             if _H3ExecutionBlocker is not None:
                 return {

@@ -748,9 +748,8 @@ def _build_command(
         meta_index = 1 + (1 if audio_path else 0)
         cmd += ["-map_metadata", str(meta_index), "-metadata", "creation_time=now"]
     if container == "MP4":
-        # ComfyUI's ISOBMFF drag-drop parser reads custom mdta keys from
-        # udta.meta.keys/ilst. use_metadata_tags is what makes FFmpeg emit
-        # prompt/workflow there instead of collapsing them into comment.
+                # KursatAs 2026-08-23: Emit custom mdta keys where ComfyUI's
+                # drag-drop parser expects prompt and workflow metadata.
         cmd += ["-movflags", "use_metadata_tags+faststart"]
     elif container == "MOV":
         cmd += ["-movflags", "use_metadata_tags"]

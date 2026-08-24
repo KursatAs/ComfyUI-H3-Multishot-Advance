@@ -20,18 +20,7 @@ def _h3_fail(message, exc_type=RuntimeError,
 
 
 def _mmproj_postprocess(gg_loader, vsd, label):
-    """Everything gguf_mmproj_loader does AFTER gguf_sd_loader.
-
-    The explicit-file path skipped all of it, so the vision tower loaded under
-    raw llama.cpp names (v.blk.*, mm.*) that nothing downstream consumes -
-    user-reported as a matmul shape error mid-render, cured by switching back
-    to (auto). Same file, different loader.
-
-    Uses upstream's own map and helpers rather than reimplementing the rename,
-    so if their key map changes this follows it. If their internals move, fail
-    loudly here with an instruction rather than silently returning half a
-    vision tower.
-    """
+    """Normalize an explicitly loaded GGUF vision sidecar for H3."""
     import torch
     try:
         sd_map_replace = gg_loader.sd_map_replace
@@ -47,7 +36,7 @@ def _mmproj_postprocess(gg_loader, vsd, label):
         raise _h3_fail(_msg, RuntimeError, "H3 mmproj incompatible",
                        tag="MultishotAdvanceMultiModelLoader")
 
-    # 1. 4D patch_embd pair -> 5D
+    # KursatAs 2026-08-23: Combine split patch embeddings into H3's 5D form.
     if "v.patch_embd.weight.1" in vsd:
         w1 = dequantize_tensor(vsd.pop("v.patch_embd.weight"),
                                dtype=torch.float32)
@@ -55,10 +44,10 @@ def _mmproj_postprocess(gg_loader, vsd, label):
                                dtype=torch.float32)
         vsd["v.patch_embd.weight"] = torch.stack([w1, w2], dim=2)
 
-    # 2. the rename that makes the tower addressable at all
+    # KursatAs 2026-08-23: Apply the upstream vision-tower key map.
     vsd = sd_map_replace(vsd, CLIP_VISION_SD_MAP)
 
-    # 3. split q/k/v -> fused qkv
+    # KursatAs 2026-08-23: Fuse split attention projections for H3.
     if "visual.blocks.0.attn_q.weight" in vsd:
         attns = {}
         for k, v in vsd.items():
@@ -95,7 +84,7 @@ class _MultishotAdvanceClipLoaderSupport:
         for d in folder_paths.get_folder_paths("text_encoders"):
             if not os.path.isdir(d):
                 continue
-            # RECURSIVE, same reason as the model loader above.
+            # KursatAs 2026-08-23: Include GGUF encoders in nested folders.
             for root, _dirs, fs in os.walk(d):
                 for f in fs:
                     if f.lower().endswith(".gguf") and "mmproj" not in f.lower():
@@ -116,8 +105,7 @@ class _MultishotAdvanceClipLoaderSupport:
                            "encoders auto-pair their -mmproj vision sidecar."}),
             "type": types,
         }, "optional": {
-            # NEW WIDGETS APPEND LAST - inserting above shifts every saved
-            # workflow's values by one slot.
+            # KursatAs 2026-08-23: Append widgets to preserve saved value order.
             "mmproj_name": (mm, {
                 "default": "(auto)",
                 "tooltip": "Vision sidecar for a GGUF encoder. '(auto)' uses "
@@ -130,9 +118,8 @@ class _MultishotAdvanceClipLoaderSupport:
                            "then names and folders do not matter."}),
         }}
 
-    # llama.cpp/qwen2vl-era names -> the H3 encoder's exact visual.* layout
-    # (established 2026-08-04 against the official int8 file). Ordered, and
-    # chosen so no rule can re-hit another rule's output.
+    # KursatAs 2026-08-23: Ordered fixes prevent replacement output from
+    # matching a later legacy-key rule.
     _VISION_FIXES = [
         ("visual.merger.ln_q.", "visual.merger.norm."),
         ("attn_qkv.", "attn.qkv."),
@@ -157,9 +144,8 @@ class _MultishotAdvanceClipLoaderSupport:
             raise _h3_fail(_msg, RuntimeError, "H3 GGUF missing",
                            tag="MultishotAdvanceMultiModelLoader")
         gg = sys.modules[gg_cls.__module__]
-        # gguf_mmproj_loader lives in their loader module, which nodes.py
-        # does not re-export - resolve it from where gguf_clip_loader is
-        # actually defined.
+        # KursatAs 2026-08-23: Resolve the sidecar helper from its defining
+        # module because the node registry does not export it.
         gg_loader = sys.modules[gg.gguf_clip_loader.__module__]
 
         import folder_paths
@@ -167,23 +153,15 @@ class _MultishotAdvanceClipLoaderSupport:
         import comfy.model_management
         clip_path = folder_paths.get_full_path("clip", clip_name)
 
-        # --- text side: their mapper, then truncate to the official H3
-        # shape (Qwen3-VL-32B cut to 50 layers; no final norm, no lm_head).
+        # KursatAs 2026-08-23: Map text weights, then keep H3's 50-layer shape.
         sd = gg.gguf_clip_loader(clip_path)
         drop = re.compile(r"model\.layers\.(5[0-9]|6[0-9])\.")
         sd = {k: v for k, v in sd.items()
               if not drop.match(k) and k not in ("model.norm.weight",
                                                  "lm_head.weight")}
 
-        # --- vision side: their sidecar loader, then correct the names to
-        # H3's layout (their map is qwen2vl-era: wrong merger keys, missing
-        # deepstack and qkv rules).
-        # Upstream pairs the sidecar by FILENAME inside the encoder's own
-        # folder (gguf_mmproj_loader: strip quant suffix, substring match),
-        # so a rename on either file - or splitting them across folders -
-        # breaks the pair. Upstream then logs an error and returns {}, which
-        # renders as "the model ignores my reference image". Three ways out,
-        # in order, and a hard failure rather than a silent one.
+        # KursatAs 2026-08-23: Resolve and normalize the vision sidecar, failing
+        # clearly when filename-based auto-pairing cannot determine one.
         vsd = None
         if mmproj_name and mmproj_name != "(auto)":
             mm_path = folder_paths.get_full_path("text_encoders", mmproj_name)
@@ -200,8 +178,7 @@ class _MultishotAdvanceClipLoaderSupport:
         else:
             vsd = gg_loader.gguf_mmproj_loader(clip_path)
             if not vsd:
-                # upstream's name match failed; if exactly one mmproj sits
-                # beside the encoder the intent is unambiguous, so use it
+                # KursatAs 2026-08-23: A sole adjacent mmproj is unambiguous.
                 _dir = os.path.dirname(clip_path)
                 cands = [f for f in os.listdir(_dir)
                          if f.lower().endswith(".gguf")
@@ -223,13 +200,11 @@ class _MultishotAdvanceClipLoaderSupport:
                 f"set, names and folders do not matter.")
             raise _h3_fail(_msg, RuntimeError, "H3 mmproj missing",
                            tag="MultishotAdvanceMultiModelLoader")
-        # merger mlp indices -> linear_fc1/2 by ascending index
+        # KursatAs 2026-08-23: Map ordered merger MLP slots to H3 layers.
         idxs = sorted({m.group(1) for k in vsd
                        for m in [re.match(r"visual\.merger\.mlp\.(\d+)\.", k)]
                        if m})
-        # deepstack mergers: llama.cpp indexes them by the vision layer they
-        # tap (8/16/24), the H3 encoder by list position (0/1/2) - remap
-        # ascending, and sort NUMERICALLY (lexically 16 < 8).
+        # KursatAs 2026-08-23: Convert numeric deepstack IDs to list positions.
         ds = sorted({int(m.group(1)) for k in vsd
                      for m in [re.match(r"v\.deepstack\.(\d+)\.", k)]
                      if m})

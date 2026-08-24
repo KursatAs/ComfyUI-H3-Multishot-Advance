@@ -1,10 +1,4 @@
-"""MiniMax-H3 Multishot Advance node pack.
-
-Every optional module is imported defensively. One module failing (a
-missing third-party dependency, a ComfyUI API change) must not take the
-whole pack down with it - otherwise every node vanishes from the menu at
-once and saved workflows open as a wall of red boxes.
-"""
+"""Defensively registered MiniMax H3 Multishot Advance node pack."""
 
 from .nodes.h3_console import (h3_console_info, h3_console_warning,
                                install_console_patch)
@@ -12,8 +6,8 @@ from .nodes.h3_console import (h3_console_info, h3_console_warning,
 install_console_patch()
 from .nodes import h3_multishot_sampler as _core
 
-# KursatAs 2026-08-23: keep the runtime version aligned with package metadata.
-__version__ = "1.2.1"
+# KursatAs 2026-08-24: keep the runtime version aligned with package metadata.
+__version__ = "1.2.2"
 VERSION = __version__
 WEB_DIRECTORY = "web/js"
 NODE_CLASS_MAPPINGS = {}
@@ -81,19 +75,18 @@ def _merge(modname):
 _register(_core.NODE_CLASS_MAPPINGS, _core.NODE_DISPLAY_NAME_MAPPINGS)
 
 
-for _m in ("h3_multiloader",     # complete MiniMax-H3 stack loader
-           "h3_prompt_builder",  # reusable subject/retention prompt builder
-           "h3_markdown_preview",# markdown/text preview display
-           "h3_video_save_player",# stable H3 video save/player output
-           "h3_project",         # project manifest and future cache workspace
-           "h3_cartridge",       # portable character cartridges
-           "h3_episode_tools",   # Multishot Advance Controls
-           "h3_speed_boosters"): # switch panel for optional accelerators
+for _m in ("h3_multiloader",
+           "h3_prompt_builder",
+           "h3_markdown_preview",
+           "h3_video_save_player",
+           "h3_project",
+           "h3_cartridge",
+           "h3_episode_tools",
+           "h3_speed_boosters"):
     _merge(_m)
 
-# Teaches ComfyUI-GGUF the minimax_h3 architecture, in memory, at startup.
-# apply_gguf_arch_patch.py is the on-disk fallback for installs where this
-# import cannot reach ComfyUI-GGUF. Harmless when GGUF is not installed.
+# KursatAs 2026-08-23: Register MiniMax H3 with ComfyUI-GGUF at startup;
+# apply_gguf_arch_patch.py remains the fallback for unreachable imports.
 try:
     from .nodes import h3_gguf_arch          # noqa: F401
 except Exception as _e:                                   # pragma: no cover

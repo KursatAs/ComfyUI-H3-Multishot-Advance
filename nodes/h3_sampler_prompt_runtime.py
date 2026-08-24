@@ -67,6 +67,16 @@ _RECOVERABLE_PARSER_CODES = frozenset((
     "duplicate_section",
     "noncanonical_alignment",
 ))
+_TIMELINE_WARNING_CODES = frozenset((
+    "invalid_shot_range",
+    "overlapping_shot_ranges",
+    "shot_range_end_out_of_range",
+    "normalized_shot_timeline_syntax",
+    "shot_1_timestamp",
+    "missing_cut_timestamp",
+    "nonincreasing_cut_time",
+    "cut_time_out_of_range",
+))
 
 
 @dataclass(frozen=True)
@@ -111,6 +121,17 @@ def _runtime_parser_warnings(parsed: ParsedPrompt) -> tuple[PromptIssue, ...]:
     )
 
 
+def _merge_prompt_warnings(*groups) -> tuple[PromptIssue, ...]:
+    unique = []
+    seen = set()
+    for issue in (item for group in groups for item in group):
+        key = (issue.code, issue.message)
+        if key not in seen:
+            seen.add(key)
+            unique.append(issue)
+    return tuple(unique)
+
+
 def _normalize_shots(description: str, base_contract: bool) -> str:
     text = normalize_shot_declaration_syntax(
         str(description or "").strip())
@@ -127,8 +148,7 @@ def _normalize_shots(description: str, base_contract: bool) -> str:
                 "independent_shot_numbering",
                 "An independent target clip with internal cuts must begin at [Shot 1].",
             )
-        # Preserve an optional range header while resetting an independent
-        # clip's local shot number.
+        # KursatAs 2026-08-23: Preserve range syntax while resetting local order.
         text = (text[:first.start("number")] + "1"
                 + text[first.end("number"):])
         matches = list(shot_declarations(text))
@@ -403,6 +423,11 @@ def h3_compile_effective_prompt(
     """Compile the final prompt only after runtime tensors and refs are known."""
     parsed = parse_prompt(raw_prompt)
     runtime_warnings = list(_runtime_parser_warnings(parsed))
+    runtime_warnings.extend(
+        issue for issue in parsed.issues
+        if (issue.level == PromptIssueLevel.WARNING
+            and issue.code in _TIMELINE_WARNING_CODES)
+    )
     if registry.item_count:
         if parsed.alignment is not None:
             runtime_warnings.append(PromptIssue(
@@ -444,9 +469,10 @@ def h3_compile_effective_prompt(
             PromptContract.FULL_REFERENCE,
             None,
             registry.labels(),
-            tuple(runtime_warnings) + tuple(
-                issue for issue in final.issues
-                if issue.level.value == "warning"),
+            _merge_prompt_warnings(
+                runtime_warnings,
+                (issue for issue in final.issues
+                 if issue.level.value == "warning")),
         )
 
     if base_mode is None:
@@ -474,8 +500,10 @@ def h3_compile_effective_prompt(
         PromptContract.BASE,
         base_mode,
         (),
-        tuple(runtime_warnings) + tuple(
-            issue for issue in final.issues if issue.level.value == "warning"),
+        _merge_prompt_warnings(
+            runtime_warnings,
+            (issue for issue in final.issues
+             if issue.level.value == "warning")),
     )
 
 
@@ -483,13 +511,7 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
                                builder_state: dict | None,
                                registry: ReferenceRegistry | None = None
                                ) -> tuple[PromptIssue, ...]:
-    """Compare advisory Builder metadata with authoritative runtime inputs.
-
-    Builder state is persisted UI intent and can legitimately become stale when
-    a user rewires tensors without revisiting the Builder. Runtime tensors and
-    the registry already define an executable contract, so these mismatches are
-    recoverable notices rather than prompt-contract failures.
-    """
+    """Warn when advisory Builder intent differs from runtime inputs."""
     if not isinstance(builder_state, dict):
         return ()
     warnings: list[PromptIssue] = []
@@ -521,10 +543,7 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
         )
 
     def builder_comparable_bindings(kind: ReferenceKind):
-        # KursatAs 2026-08-23: Rolling-bank video/audio bindings are created by
-        # the sampler after earlier clips exist. They remain authoritative
-        # runtime references, but are not external references the Builder could
-        # declare, so they must not create a false count/role mismatch warning.
+        # KursatAs 2026-08-23: Exclude sampler-created bank refs from Builder counts.
         return [
             binding for binding in registry.bindings
             if binding.kind == kind

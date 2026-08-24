@@ -62,9 +62,7 @@ def h3_prepare_shots(script, shot_count, parse_script):
 def h3_prepare_sigmas_and_sampler(model, scheduler, steps, sigmas,
                                   sampler_name, ncs):
     if sigmas is not None and len(sigmas) > 1:
-        # a supplied schedule wins: some turbo LoRAs only converge on the
-        # exact curve they shipped with, and silently re-deriving one from
-        # steps+scheduler would make them look broken rather than misused
+    # KursatAs 2026-08-23: A supplied sigma schedule overrides derived settings.
         steps = int(len(sigmas)) - 1
         print("[%s] custom sigmas supplied (%d steps): the steps and "
               "scheduler widgets are ignored for this run."
@@ -79,13 +77,11 @@ def h3_prepare_sigmas_and_sampler(model, scheduler, steps, sigmas,
 def h3_prepare_two_pass(two_pass_upscale, continuity, width, height,
                         frames_per_shot, steps, sigmas, upscale_factor,
                         pass1_fraction, upscale_audio_denoise, mmh3):
-    # The raw-latent continuity modes pin the previous shot's latents into
-    # THIS shot's grid. Pass 1 runs on a smaller grid, so the pin does not
-    # fit - and resampling it would destroy the bit-identical hand-off that
-    # is the entire reason those modes exist. Refuse rather than degrade.
+    # KursatAs 2026-08-23: Reject two-pass latent handoff because its grids
+    # cannot preserve a bit-identical pin.
     _tp_tr = _tp_w1 = _tp_h1 = _tp_sig_hi = _tp_sig_lo = None
     _tp_lat_th = _tp_lat_tw = None
-    _tp_lat_h1 = _tp_lat_w1 = None   # pass-1 latent grid (pin target)
+    _tp_lat_h1 = _tp_lat_w1 = None
     if two_pass_upscale:
         if continuity == "latent_handoff":
             _msg = (
@@ -119,7 +115,7 @@ def h3_prepare_two_pass(two_pass_upscale, continuity, width, height,
 
 
 def h3_reference_cap(bank_pinned, memory_frames):
-    # H3 allows at most 3 video references, so the bank is capped there.
+    # KursatAs 2026-08-23: H3 accepts at most three video references.
     return max(1, min(3, int(bank_pinned) + int(memory_frames)))
 
 
@@ -148,7 +144,7 @@ def h3_reference_rows_expected(n, cap, reference_images, reference_video,
 
 def h3_report_checkpoint_setup(model, continuity, ref_rows_expected,
                                start_image):
-    # task/checkpoint guard: continuity mode dictates the checkpoint.
+    # KursatAs 2026-08-23: Checkpoint capability must match continuity inputs.
     ckpt = str(getattr(getattr(model, "model", None),
                        "h3_checkpoint_name", "") or "").lower()
     is_fl = "fl2va" in ckpt
@@ -179,11 +175,8 @@ def h3_report_checkpoint_setup(model, continuity, ref_rows_expected,
             print("[Multishot-Advance] WARNING: " + msg, flush=True)
             _h3_warning(msg, topic="checkpoint", tag="MultishotAdvanceSampler")
         if start_image is not None and is_fl:
-            # Reported from the field: start_image connected, fl2va loaded,
-            # continuity=first_frame, and shot 1 does not open on the supplied
-            # picture. Nothing was misconfigured - this input is an identity
-            # REFERENCE ROW here, and fl2va has no reference rows, so it is
-            # built and then ignored.
+            # KursatAs 2026-08-23: start_image is a reference row, which FL2VA
+            # cannot consume as a concrete first frame.
             msg = ("start_image on this node is an identity/reference "
                    "image, not a first-frame input. fl2va has no "
                    "reference rows, so this input has no effect on the "
@@ -201,9 +194,7 @@ def h3_make_stream_assembler(low_ram_master, join_fx, color_level):
     if not bool(low_ram_master):
         return None
     blockers = []
-    # join_blend is NOT a blocker: it only runs in seamless_tail/
-    # latent_handoff, and the stream assembler defers each shot one step so
-    # the blend can still mutate the previous tail before staging.
+    # KursatAs 2026-08-23: Deferred staging keeps join_blend stream-compatible.
     if str(join_fx) not in ("off", "none", ""):
         blockers.append("join_fx")
     if str(color_level) == "scene":
@@ -245,8 +236,7 @@ def h3_load_upscale_model(upscale_model_name, output_scale, width, height,
                           frames_per_shot, shot_count):
     if upscale_model_name in ("(none)", "", None):
         return None
-    # load it NOW, before a single step is sampled. The first version of this
-    # loader raised inside the per-shot upscale, i.e. AFTER shot 1 had rendered.
+    # KursatAs 2026-08-23: Validate the upscaler before sampling begins.
     try:
         upscale_model = _load_up_model(upscale_model_name)
     except Exception as e:
@@ -260,9 +250,7 @@ def h3_load_upscale_model(upscale_model_name, output_scale, width, height,
         return None
     print("[Multishot-Advance] upscale model: %s (loaded and verified)"
           % upscale_model_name, flush=True)
-    # Predict the cost NOW, not after the first shot has been sampled and
-    # upscaled. Frames accumulate on the host until the master is joined, so
-    # the total is per-shot x shots.
+    # KursatAs 2026-08-23: Predict accumulated host RAM before rendering.
     try:
         import psutil as _ps
         ram = _ps.virtual_memory().total / 2**30
@@ -272,7 +260,7 @@ def h3_load_upscale_model(upscale_model_name, output_scale, width, height,
          and abs(float(output_scale) - 1.0) > 1e-6
          else _up_model_factor(upscale_model))
     ow, oh = int(round(width * f)), int(round(height * f))
-    per = ow * oh * 3 * 2 / 2**30          # fp16 on the host
+    per = ow * oh * 3 * 2 / 2**30
     tot = per * frames_per_shot * max(1, shot_count)
     print("[Multishot-Advance] upscale will produce %dx%d (%.1fx): %.0f MB per "
           "frame, %.1f GB per shot, %.1f GB for %d shot(s)%s"
@@ -295,17 +283,15 @@ def h3_load_upscale_model(upscale_model_name, output_scale, width, height,
 
 
 def h3_handoff_geometry(handoff_depth, continuity):
-    tail_k = 2            # bracket depth: pixel frames -9/-5/-1 -> idx 0/4/8
-    ov = 1 + 4 * tail_k   # overlap frames regenerated by the next shot
-    # latent_handoff geometry. Video latent: 2 bootstrap rows for the first 5
-    # frames, then 5 rows per 17-frame block. The bootstrap rows have a
-    # different encoding structure than block rows, so the lock covers the
-    # first FULL block and the free 5-frame head is warmup that gets trimmed.
+    tail_k = 2
+    ov = 1 + 4 * tail_k
+    # KursatAs 2026-08-23: Lock one full latent block after the five-frame
+    # bootstrap, which is treated as trimmed warmup.
     ho_rows = 5 if handoff_depth == "block" else 2
     ho_r0 = 2 if handoff_depth == "block" else 0
     ho_acols = 37 if handoff_depth == "block" else 8
     ov_ho = 22 if handoff_depth == "block" else 5
-    ho_guard = 16         # onset-guard cols (0.4s of locked room tone)
+    ho_guard = 16
     trim = {"cut": 0, "seamless": 1, "first_frame": 1, "flf_chain": 1,
             "seamless_tail": ov, "latent_handoff": ov_ho,
             "context_pin": 22}.get(continuity, 0)

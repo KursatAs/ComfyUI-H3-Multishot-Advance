@@ -1,35 +1,20 @@
-"""Extend-take planning helper for Multishot Advance Controls.
-
-The chain samplers already do the hard part - context_pin carries the
-previous window's tail latents plus an audio reference into the next window,
-which is the same shape of mechanism an extend sampler uses to continue
-take. The operator states a TAKE LENGTH, the helper picks a window that fits
-THIS card (or takes one), and derives the window count with the replay trim
-accounted.
-
-Verified 2026-08-16/17: six prompt-driven renders on a 5090 at 141/192/243f
-windows, 17/17 joins continued the speech.
-
-Nothing here samples. Arithmetic plus a summary string for Multishot Advance
-Controls.
-"""
+"""Plan H3 extend-take windows without performing sampling."""
 
 NODE_CLASS_MAPPINGS = {}
 NODE_DISPLAY_NAME_MAPPINGS = {}
 
-# H3 frame grid: valid clip lengths satisfy (F - 5) % 17 == 0
+# KursatAs 2026-08-23: Valid H3 lengths satisfy (frames - 5) % 17 == 0.
 _GRID = (5, 17)
-# candidate windows, largest first (fewest joins wins when it fits)
+# KursatAs 2026-08-23: Prefer the largest fitting window to minimize joins.
 _WINDOWS = (243, 226, 209, 192, 175, 158, 141, 124, 107, 90)
-# latent cells the reserve system keys on: 24 ch x T_lat x H/16 x W/16, with
-# T_lat ~ 0.2961*F + 0.35 (fit to logged cells: 192f->5054720, 243f->6384960
-# at 736x1280; 243f->6993216 at 768x1344)
-_GGUF_RATE_GB_PER_MCELL = 2.4      # measured 2.2-2.5 on 3090/5090 caches
-_NATIVE_RATE_GB_PER_MCELL = 4.3    # w4a8/int8 measured 3.0-5.7 (24 GB lab cache)
+# KursatAs 2026-08-23: Reserve cells use 24 channels and the fitted H3 time grid.
+# KursatAs 2026-08-23: Conservative family defaults come from local cache data.
+_GGUF_RATE_GB_PER_MCELL = 2.4
+_NATIVE_RATE_GB_PER_MCELL = 4.3
 _KEEPOUT_GB = 1.0
-_WDDM_FRAC = 0.09                  # the driver-headroom margin the reserve uses
-_DEFAULT_WEIGHTS_GB = 15.0         # curve-Q5_1 when no MODEL is wired
-_RESIDENT_TARGET = 0.6             # keep at least this fraction of weights on-card
+_WDDM_FRAC = 0.09
+_DEFAULT_WEIGHTS_GB = 15.0
+_RESIDENT_TARGET = 0.6
 
 
 def _snap_grid(frames):
@@ -123,11 +108,8 @@ def plan_take(take_seconds, window, width, height, fps, pin_frames, model=None):
         total = _card_total_gb(model)
         w_gb, w_src = _weights_gb(model)
         rate, r_src = _rate_gb_per_mcell(model)
-        # "Fits" = the activation pool fits with at least ~60% of the
-        # weights resident; the rest streams (the reserve system's own
-        # rule - streamed weights are cheap, a paged pool is fatal).
-        # Demanding fully-resident weights would hand a 24 GB card 90-
-        # frame windows when 141-192f is measured fine there.
+        # KursatAs 2026-08-23: A window fits when its pool and target weight
+        # residency fit; remaining weights may stream safely.
         margins = _card_keepout_gb() + total * _WDDM_FRAC
         budget = total - margins - _RESIDENT_TARGET * w_gb
         chosen = None
@@ -153,7 +135,7 @@ def plan_take(take_seconds, window, width, height, fps, pin_frames, model=None):
                   if stream > 0.3 else ", weights fully resident")) + why
     else:
         f = _snap_grid(int(window))
-    step = max(1, f - int(pin_frames))          # delivered frames per later window
+    step = max(1, f - int(pin_frames))
     n = 1
     while f + (n - 1) * step < want:
         n += 1

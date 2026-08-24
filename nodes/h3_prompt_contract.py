@@ -9,7 +9,7 @@ from enum import Enum
 from typing import Iterable, Mapping
 
 
-H3_PROMPT_CONTRACT_REVISION = 8
+H3_PROMPT_CONTRACT_REVISION = 9
 
 
 class PromptContract(str, Enum):
@@ -382,7 +382,7 @@ _SHOT_RE = re.compile(
     r"(?:\s+At\s+(?P<minutes>\d{2}):(?P<seconds>\d{2}\.\d{3}),)?)",
     re.IGNORECASE,
 )
-_TIME_CODE_INPUT_PATTERN = r"\d{1,2}:\d{2}(?:\.\d{1,3})?"
+_TIME_CODE_INPUT_PATTERN = r"\d{1,2}:\d{2}(?:(?:\.\d{1,3})|(?::\d{3}))?"
 _SECONDS_INPUT_PATTERN = r"\d+(?:\.\d+)?\s*(?:seconds?|secs?|s)\b"
 _TIME_INPUT_PATTERN = (
     rf"(?:{_TIME_CODE_INPUT_PATTERN}|{_SECONDS_INPUT_PATTERN})"
@@ -697,9 +697,14 @@ def _parse_input_time(value: str) -> float:
     token = str(value or "").strip().casefold()
     token = re.sub(r"\s*(?:seconds?|secs?|s)$", "", token).strip()
     if ":" in token:
-        minute_text, second_text = token.split(":", 1)
+        parts = token.split(":")
+        minute_text, second_text = parts[:2]
         minutes = int(minute_text)
         seconds = float(second_text)
+        # KursatAs 2026-08-24: Accept the common MM:SS:mmm typo as a safe
+        # input alias while continuing to emit MiniMax's MM:SS.mmm syntax.
+        if len(parts) == 3:
+            seconds += int(parts[2]) / 1000.0
         if seconds >= 60.0:
             raise H3PromptContractError(
                 "invalid_time_value",
@@ -725,8 +730,7 @@ def _format_cut_time(value: float) -> str:
 
 def _canonical_shot_marker(number: int, timestamp: float | None) -> str:
     marker = f"[Shot {int(number)}]"
-    # The official H3 guide forbids a timestamp on Shot 1. Tolerant zero-time
-    # inputs are accepted, but the compiler never emits that redundant marker.
+    # KursatAs 2026-08-23: Accept a zero-time Shot 1 alias but omit it in output.
     if timestamp is not None and not (int(number) == 1 and timestamp == 0.0):
         marker += f" At {_format_cut_time(timestamp)},"
     return marker
@@ -746,11 +750,16 @@ def _range_aliases(description: str) -> tuple[_ShotRangeAlias, ...]:
                 or match.groupdict().get("number_bracketed")
                 or match.groupdict().get("number_plain")
             )
+            try:
+                start_seconds = _parse_input_time(match.group("start"))
+                end_seconds = _parse_input_time(match.group("end"))
+            except (H3PromptContractError, TypeError, ValueError):
+                continue
             aliases.append(_ShotRangeAlias(
                 match=match,
                 number=int(number_text),
-                start_seconds=_parse_input_time(match.group("start")),
-                end_seconds=_parse_input_time(match.group("end")),
+                start_seconds=start_seconds,
+                end_seconds=end_seconds,
             ))
     return tuple(sorted(aliases, key=lambda item: item.match.start()))
 
@@ -773,8 +782,11 @@ def _normalize_shot_declaration_syntax(
             or groups.get("number_bracketed")
             or groups.get("number_plain")
         )
-        return _canonical_shot_marker(
-            number, _parse_input_time(match.group("start")))
+        try:
+            timestamp = _parse_input_time(match.group("start"))
+        except (H3PromptContractError, TypeError, ValueError):
+            return match.group(0)
+        return _canonical_shot_marker(number, timestamp)
 
     # KursatAs 2026-08-22: normalize broad user/LLM input syntax in three
     # passes, then emit only MiniMax's official [Shot N] At MM:SS.mmm, form.
@@ -785,10 +797,11 @@ def _normalize_shot_declaration_syntax(
         text = pattern.sub(replace_range, text)
 
     def replace_at_alias(match: re.Match[str]) -> str:
-        return _canonical_shot_marker(
-            int(match.group("number")),
-            _parse_input_time(match.group("time")),
-        )
+        try:
+            timestamp = _parse_input_time(match.group("time"))
+        except (H3PromptContractError, TypeError, ValueError):
+            return match.group(0)
+        return _canonical_shot_marker(int(match.group("number")), timestamp)
 
     return _SHOT_AT_ALIAS_RE.sub(replace_at_alias, text)
 
@@ -796,7 +809,24 @@ def _normalize_shot_declaration_syntax(
 def normalize_shot_declaration_syntax(description: str) -> str:
     """Convert supported input aliases to canonical H3 shot markers."""
     return _normalize_shot_declaration_syntax(
-        description, reject_invalid_ranges=True)
+        description, reject_invalid_ranges=False)
+
+
+_SHOT_REFERENCE_PREFIX_RE = re.compile(
+    r"(?:\b(?:from|of|in|inside|during|across|through|throughout|between|"
+    r"before|after|within)\s+|\bappears?\s+in\s+)$",
+    re.IGNORECASE,
+)
+
+
+def _is_inline_shot_reference(text: str, match: re.Match[str]) -> bool:
+    line_start = text.rfind("\n", 0, match.start("label")) + 1
+    prefix = text[line_start:match.start("label")].rstrip()
+    if not prefix:
+        return False
+    if prefix.rfind("(") > prefix.rfind(")"):
+        return True
+    return bool(_SHOT_REFERENCE_PREFIX_RE.search(prefix[-96:]))
 
 
 def _shot_declarations_in_normalized(
@@ -807,11 +837,13 @@ def _shot_declarations_in_normalized(
         line_start = text.rfind("\n", 0, match.start("label")) + 1
         starts_line = not text[line_start:match.start("label")].strip()
         has_cut_time = _shot_timestamp(match) is not None
-        # KursatAs 2026-08-22: a timed marker is always a real cut; an
-        # untimed marker is a declaration only at a logical opening position.
-        # Later inline forms such as "across [Shot 1] and [Shot 2]" remain
-        # ordinary prose and cannot create phantom shots during validation.
-        if has_cut_time or starts_line or not declarations:
+        if _is_inline_shot_reference(text, match):
+            continue
+        # KursatAs 2026-08-24: A first inline Shot 1 may follow a style lead-in;
+        # relationship labels such as (from [Shot 1]) remain cross-references.
+        first_inline = (
+            not declarations and int(match.group("number")) == 1)
+        if has_cut_time or starts_line or first_inline:
             declarations.append(match)
     return tuple(declarations)
 
@@ -850,27 +882,34 @@ def validate_shot_timeline(description: str,
     for alias in range_aliases:
         if alias.end_seconds <= alias.start_seconds:
             issues.append(PromptIssue(
-                PromptIssueLevel.ERROR,
+                PromptIssueLevel.WARNING,
                 "invalid_shot_range",
                 f"[Shot {alias.number}] range end must be after its start time.",
             ))
         if (previous_range_end is not None
                 and alias.start_seconds < previous_range_end):
             issues.append(PromptIssue(
-                PromptIssueLevel.ERROR,
+                PromptIssueLevel.WARNING,
                 "overlapping_shot_ranges",
                 f"[Shot {alias.number}] begins before the previous range ends.",
             ))
         if (duration_seconds is not None
                 and alias.end_seconds > float(duration_seconds)):
             issues.append(PromptIssue(
-                PromptIssueLevel.ERROR,
+                PromptIssueLevel.WARNING,
                 "shot_range_end_out_of_range",
                 "Shot range end times cannot exceed the target duration.",
             ))
         previous_range_end = alias.end_seconds
     text = _normalize_shot_declaration_syntax(
         source, reject_invalid_ranges=False)
+    if text != source:
+        issues.append(PromptIssue(
+            PromptIssueLevel.WARNING,
+            "normalized_shot_timeline_syntax",
+            "Shot timing syntax was normalized to MiniMax's [Shot N] At "
+            "MM:SS.mmm, format.",
+        ))
     matches = list(_shot_declarations_in_normalized(text))
     if not matches:
         issues.append(PromptIssue(
@@ -888,7 +927,7 @@ def validate_shot_timeline(description: str,
         ))
     if _shot_timestamp(first) is not None:
         issues.append(PromptIssue(
-            PromptIssueLevel.ERROR,
+            PromptIssueLevel.WARNING,
             "shot_1_timestamp",
             "[Shot 1] must begin at 00:00.000 without an At cut marker.",
         ))
@@ -912,20 +951,21 @@ def validate_shot_timeline(description: str,
         timestamp = _shot_timestamp(match)
         if number > 1 and timestamp is None:
             issues.append(PromptIssue(
-                PromptIssueLevel.ERROR,
+                PromptIssueLevel.WARNING,
                 "missing_cut_timestamp",
-                f"[Shot {number}] must begin with an At MM:SS.mmm cut time.",
+                f"[Shot {number}] has no At MM:SS.mmm cut time; generation "
+                "will continue with the written shot order.",
             ))
         if timestamp is not None:
             if timestamp <= previous_time:
                 issues.append(PromptIssue(
-                    PromptIssueLevel.ERROR,
+                    PromptIssueLevel.WARNING,
                     "nonincreasing_cut_time",
                     "Internal shot cut times must be strictly increasing.",
                 ))
             if duration_seconds is not None and timestamp >= float(duration_seconds):
                 issues.append(PromptIssue(
-                    PromptIssueLevel.ERROR,
+                    PromptIssueLevel.WARNING,
                     "cut_time_out_of_range",
                     "Internal shot cut times must fall before the target duration.",
                 ))

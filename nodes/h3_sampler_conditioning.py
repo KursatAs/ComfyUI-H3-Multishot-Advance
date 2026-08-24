@@ -36,6 +36,18 @@ except Exception:
             return False
 
 
+_H3_VISIBLE_TIMELINE_WARNINGS = frozenset((
+    "invalid_shot_range",
+    "overlapping_shot_ranges",
+    "shot_range_end_out_of_range",
+    "normalized_shot_timeline_syntax",
+    "shot_1_timestamp",
+    "missing_cut_timestamp",
+    "nonincreasing_cut_time",
+    "cut_time_out_of_range",
+))
+
+
 def _h3_encode_keyframes(mmh3, video_vae, keyframes, target_width,
                          target_height, join_anchor_noise, shot_seed):
     """Encode a keyframe list onto a target grid, in place."""
@@ -45,9 +57,8 @@ def _h3_encode_keyframes(mmh3, video_vae, keyframes, target_width,
                 keyframe.pop("image"), target_width, target_height,
                 "disabled"))
         if join_anchor_noise > 0:
-            # noised clean condition: the model must not treat its own output
-            # as pristine (that is the 1.2x ratchet). Seeded so same-seed A/B
-            # arms stay clean.
+            # KursatAs 2026-08-23: Seeded noise prevents self-reference from
+            # compounding texture while preserving reproducible comparisons.
             import torch
             generator = torch.Generator(device=z.device).manual_seed(
                 (shot_seed ^ 0x5EED) + keyframe_index)
@@ -137,7 +148,8 @@ def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
     visible_warnings = tuple(
         warning for warning in effective.warnings
         if ("runtime_autocorrected" in warning.code
-            or warning.code.endswith("_runtime_ignored"))
+            or warning.code.endswith("_runtime_ignored")
+            or warning.code in _H3_VISIBLE_TIMELINE_WARNINGS)
     ) + tuple(builder_warnings)
     for warning in visible_warnings:
         _h3_warning(
@@ -158,8 +170,8 @@ def h3_build_shot_conditioning(clip, node_helpers, mmh3, video_vae, prompt,
     cond_hi = cond if two_pass_upscale else None
 
     if keyframes:
-        # two-pass pins the SAME pixels on both grids - encoding twice is
-        # cheap and exact, where resampling a latent is neither.
+        # KursatAs 2026-08-23: Encode pins independently on each grid instead
+        # of resampling latent values.
         keyframes_hi = (
             [dict(item) for item in keyframes]
             if two_pass_upscale else None)

@@ -1,26 +1,4 @@
-"""Streaming master assembly: peak host RAM = one shot, not the whole chain.
-
-The RAM path holds every decoded shot until the end, then levels and joins -
-up to ~21 GB for a six-shot upscaled chain even after the in-place fix, and
-historically the step that killed 64 GB machines (issue #13). This module
-writes each shot to a LOSSLESS temp file the moment it is decoded, keeps only
-1-D per-frame statistics, and at the end re-streams the temps one at a time
-through the exact _mn_normalize gain math into one ffmpeg encoder.
-
-Parity contract (v1):
-  * master_normalize off / luma / luma+contrast - EXACT: the gains are computed
-    from the same per-frame luma/std series the RAM path uses; frames pass
-    through torch with the same clamped gains.
-  * color_level=scene, join_blend, join_fx - NOT streamed in v1: the caller
-    falls back to the RAM path with a printed reason. Those passes read whole
-    neighbouring shots; streaming them is a v2 problem.
-  * Temps are lossless (libx264 -qp 0), so the master sees exactly one lossy
-    encode, the same count as the RAM path's SaveVideo.
-
-The master file is written by this module (x264 CRF 10, yuv420p, AAC audio) -
-in streaming mode the sampler returns the PATH, and its frames output carries
-a single black placeholder frame.
-"""
+"""Assemble a normalized master through lossless per-shot staging."""
 import json
 import os
 import subprocess
@@ -121,13 +99,8 @@ def _ffmpeg():
     p = shutil.which("ffmpeg")
     if p:
         return p
-    # PATH is the exception, not the rule, on a venv or portable ComfyUI.
-    # Measured on the 24 GB lab box 2026-08-16: no ffmpeg anywhere on PATH, so every
-    # low_ram_master run died in _stage() before a single frame was written -
-    # with a message telling the operator to install software the box already
-    # had. imageio-ffmpeg ships a full build (7.1 here, libx264 + aac both
-    # verified) and ComfyUI already depends on it for the video nodes, so it
-    # is present wherever this pack can run. imageio caches the resolved path.
+    # KursatAs 2026-08-23: Portable installs usually expose FFmpeg through
+    # imageio-ffmpeg rather than PATH.
     try:
         import imageio_ffmpeg
         return imageio_ffmpeg.get_ffmpeg_exe()
@@ -143,30 +116,21 @@ class ShotStreamAssembler:
     """Accumulates shots on disk instead of in RAM."""
 
     def __init__(self, out_dir, fps=24):
-        # mkdtemp, not a pid-named dir: two runs in one comfy process share a
-        # pid, and the second overwrote the first's temps (measured).
+        # KursatAs 2026-08-23: Use a unique stage directory for concurrent runs.
         import tempfile
-        # Resolve the optional streaming dependency before any shot renders so
-        # callers can fall back to the normal RAM assembly path safely.
+        # KursatAs 2026-08-23: Resolve FFmpeg before sampling permits fallback.
         self.ffmpeg = _ffmpeg()
         os.makedirs(out_dir, exist_ok=True)
         out_dir = tempfile.mkdtemp(prefix="stage_", dir=out_dir)
         self.dir = out_dir
         self.fps = float(fps)
-        self.shots = []          # [{path, frames, w, h}]
-        self.luma = []           # 1-D tensors, per-frame mean luma
-        self.std = []            # 1-D tensors, per-frame std (contrast)
-        # One-shot deferral: the newest shot stays in RAM until the NEXT one
-        # arrives, because join_blend (seamless_tail/latent_handoff) mutates
-        # the previous shot's tail frames in place. Peak RAM = ~two shots.
+        self.shots = []
+        self.luma = []
+        self.std = []
+        # KursatAs 2026-08-23: Defer one shot so join blending can edit its tail.
         self.pending = None
-        # Set the moment finalize() is entered. A run that dies BEFORE finalize
-        # (sampler OOM, POST /interrupt, CUDA context loss) used to orphan every
-        # staged shot forever - lossless temps, so a killed 6-shot 736x1280 run
-        # left multiple GB in output/video/H3CHAIN_STREAM/tmp_<pid>/ with nothing
-        # left alive that knew the path (measured on the 24 GB lab box 2026-08-16).
-        # Crashes INSIDE finalize deliberately keep their temps: the encode-failed
-        # error message points the operator at them for post-mortem.
+        # KursatAs 2026-08-23: Aborted sampling removes temps, while failures
+        # during finalization retain them for recovery.
         self._finalized = False
 
     def add(self, imgs):
@@ -187,7 +151,7 @@ class ShotStreamAssembler:
                "-c:v", "libx264", "-qp", "0", "-preset", "veryfast",
                "-pix_fmt", "yuv444p", path]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-        # chunked so the uint8 staging never doubles the shot
+        # KursatAs 2026-08-23: Chunk uint8 staging to limit host-memory peaks.
         for i in range(0, t, 32):
             chunk = (imgs[i:i + 32].clamp(0, 1) * 255).round().to(torch.uint8)
             proc.stdin.write(chunk.numpy().tobytes())
@@ -218,9 +182,9 @@ class ShotStreamAssembler:
                 print("[Multishot-Advance] run aborted before finalize - discarded "
                       "%d staged shot temp(s)." % n, flush=True)
         except Exception:  # noqa: BLE001
-            pass          # interpreter teardown; never raise from __del__
+            # KursatAs 2026-08-23: Never raise during interpreter teardown.
+            pass
 
-    # ------------------------------------------------------------------
     def _gains(self, mode, med=9):
         """The same math as _mn_normalize, computed from stored stats.
 
@@ -241,18 +205,16 @@ class ShotStreamAssembler:
             x = F.pad(v[None, None], (pad, pad), mode="replicate")
             return x.unfold(-1, k, 1).median(dim=-1).values[0, 0]
 
-        # EXACT mirror of _mn_normalize (parity audit 2026-08-16: the first
-        # version diverged four ways - target, clamps, contrast anchor and the
-        # application formula - and cost ~6 dB of parity).
+        # KursatAs 2026-08-23: Mirror _mn_normalize targets and clamps exactly.
         med_l = _med(luma)
-        target = luma.median()                    # raw median, not med-of-med
+        # KursatAs 2026-08-23: Use raw median, matching the RAM path.
+        target = luma.median()
         lg = (target / med_l.clamp_min(1e-4)).clamp(0.70, 1.43)
         cg = None
         if "contrast" in mode:
             sd = torch.cat(self.std)
             med_s = _med(sd)
-            # anchor to SHOT 1: contrast only ratchets up, so shot 1 is the
-            # clean one - a timeline median would pull shot 1 UP instead.
+            # KursatAs 2026-08-23: Anchor contrast to clean shot 1 statistics.
             s_target = sd[:self.shots[0]["frames"]].median()
             cg = (s_target / med_s.clamp_min(1e-4)).clamp(0.70, 1.43)
         return lg, cg, luma
@@ -283,7 +245,7 @@ class ShotStreamAssembler:
             [_ffmpeg(), "-y", "-v", "error", "-i", master_path,
              "-f", "ffmetadata", "-i", meta, "-map_metadata", "1",
              "-map", "0", "-c", "copy",
-             # mp4 silently drops custom tag keys without this movflag
+             # KursatAs 2026-08-23: Preserve custom MP4 metadata keys.
              "-movflags", "use_metadata_tags", tagged])
         try:
             os.remove(meta)
@@ -297,7 +259,8 @@ class ShotStreamAssembler:
                  prompt=None, extra_pnginfo=None):
         """Re-stream temps through the gains into one encoder."""
         import torch
-        self._finalized = True     # from here on, failures KEEP their temps
+        # KursatAs 2026-08-23: Finalization failures retain staged recovery data.
+        self._finalized = True
         if self.pending is not None:
             self._stage(self.pending)
             self.pending = None
@@ -310,9 +273,7 @@ class ShotStreamAssembler:
         w, h = self.shots[0]["w"], self.shots[0]["h"]
 
         wav_path = os.path.join(self.dir, "master_audio.wav")
-        # stdlib wave, NOT torchaudio: torchaudio 2.13's save() delegates to
-        # torchcodec, which portable installs do not carry (measured: both
-        # first streaming runs died exactly here).
+        # KursatAs 2026-08-23: Use stdlib wave; portable installs may lack torchcodec.
         import wave
         wf = waveform if waveform.ndim == 2 else waveform[0]
         pcm = (wf.cpu().float().clamp(-1, 1).t() * 32767.0).round().to(
@@ -358,9 +319,8 @@ class ShotStreamAssembler:
                             s_ = slice(off + fi, off + fi + nfr)
                             g = lg_all[s_].view(-1, 1, 1, 1)
                             if cg_all is not None:
-                                # the ORIGINAL formula: contrast about the frame's own
-                                # pre-normalize mean, luma gain applied to the mean
-                                # only - never to the deviations.
+                                # KursatAs 2026-08-23: Apply contrast around the
+                                # original mean and luma gain only to that mean.
                                 c = cg_all[s_].view(-1, 1, 1, 1)
                                 m = luma_all[s_].view(-1, 1, 1, 1)
                                 x = (x - m) * c + m * g
@@ -391,7 +351,8 @@ class ShotStreamAssembler:
 
             enc.stdin.close()
             encoder_rc = enc.wait()
-        except BaseException as exc:  # cleanup must also cover interrupts
+        # KursatAs 2026-08-23: Cleanup must also cover user interrupts.
+        except BaseException as exc:
             failure = exc
         finally:
             if failure is not None or watchdog.timed_out:
@@ -416,12 +377,8 @@ class ShotStreamAssembler:
         if encoder_rc != 0:
             raise RuntimeError("master encode failed - shot temps kept in %s"
                                % self.dir)
-        # Container tags (same keys SaveVideo writes) so the master itself
-        # drops onto a ComfyUI canvas. Two hard-won rules live here:
-        # the JSON goes through an FFMETADATA file, never argv - a real
-        # workflow blows Windows' 32K command-line cap (WinError 206 killed
-        # a finished 27-minute render) - and tagging failures are WARNINGS:
-        # the render is the product, the tags are garnish.
+        # KursatAs 2026-08-23: Embed drag-drop metadata through FFMETADATA to
+        # avoid Windows argv limits; metadata failure must not discard video.
         try:
             self._tag(master_path, prompt, extra_pnginfo)
         except Exception as _te:  # noqa: BLE001
@@ -437,8 +394,7 @@ class ShotStreamAssembler:
             os.remove(wav_path)
         except OSError:
             pass
-        # the stage dir is per-run and now empty; its tmp_<pid> parent is
-        # shared by runs in this process, so only remove it once it drains
+        # KursatAs 2026-08-23: Remove the shared parent only after it is empty.
         import shutil
         shutil.rmtree(self.dir, ignore_errors=True)
         try:

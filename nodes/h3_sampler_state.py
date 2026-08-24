@@ -93,10 +93,8 @@ def h3_update_post_decode_state(state, imgs, wav, sr, continuity, ov, ov_ho,
 
     state.ho_wav_tail = wav[..., -int(round(sr * 0.925)):] \
         .detach().cpu().clone()
-    # onset guard: encode this shot's quietest 0.4s as room tone. Locked into
-    # the next shot's audio JUST PAST the trim point, it stops the model
-    # planning speech under the replay - a lock alone merely masks the plan,
-    # and the free region then resumes MID-WORD at the boundary.
+    # KursatAs 2026-08-23: Lock quiet room tone after replay so the next shot
+    # does not begin speech beneath the trimmed span.
     try:
         if not audio_lock:
             state.ho_guard = None

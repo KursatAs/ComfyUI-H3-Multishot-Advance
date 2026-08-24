@@ -10,7 +10,7 @@ def _mn_normalize(parts, mode, med=9):
     n = sum(int(p.shape[0]) for p in parts)
     if n < 8:
         return parts, ""
-    # Per-frame statistics only - never the whole timeline as one tensor.
+# KursatAs 2026-08-23: Compute statistics per frame, not per timeline.
     luma = torch.cat([p.mean(dim=(1, 2, 3)) for p in parts])
     k = max(3, min(int(med) | 1, (n // 2) * 2 - 1))
     pad = k // 2
