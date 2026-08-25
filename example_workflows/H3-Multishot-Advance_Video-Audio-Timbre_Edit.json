@@ -1,0 +1,1921 @@
+{
+  "id": "b37659fd-4c0b-4e74-a8ca-ffdc26d76680",
+  "revision": 0,
+  "last_node_id": 27,
+  "last_link_id": 33,
+  "nodes": [
+    {
+      "id": 14,
+      "type": "MultishotAdvanceMarkdownPreview",
+      "pos": [
+        -1580,
+        -850
+      ],
+      "size": [
+        600,
+        500
+      ],
+      "flags": {
+        "collapsed": false
+      },
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "link": 19
+        }
+      ],
+      "outputs": [
+        {
+          "name": "text_out",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "title": "COMPILED VIDEO-EDIT PROMPT",
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceMarkdownPreview",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "h3_markdown_preview_last_text": "Multishot Advance Prompt Builder\nproject: H3_Video_Edit_Experimental\nproject source: project_name\nidentity mode: off\nglobal placement: every_shot\nspeech policy: auto\nprompt contract intent: full_reference\nresolved builder contract: full_reference\nbase task intent: auto\nreference image role: off\nreference video role: video_edit_source\nreference video audio role: off\nstyle preset: Off\ncamera preset: Off\nshot template: Off\nclips: 1 parsed -> 1 effective\nreferences named: 0 picture(s), 1 video(s), 0 audio ref(s)\nlint warnings: none\nlint suggestions:\n  - references are counted but identity_mode is off; shot text should manually name the references if you want H3 to use them\n  - shot_template is Off; canonical section output is still selected from prompt_contract and declared reference intent"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "h3_markdown_preview": ""
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 22,
+      "type": "LoraLoaderModelOnly",
+      "pos": [
+        -2480,
+        -1450
+      ],
+      "size": [
+        430,
+        120
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 27
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            28
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly",
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "MINIMAX\\minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors",
+        0.8
+      ],
+      "widgets_values_named": {
+        "lora_name": "MINIMAX\\minimax_h3_turbo_v4_step600_ema_pruned_comfyui.safetensors",
+        "strength_model": 0.8
+      }
+    },
+    {
+      "id": 6,
+      "type": "MultishotAdvanceSampler",
+      "pos": [
+        -900,
+        -850
+      ],
+      "size": [
+        420,
+        1580
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 30
+        },
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 2
+        },
+        {
+          "name": "video_vae",
+          "type": "VAE",
+          "link": 3
+        },
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "link": 4
+        },
+        {
+          "name": "start_image",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "keyframe_images",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "guide_audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "reference_images",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "voice_ref",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 31
+        },
+        {
+          "name": "sampler_override",
+          "shape": 7,
+          "type": "STRING",
+          "link": 16
+        },
+        {
+          "name": "scheduler_override",
+          "shape": 7,
+          "type": "STRING",
+          "link": 17
+        },
+        {
+          "name": "sigmas",
+          "shape": 7,
+          "type": "SIGMAS",
+          "link": null
+        },
+        {
+          "name": "reference_video",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 32
+        },
+        {
+          "name": "reference_video_audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "project",
+          "shape": 7,
+          "type": "MULTISHOT_ADVANCE_PROJECT",
+          "link": null
+        },
+        {
+          "name": "first_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "last_frame",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "script",
+          "type": "STRING",
+          "widget": {
+            "name": "script"
+          },
+          "link": 8
+        },
+        {
+          "name": "shot_count",
+          "type": "INT",
+          "widget": {
+            "name": "shot_count"
+          },
+          "link": 10
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "widget": {
+            "name": "width"
+          },
+          "link": 11
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "widget": {
+            "name": "height"
+          },
+          "link": 12
+        },
+        {
+          "name": "frames_per_shot",
+          "type": "INT",
+          "widget": {
+            "name": "frames_per_shot"
+          },
+          "link": 13
+        },
+        {
+          "name": "seed",
+          "type": "INT",
+          "widget": {
+            "name": "seed"
+          },
+          "link": 14
+        },
+        {
+          "name": "steps",
+          "type": "INT",
+          "widget": {
+            "name": "steps"
+          },
+          "link": 15
+        }
+      ],
+      "outputs": [
+        {
+          "name": "master_frames",
+          "type": "IMAGE",
+          "links": [
+            20
+          ]
+        },
+        {
+          "name": "master_audio",
+          "type": "AUDIO",
+          "links": [
+            21
+          ]
+        },
+        {
+          "name": "shots_rendered",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "video_latents",
+          "type": "LATENT",
+          "links": null
+        },
+        {
+          "name": "audio_latents",
+          "type": "LATENT",
+          "links": null
+        },
+        {
+          "name": "head_frames",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "master_path",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "title": "H3 VIDEO EDIT SAMPLER",
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceSampler",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "script": true,
+            "shot_count": true,
+            "width": true,
+            "height": true,
+            "frames_per_shot": true,
+            "seed": true,
+            "steps": true,
+            "seed_per_shot": true,
+            "memory_frames": true,
+            "anchor_frames": true,
+            "sampler_name": true,
+            "scheduler": true,
+            "bank_pinned": true,
+            "chain_gain_control": true,
+            "continuity": true,
+            "bank_clip_frames": true,
+            "color_level": true,
+            "join_anchor_noise": true,
+            "join_blend": true,
+            "handoff_release": true,
+            "bank_ref_noise": true,
+            "end_anchor": true,
+            "join_fx": true,
+            "audio_lock": true,
+            "handoff_taper": true,
+            "handoff_depth": true,
+            "self_anchor_voice": true,
+            "reference_image_size": true,
+            "preview_first_shot": true,
+            "output_scale": true,
+            "save_every_shot": true,
+            "upscale_model_name": true,
+            "master_normalize": true,
+            "pin_frames": true,
+            "pin_noise": true,
+            "pin_renorm": true,
+            "reference_subjects": true,
+            "low_ram_master": true,
+            "audio_pin_frames": true,
+            "shot_cache": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "h3_advance_widget_values": {
+          "script": "",
+          "shot_count": 0,
+          "width": 768,
+          "height": 1344,
+          "frames_per_shot": 243,
+          "seed": 0,
+          "fixed": "fixed",
+          "steps": 8,
+          "seed_per_shot": true,
+          "memory_frames": 0,
+          "anchor_frames": 0,
+          "sampler_name": "er_sde",
+          "scheduler": "beta",
+          "bank_pinned": 0,
+          "chain_gain_control": "off",
+          "continuity": "cut",
+          "bank_clip_frames": 22,
+          "color_level": "scene",
+          "join_anchor_noise": 0,
+          "join_blend": true,
+          "handoff_release": 0,
+          "bank_ref_noise": 0,
+          "end_anchor": false,
+          "join_fx": "off",
+          "audio_lock": false,
+          "handoff_taper": 0,
+          "handoff_depth": "block",
+          "self_anchor_voice": true,
+          "reference_image_size": "max",
+          "preview_first_shot": true,
+          "output_scale": 1,
+          "save_every_shot": false,
+          "upscale_model_name": "(none)",
+          "master_normalize": "luma+contrast",
+          "pin_frames": "22",
+          "pin_noise": 0.05,
+          "pin_renorm": true,
+          "reference_subjects": "",
+          "low_ram_master": false,
+          "audio_pin_frames": 0,
+          "shot_cache": "off"
+        }
+      },
+      "widgets_values": [
+        "",
+        0,
+        768,
+        1344,
+        243,
+        0,
+        "fixed",
+        8,
+        true,
+        0,
+        0,
+        "er_sde",
+        "beta",
+        0,
+        "off",
+        "cut",
+        22,
+        "scene",
+        0,
+        true,
+        0,
+        0,
+        false,
+        "off",
+        false,
+        0,
+        "block",
+        true,
+        "max",
+        true,
+        1,
+        false,
+        "(none)",
+        "luma+contrast",
+        "22",
+        0.05,
+        true,
+        "",
+        false,
+        0,
+        "off"
+      ],
+      "widgets_values_named": {
+        "script": "",
+        "shot_count": 0,
+        "width": 768,
+        "height": 1344,
+        "frames_per_shot": 243,
+        "seed": 0,
+        "fixed": "fixed",
+        "steps": 8,
+        "seed_per_shot": true,
+        "memory_frames": 0,
+        "anchor_frames": 0,
+        "sampler_name": "er_sde",
+        "scheduler": "beta",
+        "bank_pinned": 0,
+        "chain_gain_control": "off",
+        "continuity": "cut",
+        "bank_clip_frames": 22,
+        "color_level": "scene",
+        "join_anchor_noise": 0,
+        "join_blend": true,
+        "handoff_release": 0,
+        "bank_ref_noise": 0,
+        "end_anchor": false,
+        "join_fx": "off",
+        "audio_lock": false,
+        "handoff_taper": 0,
+        "handoff_depth": "block",
+        "self_anchor_voice": true,
+        "reference_image_size": "max",
+        "preview_first_shot": true,
+        "output_scale": 1,
+        "save_every_shot": false,
+        "upscale_model_name": "(none)",
+        "master_normalize": "luma+contrast",
+        "pin_frames": "22",
+        "pin_noise": 0.05,
+        "pin_renorm": true,
+        "reference_subjects": "",
+        "low_ram_master": false,
+        "audio_pin_frames": 0,
+        "shot_cache": "off"
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 1,
+      "type": "MultishotAdvanceMultiModelLoader",
+      "pos": [
+        -3010,
+        -1330
+      ],
+      "size": [
+        500,
+        310
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            27
+          ]
+        },
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "links": [
+            2
+          ]
+        },
+        {
+          "name": "video_vae",
+          "type": "VAE",
+          "links": [
+            3
+          ]
+        },
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "links": [
+            4
+          ]
+        }
+      ],
+      "title": "H3 MODELS — REF2VA REQUIRED",
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceMultiModelLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "model_1_name": true,
+            "model_2_name": true,
+            "clip_name": true,
+            "clip_type": true,
+            "video_vae_name": true,
+            "audio_vae_name": true,
+            "activation_reserve_gb": true,
+            "mmproj_name": true,
+            "active_model": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "minimax",
+        "minimax_h3_video_vae_fp16.safetensors",
+        "minimax_h3_audio_vae_fp32.safetensors",
+        0,
+        "(auto)",
+        "model_1"
+      ],
+      "widgets_values_named": {
+        "model_1_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "model_2_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "clip_type": "minimax",
+        "video_vae_name": "minimax_h3_video_vae_fp16.safetensors",
+        "audio_vae_name": "minimax_h3_audio_vae_fp32.safetensors",
+        "activation_reserve_gb": 0,
+        "mmproj_name": "(auto)",
+        "active_model": "model_1"
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 4,
+      "type": "MultishotAdvanceControls",
+      "pos": [
+        -920,
+        -1450
+      ],
+      "size": [
+        330,
+        530
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "shape": 7,
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "name": "shot_count",
+          "shape": 7,
+          "type": "INT",
+          "widget": {
+            "name": "shot_count"
+          },
+          "link": 9
+        }
+      ],
+      "outputs": [
+        {
+          "name": "width",
+          "type": "INT",
+          "links": [
+            11
+          ]
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": [
+            12
+          ]
+        },
+        {
+          "name": "frames_per_shot",
+          "type": "INT",
+          "links": [
+            13
+          ]
+        },
+        {
+          "name": "seed",
+          "type": "INT",
+          "links": [
+            14
+          ]
+        },
+        {
+          "name": "steps",
+          "type": "INT",
+          "links": [
+            15
+          ]
+        },
+        {
+          "name": "sampler_name",
+          "type": "STRING",
+          "links": [
+            16
+          ]
+        },
+        {
+          "name": "scheduler",
+          "type": "STRING",
+          "links": [
+            17
+          ]
+        },
+        {
+          "name": "shot_count",
+          "type": "INT",
+          "links": [
+            10
+          ]
+        },
+        {
+          "name": "use_file_prompts",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "title": "MATCH OUTPUT ASPECT TO SOURCE",
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceControls",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "aspect_ratio": true,
+            "megapixels": true,
+            "multiple": true,
+            "frames_per_shot": true,
+            "seed": true,
+            "steps": true,
+            "sampler_name": true,
+            "scheduler": true,
+            "shot_count": true,
+            "use_file_prompts": true,
+            "take_seconds": true,
+            "window": true,
+            "pin_frames": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "h3_advance_widget_values": {
+          "aspect_ratio": "4:3 (Standard)",
+          "megapixels": 0.6,
+          "multiple": 32,
+          "frames_per_shot": 243,
+          "seed": 0,
+          "fixed": 8,
+          "steps": 8,
+          "sampler_name": "er_sde",
+          "scheduler": "beta",
+          "shot_count": 0,
+          "use_file_prompts": false,
+          "take_seconds": 0,
+          "window": "auto",
+          "pin_frames": 22
+        }
+      },
+      "widgets_values": [
+        "4:3 (Standard)",
+        0.6,
+        32,
+        243,
+        0,
+        8,
+        8,
+        "er_sde",
+        "beta",
+        0,
+        false,
+        0,
+        "auto",
+        22
+      ],
+      "widgets_values_named": {
+        "aspect_ratio": "4:3 (Standard)",
+        "megapixels": 0.6,
+        "multiple": 32,
+        "frames_per_shot": 243,
+        "seed": 0,
+        "fixed": 8,
+        "steps": 8,
+        "sampler_name": "er_sde",
+        "scheduler": "beta",
+        "shot_count": 0,
+        "use_file_prompts": false,
+        "take_seconds": 0,
+        "window": "auto",
+        "pin_frames": 22
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 7,
+      "type": "MultishotAdvanceVideoSavePlayer",
+      "pos": [
+        -380,
+        -850
+      ],
+      "size": [
+        520,
+        502
+      ],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 17,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": 20
+        },
+        {
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 21
+        },
+        {
+          "name": "video_path",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video_path",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "frame_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "duration",
+          "type": "FLOAT",
+          "links": null
+        }
+      ],
+      "title": "EDITED VIDEO",
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceVideoSavePlayer",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "source_mode": true,
+            "fps": true,
+            "filename_prefix": true,
+            "save_output": true,
+            "container": true,
+            "video_codec": true,
+            "quality": true,
+            "preset": true,
+            "bit_depth": true,
+            "audio_mode": true,
+            "audio_codec": true,
+            "audio_bitrate": true,
+            "crop_to_audio": true,
+            "pingpong": true,
+            "dimension_policy": true,
+            "save_metadata": true,
+            "preview_height": true,
+            "encode_load": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "h3_video_save_player_last_entry": {
+          "filename": "H3_Video_Edit_Experimental_20260824_163005_00001.mp4",
+          "subfolder": "video",
+          "type": "output",
+          "format": "video/mp4",
+          "source": "encoded_images",
+          "codec": "H.264",
+          "encoder": "h264_nvenc",
+          "container": "MP4",
+          "bit_depth": "8-bit",
+          "audio_codec": "Auto",
+          "audio_bitrate": "192k",
+          "width": 928,
+          "height": 672,
+          "frames": 243,
+          "fps": 24,
+          "duration": 10.125,
+          "quality": 19,
+          "preview_height": 320,
+          "volume": 0,
+          "has_audio": true,
+          "autoplay": false,
+          "muted": true,
+          "preview_transcode": false
+        },
+        "h3_video_save_player_advanced_expanded": false
+      },
+      "widgets_values": [
+        "auto",
+        24,
+        "video/H3_Video_Edit_Voice_Timbre_%date:yyyyMMdd_hhmmss%",
+        true,
+        "MP4",
+        "H.264",
+        19,
+        "medium",
+        "8-bit",
+        "include_if_connected",
+        "Auto",
+        "192k",
+        false,
+        false,
+        "pad_to_even",
+        true,
+        360,
+        "normal",
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "source_mode": "auto",
+        "fps": 24,
+        "filename_prefix": "video/H3_Video_Edit_Voice_Timbre_%date:yyyyMMdd_hhmmss%",
+        "save_output": true,
+        "container": "MP4",
+        "video_codec": "H.264",
+        "quality": 19,
+        "preset": "medium",
+        "bit_depth": "8-bit",
+        "audio_mode": "include_if_connected",
+        "audio_codec": "Auto",
+        "audio_bitrate": "192k",
+        "crop_to_audio": false,
+        "pingpong": false,
+        "dimension_policy": "pad_to_even",
+        "save_metadata": true,
+        "preview_height": 360,
+        "encode_load": "normal",
+        "h3_video_save_player_settings": "",
+        "h3_video_save_player": ""
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 3,
+      "type": "MultishotAdvancePromptBuilder",
+      "pos": [
+        -3000,
+        -950
+      ],
+      "size": [
+        700,
+        1980
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "external_prompt_input",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "name": "cartridge_metadata",
+          "shape": 7,
+          "type": "MULTISHOT_ADVANCE_CARTRIDGE_METADATA",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "script_out",
+          "type": "STRING",
+          "links": [
+            8
+          ]
+        },
+        {
+          "name": "shot_count_out",
+          "type": "INT",
+          "links": [
+            9
+          ]
+        },
+        {
+          "name": "prompt_builder_state",
+          "type": "MULTISHOT_ADVANCE_PROMPT_BUILDER_STATE",
+          "links": null
+        },
+        {
+          "name": "project_name_out",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "global_prompt_out",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "reference_subjects_out",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "links": [
+            19
+          ]
+        },
+        {
+          "name": "compiled_preview",
+          "type": "STRING",
+          "links": [
+            18
+          ]
+        }
+      ],
+      "title": "VIDEO EDIT PROMPT",
+      "properties": {
+        "h3_prompt_preset_ui": {
+          "category": "",
+          "name": "",
+          "selectedId": ""
+        },
+        "Node name for S&R": "MultishotAdvancePromptBuilder",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "project_name": true,
+            "project_picker": true,
+            "subject_name": true,
+            "identity_mode": true,
+            "prompt_contract": true,
+            "task_mode": true,
+            "reference_images": true,
+            "reference_image_groups": true,
+            "reference_image_role": true,
+            "reference_videos": true,
+            "reference_video_role": true,
+            "reference_video_audio_role": true,
+            "reference_audios": true,
+            "global_placement": true,
+            "style_preset": true,
+            "shot_template": true,
+            "camera_preset": true,
+            "shot_count": true,
+            "speech_policy": true,
+            "subject_description": true,
+            "retention_focus": true,
+            "secondary_subjects": true,
+            "global_prompt": true,
+            "style_prompt": true,
+            "soundscape_prompt": true,
+            "music_prompt": true,
+            "shot_script": true,
+            "external_prompt_import_hash": true,
+            "external_prompt_import_payload": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "h3_advance_widget_values": {
+          "project_name": "H3_Video_Edit_Voice_Timbre_Experimental",
+          "project_picker": "(manual / new project_name)",
+          "subject_name": "the performer in Video 1",
+          "identity_mode": "off",
+          "prompt_contract": "full_reference",
+          "task_mode": "auto",
+          "reference_images": 0,
+          "reference_image_groups": "",
+          "reference_image_role": "off",
+          "reference_videos": 1,
+          "reference_video_role": "video_edit_source",
+          "reference_video_audio_role": "voice_timbre_reference",
+          "reference_audios": 1,
+          "global_placement": "every_shot",
+          "style_preset": "Off",
+          "shot_template": "Off",
+          "camera_preset": "Off",
+          "shot_count": 1,
+          "speech_policy": "allow_dialogue",
+          "subject_description": "",
+          "retention_focus": "",
+          "secondary_subjects": "",
+          "global_prompt": "Preserve the source video's environment, camera framing, camera movement, shot timing, performer placement, and lighting unless the edit instruction explicitly changes one of them.",
+          "style_prompt": "Photorealistic cinematic live-action with realistic materials, coherent natural lighting, stable anatomy, and temporally consistent detail.",
+          "soundscape_prompt": "Natural ambience and visible physical action sounds appropriate to the edited scene. Generate only the explicitly written English dialogue using the recognizable vocal timbre and speaking character of the source-video voice. After the final word, the performer closes their mouth naturally, remains visibly silent, and only the scene ambience continues through the end.",
+          "music_prompt": "N/A",
+          "shot_script": "[Shot 1] The target video is an edited version of <Video 1>. Preserve the original camera framing, camera movement, environment, lighting, timing, performer placement, facial identity, hairstyle, body proportions, and background continuity unless explicitly changed below.\nFrom the very first frame, replace the performer's original clothing with a tailored deep-teal evening suit, a clean ivory shirt, and polished dark shoes. The replacement wardrobe remains fully consistent across every frame, with realistic fabric folds, natural cloth motion, correct contact with the body, stable color, and accurate occlusion during movement.\nKeep the original movement at the beginning, then have the performer naturally raise one hand, give a brief friendly wave toward the camera, and lower the hand again before the clip ends, even if that gesture is absent from the source video. Integrate the new action smoothly into the existing body motion without sudden pose changes, duplicated limbs, frozen frames, or changes to the camera path.\nAt 00:04.000, the performer naturally looks toward the camera and clearly says: <d>[English] I'm glad you're here. I'm not sure what comes next.</d> Deliver exactly these two sentences once and complete the final word by 00:07.500. Use the source-video audio exclusively to retain the recognizable vocal timbre, tone, accent, and speaking character; the written English line is the complete target speech. Use accurate English lip-sync, natural facial articulation, controlled breathing, and subtle jaw and head movement. At 00:07.500, the performer naturally closes the mouth, relaxes the jaw, returns to quiet breathing, and remains visibly silent through the final frame while only environmental ambience continues.\n\nPreserve the same location, scene structure, edited wardrobe, facial identity, camera path, background, lighting, and temporal continuity. Do not add extra people, new cuts, text, logos, or unrelated objects.",
+          "external_prompt_import_hash": "",
+          "external_prompt_import_payload": ""
+        }
+      },
+      "widgets_values": [
+        "H3_Video_Edit_Voice_Timbre_Experimental",
+        "(manual / new project_name)",
+        "the performer in Video 1",
+        "off",
+        "full_reference",
+        "auto",
+        0,
+        "",
+        "off",
+        1,
+        "video_edit_source",
+        "voice_timbre_reference",
+        1,
+        "every_shot",
+        "Off",
+        "Off",
+        "Off",
+        1,
+        "allow_dialogue",
+        null,
+        "",
+        "",
+        "",
+        "Preserve the source video's environment, camera framing, camera movement, shot timing, performer placement, and lighting unless the edit instruction explicitly changes one of them.",
+        "Photorealistic cinematic live-action with realistic materials, coherent natural lighting, stable anatomy, and temporally consistent detail.",
+        "Natural ambience and visible physical action sounds appropriate to the edited scene. Generate only the explicitly written English dialogue using the recognizable vocal timbre and speaking character of the source-video voice. After the final word, the performer closes their mouth naturally, remains visibly silent, and only the scene ambience continues through the end.",
+        "N/A",
+        "[Shot 1] The target video is an edited version of <Video 1>. Preserve the original camera framing, camera movement, environment, lighting, timing, performer placement, facial identity, hairstyle, body proportions, and background continuity unless explicitly changed below.\nFrom the very first frame, replace the performer's original clothing with a tailored deep-teal evening suit, a clean ivory shirt, and polished dark shoes. The replacement wardrobe remains fully consistent across every frame, with realistic fabric folds, natural cloth motion, correct contact with the body, stable color, and accurate occlusion during movement.\nKeep the original movement at the beginning, then have the performer naturally raise one hand, give a brief friendly wave toward the camera, and lower the hand again before the clip ends, even if that gesture is absent from the source video. Integrate the new action smoothly into the existing body motion without sudden pose changes, duplicated limbs, frozen frames, or changes to the camera path.\nAt 00:04.000, the performer naturally looks toward the camera and clearly says: <d>[English] I'm glad you're here. I'm not sure what comes next.</d> Deliver exactly these two sentences once and complete the final word by 00:07.500. Use the source-video audio exclusively to retain the recognizable vocal timbre, tone, accent, and speaking character; the written English line is the complete target speech. Use accurate English lip-sync, natural facial articulation, controlled breathing, and subtle jaw and head movement. At 00:07.500, the performer naturally closes the mouth, relaxes the jaw, returns to quiet breathing, and remains visibly silent through the final frame while only environmental ambience continues.\n\nPreserve the same location, scene structure, edited wardrobe, facial identity, camera path, background, lighting, and temporal continuity. Do not add extra people, new cuts, text, logos, or unrelated objects.",
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "project_name": "H3_Video_Edit_Voice_Timbre_Experimental",
+        "project_picker": "(manual / new project_name)",
+        "subject_name": "the performer in Video 1",
+        "identity_mode": "off",
+        "prompt_contract": "full_reference",
+        "task_mode": "auto",
+        "reference_images": 0,
+        "reference_image_groups": "",
+        "reference_image_role": "off",
+        "reference_videos": 1,
+        "reference_video_role": "video_edit_source",
+        "reference_video_audio_role": "voice_timbre_reference",
+        "reference_audios": 1,
+        "global_placement": "every_shot",
+        "style_preset": "Off",
+        "shot_template": "Off",
+        "camera_preset": "Off",
+        "shot_count": 1,
+        "speech_policy": "allow_dialogue",
+        "subject_description": "",
+        "retention_focus": "",
+        "secondary_subjects": "",
+        "global_prompt": "Preserve the source video's environment, camera framing, camera movement, shot timing, performer placement, and lighting unless the edit instruction explicitly changes one of them.",
+        "style_prompt": "Photorealistic cinematic live-action with realistic materials, coherent natural lighting, stable anatomy, and temporally consistent detail.",
+        "soundscape_prompt": "Natural ambience and visible physical action sounds appropriate to the edited scene. Generate only the explicitly written English dialogue using the recognizable vocal timbre and speaking character of the source-video voice. After the final word, the performer closes their mouth naturally, remains visibly silent, and only the scene ambience continues through the end.",
+        "music_prompt": "N/A",
+        "shot_script": "[Shot 1] The target video is an edited version of <Video 1>. Preserve the original camera framing, camera movement, environment, lighting, timing, performer placement, facial identity, hairstyle, body proportions, and background continuity unless explicitly changed below.\nFrom the very first frame, replace the performer's original clothing with a tailored deep-teal evening suit, a clean ivory shirt, and polished dark shoes. The replacement wardrobe remains fully consistent across every frame, with realistic fabric folds, natural cloth motion, correct contact with the body, stable color, and accurate occlusion during movement.\nKeep the original movement at the beginning, then have the performer naturally raise one hand, give a brief friendly wave toward the camera, and lower the hand again before the clip ends, even if that gesture is absent from the source video. Integrate the new action smoothly into the existing body motion without sudden pose changes, duplicated limbs, frozen frames, or changes to the camera path.\nAt 00:04.000, the performer naturally looks toward the camera and clearly says: <d>[English] I'm glad you're here. I'm not sure what comes next.</d> Deliver exactly these two sentences once and complete the final word by 00:07.500. Use the source-video audio exclusively to retain the recognizable vocal timbre, tone, accent, and speaking character; the written English line is the complete target speech. Use accurate English lip-sync, natural facial articulation, controlled breathing, and subtle jaw and head movement. At 00:07.500, the performer naturally closes the mouth, relaxes the jaw, returns to quiet breathing, and remains visibly silent through the final frame while only environmental ambience continues.\n\nPreserve the same location, scene structure, edited wardrobe, facial identity, camera path, background, lighting, and temporal continuity. Do not add extra people, new cuts, text, logos, or unrelated objects.",
+        "external_prompt_import_hash": "",
+        "external_prompt_import_payload": ""
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 21,
+      "type": "ModelAttentionBackend",
+      "pos": [
+        -2030,
+        -1460
+      ],
+      "size": [
+        270,
+        90
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 28
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            25
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelAttentionBackend",
+        "cnr_id": "comfy-core",
+        "ver": "0.33.0",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "comfy kitchen attention"
+      ],
+      "widgets_values_named": {
+        "attention": "comfy kitchen attention"
+      }
+    },
+    {
+      "id": 20,
+      "type": "SolAttnPatch",
+      "pos": [
+        -1710,
+        -1810
+      ],
+      "size": [
+        320,
+        430
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 25
+        },
+        {
+          "name": "tau_profile",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            29
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SolAttnPatch",
+        "aux_id": "kijai/ComfyUI-SolAttn_triton",
+        "ver": "0e334dc981cfe3b0ed926ee13ad43f64914b7f5b",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        1.5,
+        0.2,
+        0.9,
+        4096,
+        true,
+        "exact_kv_and_rows",
+        false,
+        "2d_frame",
+        true,
+        false,
+        false,
+        "33-35, 39-42"
+      ],
+      "widgets_values_named": {
+        "tau": 1.5,
+        "start_percent": 0.2,
+        "end_percent": 0.9,
+        "min_tokens": 4096,
+        "int8_qk": true,
+        "sink_conditioning": "exact_kv_and_rows",
+        "morton": false,
+        "morton_curve": "2d_frame",
+        "int8_pv": true,
+        "verbose": false,
+        "use_tma": false,
+        "dense_blocks": "33-35, 39-42"
+      }
+    },
+    {
+      "id": 27,
+      "type": "Note",
+      "pos": [
+        -1700,
+        -1950
+      ],
+      "size": [
+        310,
+        90
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "I do not use that! "
+      ],
+      "widgets_values_named": {
+        "text": "I do not use that! "
+      },
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 5,
+      "type": "MultishotAdvanceMarkdownPreview",
+      "pos": [
+        -2250,
+        -850
+      ],
+      "size": [
+        630,
+        510
+      ],
+      "flags": {
+        "collapsed": false
+      },
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "link": 18
+        }
+      ],
+      "outputs": [
+        {
+          "name": "text_out",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "title": "BUILDER REPORT",
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceMarkdownPreview",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "h3_markdown_preview_last_text": "# H3 Compiled Prompt Preview\n\n| Field | Value |\n| --- | --- |\n| clips | `1` |\n| warnings | `0` |\n| suggestions | `2` |\n\n## Suggestions\n- references are counted but identity_mode is off; shot text should manually name the references if you want H3 to use them\n- shot_template is Off; canonical section output is still selected from prompt_contract and declared reference intent\n\n## Clip 01\n\n**Characters:** `2177`\n\n```text\nsubject_definitions:\n<Subject 1> is the performer in <Video 1>.\n<Video 1> is the source video whose content is being edited.\n\nsummary:\n[video editing] The target video is an edited version of <Video 1>. It features <Subject 1>. <Video 1> supplies its explicitly selected video reference role.\n\nretention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved - <Subject 1> retains the same face, skin, hair, body proportions, wardrobe identity, lighting, and overall visual consistency.\n<Video 1>: fully_preserved - its role-specific scene, camera, or timeline properties guide the target video.\n\ndetailed_description:\nPreserve the source video's environment, camera framing, camera movement, shot timing, performer placement, and lighting unless the edit instruction explicitly changes one of them.\n\nPhotorealistic cinematic live-action with realistic materials, coherent natural lighting, stable anatomy, and temporally consistent detail.\n\n[Shot 1] The target video is an edited version of <Video 1>. Preserve the original camera framing, camera movement, environment, lighting, timing, performer placement, facial identity, hairstyle, body proportions, and background continuity unless explicitly changed below. From the very first frame, replace the performer's original clothing with a mini black bikini. The replacement wardrobe remains fully consistent across every frame, with realistic fabric folds, natural cloth motion, correct contact with the body, stable color, and accurate occlusion during movement. Keep the original movement at the beginning, then have the performer naturally raise one hand, give a brief friendly wave toward the camera, and lower the hand again before the clip ends, even if that gesture is absent from the source video. Integrate the new action smoothly into the existing body motion without sudden pose changes, duplicated limbs, frozen frames, or changes to the camera path. Preserve the same location and overall scene structure. Do not add extra people, new cuts, text, logos, or unrelated objects.\n\noverall_soundscape:\nNatural ambience and visible physical action sounds appropriate to the edited scene.\n\nnon_diegetic_music:\nN/A\n```"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "h3_markdown_preview": ""
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
+    },
+    {
+      "id": 18,
+      "type": "ImageScaleToMaxDimension",
+      "pos": [
+        -1850,
+        -200
+      ],
+      "size": [
+        310,
+        90
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 24
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            32
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageScaleToMaxDimension",
+        "cnr_id": "comfy-core",
+        "ver": "0.31.0",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "nearest-exact",
+        512
+      ],
+      "widgets_values_named": {
+        "upscale_method": "nearest-exact",
+        "largest_size": 512
+      }
+    },
+    {
+      "id": 17,
+      "type": "GetVideoComponents",
+      "pos": [
+        -2170,
+        -250
+      ],
+      "size": [
+        280,
+        110
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 6
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": [
+            24
+          ]
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "links": [
+            31
+          ]
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "bit_depth",
+          "type": "INT",
+          "links": null
+        }
+      ],
+      "title": "SOURCE VIDEO COMPONENTS",
+      "properties": {
+        "Node name for S&R": "GetVideoComponents",
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      }
+    },
+    {
+      "id": 25,
+      "type": "Note",
+      "pos": [
+        -1840,
+        -60
+      ],
+      "size": [
+        280,
+        90
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "Be carefull about the largest size!!!"
+      ],
+      "widgets_values_named": {
+        "text": "Be carefull about the largest size!!!"
+      },
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 26,
+      "type": "Reroute",
+      "pos": [
+        -1960,
+        450
+      ],
+      "size": [
+        75,
+        26
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "",
+          "type": "*",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "*",
+          "links": [
+            33
+          ]
+        }
+      ],
+      "properties": {
+        "showOutputText": false,
+        "horizontal": false,
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "Note",
+      "pos": [
+        -1840,
+        440
+      ],
+      "size": [
+        280,
+        90
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "  <-----  Connect your Load Video Node Here"
+      ],
+      "widgets_values_named": {
+        "text": "  <-----  Connect your Load Video Node Here"
+      },
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 23,
+      "type": "ModelPreviewOverrideKJ",
+      "pos": [
+        -1520,
+        -290
+      ],
+      "size": [
+        480,
+        700
+      ],
+      "flags": {
+        "collapsed": false
+      },
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 29
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            30
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelPreviewOverrideKJ",
+        "cnr_id": "comfyui-kjnodes",
+        "ver": "1.4.9",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "max_resolution": true,
+            "jpeg_quality": true,
+            "suppress_default_preview": true,
+            "preview_frames": true,
+            "preview_fps": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "aux_id": "kijai/ComfyUI-KJNodes"
+      },
+      "widgets_values": [
+        800,
+        80,
+        true,
+        120,
+        12,
+        "taeh3_diger.safetensors",
+        ""
+      ],
+      "widgets_values_named": {
+        "max_resolution": 800,
+        "jpeg_quality": 80,
+        "suppress_default_preview": true,
+        "preview_frames": 120,
+        "preview_fps": 12,
+        "tiny_vae": "taeh3_diger.safetensors",
+        "preview": ""
+      }
+    },
+    {
+      "id": 16,
+      "type": "Video Slice",
+      "pos": [
+        -2200,
+        70
+      ],
+      "size": [
+        300,
+        130
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 33
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            6
+          ]
+        }
+      ],
+      "title": "EDIT RANGE — FIRST 10.125 SECONDS",
+      "properties": {
+        "Node name for S&R": "Video Slice",
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "start_time": true,
+            "duration": true,
+            "strict_duration": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        0,
+        10.125,
+        false
+      ],
+      "widgets_values_named": {
+        "start_time": 0,
+        "duration": 10.125,
+        "strict_duration": false
+      }
+    }
+  ],
+  "links": [
+    [
+      2,
+      1,
+      1,
+      6,
+      1,
+      "CLIP"
+    ],
+    [
+      3,
+      1,
+      2,
+      6,
+      2,
+      "VAE"
+    ],
+    [
+      4,
+      1,
+      3,
+      6,
+      3,
+      "VAE"
+    ],
+    [
+      6,
+      16,
+      0,
+      17,
+      0,
+      "VIDEO"
+    ],
+    [
+      8,
+      3,
+      0,
+      6,
+      17,
+      "STRING"
+    ],
+    [
+      9,
+      3,
+      1,
+      4,
+      1,
+      "INT"
+    ],
+    [
+      10,
+      4,
+      7,
+      6,
+      18,
+      "INT"
+    ],
+    [
+      11,
+      4,
+      0,
+      6,
+      19,
+      "INT"
+    ],
+    [
+      12,
+      4,
+      1,
+      6,
+      20,
+      "INT"
+    ],
+    [
+      13,
+      4,
+      2,
+      6,
+      21,
+      "INT"
+    ],
+    [
+      14,
+      4,
+      3,
+      6,
+      22,
+      "INT"
+    ],
+    [
+      15,
+      4,
+      4,
+      6,
+      23,
+      "INT"
+    ],
+    [
+      16,
+      4,
+      5,
+      6,
+      9,
+      "STRING"
+    ],
+    [
+      17,
+      4,
+      6,
+      6,
+      10,
+      "STRING"
+    ],
+    [
+      18,
+      3,
+      7,
+      5,
+      0,
+      "STRING"
+    ],
+    [
+      19,
+      3,
+      6,
+      14,
+      0,
+      "STRING"
+    ],
+    [
+      20,
+      6,
+      0,
+      7,
+      0,
+      "IMAGE"
+    ],
+    [
+      21,
+      6,
+      1,
+      7,
+      1,
+      "AUDIO"
+    ],
+    [
+      24,
+      17,
+      0,
+      18,
+      0,
+      "IMAGE"
+    ],
+    [
+      25,
+      21,
+      0,
+      20,
+      0,
+      "MODEL"
+    ],
+    [
+      27,
+      1,
+      0,
+      22,
+      0,
+      "MODEL"
+    ],
+    [
+      28,
+      22,
+      0,
+      21,
+      0,
+      "MODEL"
+    ],
+    [
+      29,
+      20,
+      0,
+      23,
+      0,
+      "MODEL"
+    ],
+    [
+      30,
+      23,
+      0,
+      6,
+      0,
+      "MODEL"
+    ],
+    [
+      31,
+      17,
+      1,
+      6,
+      8,
+      "AUDIO"
+    ],
+    [
+      32,
+      18,
+      0,
+      6,
+      12,
+      "IMAGE"
+    ],
+    [
+      33,
+      26,
+      0,
+      16,
+      0,
+      "VIDEO"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.8264462809917354,
+      "offset": [
+        3483.0011710624235,
+        868.7842177787578
+      ]
+    },
+    "ue_links": [],
+    "links_added_by_ue": [],
+    "frontendVersion": "1.49.6"
+  },
+  "version": 0.4
+}

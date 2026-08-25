@@ -56,7 +56,8 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
                        reference_video_audio, continuity, bank,
                        speech_active=True, reference_image_role="off",
                        reference_video_role="video_structure_reference",
-                       reference_video_audio_role="voice_timbre_reference"):
+                       reference_video_audio_role="voice_timbre_reference",
+                       voice_source_key="voice_ref"):
     ref_items, ref_blocks = [], []
     registry = ReferenceRegistry()
     operator_picture_role = (
@@ -96,7 +97,7 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
         registry.register(
             ReferenceKind.AUDIO,
             ReferenceRole.VOICE_TIMBRE_REFERENCE,
-            "voice_ref",
+            str(voice_source_key or "voice_ref"),
         )
 
     # KursatAs 2026-08-23: Seed identity once, then let the bank carry it.

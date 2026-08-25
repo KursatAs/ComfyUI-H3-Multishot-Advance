@@ -1,8 +1,8 @@
 {
   "id": "b37659fd-4c0b-4e74-a8ca-ffdc26d76680",
   "revision": 0,
-  "last_node_id": 15,
-  "last_link_id": 33,
+  "last_node_id": 16,
+  "last_link_id": 34,
   "nodes": [
     {
       "id": 1,
@@ -212,7 +212,8 @@
             "pingpong": true,
             "dimension_policy": true,
             "save_metadata": true,
-            "preview_height": true
+            "preview_height": true,
+            "encode_load": true
           },
           "version": "7.8",
           "input_ue_unconnectable": {}
@@ -261,6 +262,8 @@
         "pad_to_even",
         true,
         320,
+        "normal",
+        "",
         ""
       ],
       "widgets_values_named": {
@@ -281,6 +284,8 @@
         "dimension_policy": "pad_to_even",
         "save_metadata": true,
         "preview_height": 320,
+        "encode_load": "normal",
+        "h3_video_save_player_settings": "",
         "h3_video_save_player": ""
       },
       "color": "#035d6c",
@@ -1113,7 +1118,8 @@
           "name": "project",
           "type": "MULTISHOT_ADVANCE_PROJECT",
           "links": [
-            30
+            30,
+            34
           ]
         },
         {
@@ -1560,6 +1566,108 @@
       "bgcolor": "#2b2b2b",
       "boxcolor": "#689ea7",
       "shape": 1
+    },
+    {
+      "id": 16,
+      "type": "MultishotAdvanceProjectCachePreview",
+      "pos": [
+        -1350,
+        -1770
+      ],
+      "size": [
+        580,
+        488
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "project",
+          "type": "MULTISHOT_ADVANCE_PROJECT",
+          "link": 34
+        },
+        {
+          "name": "prefix_index",
+          "type": "INT",
+          "widget": {
+            "name": "prefix_index"
+          },
+          "link": null
+        },
+        {
+          "name": "view_mode",
+          "type": "COMBO",
+          "widget": {
+            "name": "view_mode"
+          },
+          "link": null
+        },
+        {
+          "name": "preview_quality",
+          "type": "COMBO",
+          "widget": {
+            "name": "preview_quality"
+          },
+          "link": null
+        },
+        {
+          "name": "preview_height",
+          "type": "INT",
+          "widget": {
+            "name": "preview_height"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video_path",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "frame_count",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "duration",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "report",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MultishotAdvanceProjectCachePreview",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        0,
+        "complete_prefix",
+        "quick",
+        160,
+        ""
+      ],
+      "widgets_values_named": {
+        "prefix_index": 0,
+        "view_mode": "complete_prefix",
+        "preview_quality": "quick",
+        "preview_height": 160,
+        "h3_video_save_player": ""
+      },
+      "color": "#035d6c",
+      "bgcolor": "#2b2b2b",
+      "boxcolor": "#689ea7",
+      "shape": 1
     }
   ],
   "links": [
@@ -1778,6 +1886,14 @@
       15,
       2,
       "INT"
+    ],
+    [
+      34,
+      15,
+      0,
+      16,
+      0,
+      "MULTISHOT_ADVANCE_PROJECT"
     ]
   ],
   "groups": [],

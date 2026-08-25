@@ -1,7 +1,7 @@
 """Defensively registered MiniMax H3 Multishot Advance node pack."""
 
-from .nodes.h3_console import (h3_console_info, h3_console_warning,
-                               install_console_patch)
+from .nodes.h3_console import (h3_console_banner, h3_console_info,
+                               h3_console_warning, install_console_patch)
 
 install_console_patch()
 from .nodes import h3_multishot_sampler as _core
@@ -94,3 +94,11 @@ except Exception as _e:                                   # pragma: no cover
     h3_console_info("GGUF arch hook not installed (%s). Safetensors "
                     "checkpoints are unaffected; for GGUF, install "
                     "ComfyUI-GGUF and run apply_gguf_arch_patch.py once.", _e)
+
+
+# KursatAs 2026-08-24: Announce only after every available node module has
+# completed registration, so the displayed total reflects the active pack.
+h3_console_banner(
+    f"H3-Multishot-Advance  ->  {len(NODE_CLASS_MAPPINGS)} Nodes Loaded",
+    "https://github.com/KursatAs/ComfyUI-H3-Multishot-Advance",
+)

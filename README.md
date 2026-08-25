@@ -29,6 +29,15 @@ iterative video work, not for storing final video outputs.
 - [Two-Ref With Project](example_workflows/H3-Multishot-Adv_Full-Ref_Two-Ref_Ex_With_Project.json):
   Persistent two-reference workflow. It can be loaded after restarting
   ComfyUI and then continued or modified from the first changed clip.
+- [Video Edit Without Audio](example_workflows/H3-Multishot-Advance_Video-Edit_No-Audio.json):
+  Uses an existing video as the visual structure for changing appearance or
+  action while preserving its camera, timing, environment, and scene continuity;
+  it does not use the source audio as a voice reference.
+- [Video Edit With Voice Timbre](example_workflows/H3-Multishot-Advance_Video-Audio-Timbre_Edit.json):
+  Extends the video-editing workflow with source-audio conditioning so the
+  performer can deliver newly written dialogue while retaining the recognizable
+  vocal character of the voice in the original video (speech may extend due to
+  the source audio).
 
 For complete setup instructions, Prompt Builder field guidance, reference-role
 examples, dialogue rules, video-editing workflows, and troubleshooting, see the
@@ -72,6 +81,7 @@ Support nodes:
 | --- | --- |
 | `MultishotAdvanceCartridgeLoader` / Multishot Advance Cartridge Loader (.riftcast) | Loads `.riftcast` character/project cartridges when that format is used. |
 | `MultishotAdvanceMarkdownPreview` / Multishot Advance Markdown Preview | Displays connected STRING/TEXT or markdown in the node UI and passes the same text through from `text_out`. |
+| `MultishotAdvanceProjectCachePreview` / Multishot Advance Project Cache Preview | Plays compatible cached project clips without sampling, model loading, or VAE decoding. |
 | `MultishotAdvanceSpeedBoosters` / Multishot Advance Speed Boosters (optional packs) | Applies optional H3 speed/VRAM helper patches when the matching external packs are installed. |
 
 ### Loader activation memory reserve
@@ -245,13 +255,10 @@ The Builder creates an editable preview, while the Sampler automatically adapts
 the final prompt to the references and keyframes actually connected at render time.
 
 When a project is rendered with `prompt_builder_state` connected, `project.json`
-also stores the builder's editable fields. After reopening ComfyUI, add/open the
-same Multishot Advance Prompt Builder node, select the project in `project_picker` or
-enter its `project_name`, and press `Load project prompts` to refill the builder
-fields from the saved project.
-The builder and Project node also expose a `project_picker` combo populated from
-existing folders in `ComfyUI/user/multishot_advance_projects`, so existing
-projects can be selected without retyping their names.
+also stores the builder's editable fields. After reopening ComfyUI, select the
+saved project in the Prompt Builder's `project_picker`; its prompts and settings
+are restored automatically. The Builder and Project node populate their pickers
+from existing folders in `ComfyUI/user/multishot_advance_projects`.
 
 New Prompt Builder authoring helpers are optional and default-safe:
 
@@ -339,6 +346,7 @@ ComfyUI/user/multishot_advance_projects/<readable_name>--<identity_hash>/
 The short identity suffix keeps project names that differ only by case,
 unsupported filename characters or a long shared prefix in separate folders.
 Use the original `project_name` in the node; folder naming is automatic.
+Legacy project folders are no longer supported.
 
 ### Basic wiring
 

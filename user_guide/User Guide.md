@@ -1026,14 +1026,15 @@ the workflow. If persisted Builder intent disagrees with otherwise valid runtime
 tensors, the Sampler uses the runtime contract automatically and emits a warning.
 Count and role differences for the same image, video, or audio modality are
 combined into one warning for that modality. Missing required tensors, undefined
-reference labels, namespace conflicts, and malformed prompt or timeline contracts
-remain hard failures.
+Picture/Video/Audio labels, namespace conflicts, invalid section structure, and
+nonsequential shot declarations remain hard failures. Undefined Subject labels
+and recoverable timeline timestamp/range issues are reported as warnings.
 
 ## 6. Troubleshooting
 
-### `undefined_reference_label ... <Subject 2>`
+### `undefined_subject_reference ... <Subject 2>`
 
-The prompt uses Subject 2, but `subject_definitions` established only Subject 1. Confirm that:
+This warning means the prompt uses Subject 2, but `subject_definitions` established only Subject 1. Confirm that:
 
 - `reference_images=2`;
 - the runtime batch contains exactly two images;
@@ -1056,9 +1057,11 @@ Confirm the image-batch order and `1,1` grouping. In a source-video edit, also e
 actual tensor batch. Align the count, order, grouping, and roles whenever
 possible. If the runtime payload is valid but the persisted Builder intent is
 stale, the Sampler automatically uses the runtime contract and reports a warning.
-This recoverable mismatch is different from missing tensors, undefined labels,
-namespace conflicts, or malformed prompt/timeline contracts, which still stop
-the workflow. Apply the same authoring principle to video and audio references.
+This recoverable mismatch is different from missing tensors, undefined
+Picture/Video/Audio labels, namespace conflicts, invalid section structure, or
+nonsequential shot declarations, which still stop the workflow. Undefined Subject
+labels and recoverable timeline timestamp/range issues remain warnings. Apply the
+same authoring principle to video and audio references.
 
 ### Faces appear stretched or compressed
 

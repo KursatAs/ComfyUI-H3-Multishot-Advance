@@ -313,7 +313,8 @@
             "pingpong": true,
             "dimension_policy": true,
             "save_metadata": true,
-            "preview_height": true
+            "preview_height": true,
+            "encode_load": true
           },
           "version": "7.8",
           "input_ue_unconnectable": {}
@@ -362,6 +363,8 @@
         "pad_to_even",
         true,
         320,
+        "normal",
+        "",
         ""
       ],
       "widgets_values_named": {
@@ -382,6 +385,8 @@
         "dimension_policy": "pad_to_even",
         "save_metadata": true,
         "preview_height": 320,
+        "encode_load": "normal",
+        "h3_video_save_player_settings": "",
         "h3_video_save_player": ""
       },
       "color": "#035d6c",

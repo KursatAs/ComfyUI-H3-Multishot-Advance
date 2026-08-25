@@ -11,9 +11,8 @@ PREFIX = "[Multishot-Advance]"
 CYAN = "\033[96m"
 RESET = "\033[0m"
 
-# KursatAs 2026-08-23: Normalize legacy node tags to the shared cyan prefix.
-_LEGACY_PREFIX_RE = re.compile(
-    r"^\s*(?:\x1b\[[0-9;]*m)*\[(?:H3|MiniMax-H3|MultishotAdvance)[^\]]*\]\s*")
+# KursatAs 2026-08-24: Color only this package's exact prefix; broad H3
+# matching can incorrectly relabel console output from unrelated node packs.
 _CURRENT_PREFIX_RE = re.compile(r"^\s*(?:\x1b\[[0-9;]*m)*\[Multishot-Advance\]\s*")
 _ORIGINAL_PRINT = None
 _ORIGINAL_RECORD_FACTORY = None
@@ -34,9 +33,6 @@ def _normalise_text(text, force=False):
     if _CURRENT_PREFIX_RE.match(text):
         rest = _CURRENT_PREFIX_RE.sub("", text, count=1)
         return f"{CYAN}{PREFIX}{RESET} {rest}".rstrip()
-    if _LEGACY_PREFIX_RE.match(text):
-        rest = _LEGACY_PREFIX_RE.sub("", text, count=1)
-        return f"{CYAN}{PREFIX}{RESET} {rest}".rstrip()
     if force:
         return f"{CYAN}{PREFIX}{RESET} {text}".rstrip()
     return text
@@ -53,6 +49,25 @@ def h3_console_info(message, *args):
 
 def h3_console_warning(message, *args):
     h3_console("warning: " + _format_message(message, *args))
+
+
+def h3_console_banner(*lines):
+    # KursatAs 2026-08-24: Keep startup identity aligned and fully cyan without
+    # routing banner rows through the normal per-message prefix.
+    content = [str(line) for line in lines]
+    if not content:
+        return
+    text_width = max(len(line) for line in content)
+    side_padding = 4
+    border = "━" * (text_width + (side_padding * 2) + 2)
+    rows = [border]
+    rows.extend(
+        f"━{' ' * side_padding}{line.ljust(text_width)}"
+        f"{' ' * side_padding}━"
+        for line in content
+    )
+    rows.append(border)
+    (_ORIGINAL_PRINT or builtins.print)(f"{CYAN}{chr(10).join(rows)}{RESET}")
 
 
 def _raw_print_fallback(*args, **kwargs):

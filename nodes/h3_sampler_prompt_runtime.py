@@ -543,11 +543,13 @@ def h3_validate_builder_intent(effective: H3EffectivePrompt,
         )
 
     def builder_comparable_bindings(kind: ReferenceKind):
-        # KursatAs 2026-08-23: Exclude sampler-created bank refs from Builder counts.
+        # KursatAs 2026-08-25: Builder counts describe operator inputs, not
+        # continuity references created by the sampler after clip 1.
         return [
             binding for binding in registry.bindings
             if binding.kind == kind
             and not str(binding.source_key).startswith("bank:")
+            and str(binding.source_key) != "self_anchor_voice"
         ]
 
     contract_intent = str(

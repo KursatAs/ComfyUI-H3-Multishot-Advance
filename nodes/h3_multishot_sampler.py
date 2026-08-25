@@ -675,7 +675,12 @@ class MultishotAdvanceSampler:
                     _prompt_builder_state.get(
                         "reference_video_role", "video_structure_reference")
                     if _prompt_builder_state else "video_structure_reference"),
-                reference_video_audio_role=_reference_video_audio_role)
+                reference_video_audio_role=_reference_video_audio_role,
+                # KursatAs 2026-08-25: Keep sampler-generated voice continuity
+                # distinct from an operator-connected voice reference.
+                voice_source_key=(
+                    "voice_ref" if voice_ref is not None
+                    else "self_anchor_voice"))
             kf_vision, keyframes = h3_build_shot_keyframes(
                 mmh3, si, continuity, keyframe_images,
                 first_frame, last_frame, n, state.last_tail,
