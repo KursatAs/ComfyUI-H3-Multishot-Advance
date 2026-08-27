@@ -14,19 +14,26 @@ _H3_STUDIO_ASPECT_RATIOS = {
     "21:9 (Ultrawide)": (21, 9),
 }
 
+_H3_RESOLUTION_MULTIPLE = 32
 
-def _h3_studio_resolution(aspect_ratio, megapixels, multiple):
-    # KursatAs 2026-08-18: fold ComfyUI's Resolution Selector math into
-    # Multishot Advance Controls so size, frames and sampler settings live in
-    # one panel.
+
+def _h3_studio_resolution(aspect_ratio, megapixels):
+    # Match ComfyUI's official Resolution Selector convention exactly while
+    # fixing H3's required spatial grid at 32 pixels.  Megapixels remains a
+    # real target (including values above the 0.98 MP native 16:9 canvas).
     w_ratio, h_ratio = _H3_STUDIO_ASPECT_RATIOS.get(
         aspect_ratio, _H3_STUDIO_ASPECT_RATIOS["3:4 (Portrait Standard)"])
-    multiple = min(256, max(32, int(multiple or 32)))
-    megapixels = min(16.0, max(0.1, float(megapixels or 1.0)))
+    megapixels = min(16.0, max(0.1, float(megapixels or 0.98)))
     total_pixels = megapixels * 1024 * 1024
     scale = math.sqrt(total_pixels / (w_ratio * h_ratio))
-    width = max(multiple, round(w_ratio * scale / multiple) * multiple)
-    height = max(multiple, round(h_ratio * scale / multiple) * multiple)
+    width = max(
+        _H3_RESOLUTION_MULTIPLE,
+        round(w_ratio * scale / _H3_RESOLUTION_MULTIPLE)
+        * _H3_RESOLUTION_MULTIPLE)
+    height = max(
+        _H3_RESOLUTION_MULTIPLE,
+        round(h_ratio * scale / _H3_RESOLUTION_MULTIPLE)
+        * _H3_RESOLUTION_MULTIPLE)
     return int(width), int(height)
 
 
@@ -41,13 +48,12 @@ class MultishotAdvanceControls:
                 "tooltip": "Canvas aspect ratio. Replaces the separate "
                            "Resolution Selector node."}),
             "megapixels": ("FLOAT", {
-                "default": 1.0, "min": 0.1, "max": 16.0, "step": 0.1,
-                "tooltip": "Target total megapixels. 1.0 MP with 3:4 and "
-                           "multiple 32 gives 896x1184."}),
-            "multiple": ("INT", {
-                "default": 32, "min": 32, "max": 256, "step": 32,
-                "tooltip": "Snap width and height to this multiple. 32 is "
-                           "the H3-safe default."}),
+                "default": 0.98, "min": 0.1, "max": 16.0, "step": 0.01,
+                "round": 0.01,
+                "tooltip": "Target total megapixels using ComfyUI's "
+                           "1 MP = 1024^2 convention. H3 uses a fixed "
+                           "32-pixel grid: 0.98 MP at 16:9 gives 1344x768; "
+                           "2.00 MP gives 1920x1088."}),
             "frames_per_shot": ("INT", {
                 "default": 243, "min": 5, "max": 481, "step": 17,
                 "tooltip": "H3's 17k+5 grid at 24fps. 243 = ~10.1s default; "
@@ -124,12 +130,11 @@ class MultishotAdvanceControls:
     FUNCTION = "emit"
     CATEGORY = "video/minimax"
 
-    def emit(self, aspect_ratio, megapixels, multiple, frames_per_shot, seed,
+    def emit(self, aspect_ratio, megapixels, frames_per_shot, seed,
              steps, sampler_name, scheduler, shot_count=0,
              use_file_prompts=False, take_seconds=0.0, window="auto",
              model=None, pin_frames=22):
-        width, height = _h3_studio_resolution(
-            aspect_ratio, megapixels, multiple)
+        width, height = _h3_studio_resolution(aspect_ratio, megapixels)
         seed = int(seed or 0)
         if take_seconds and take_seconds > 0:
             from .h3_extend import plan_take
@@ -140,7 +145,7 @@ class MultishotAdvanceControls:
             print("[Multishot-Advance] " + summary, flush=True)
         print(f"[Multishot-Advance] {width}x{height}, {frames_per_shot}f/shot, "
               f"seed {seed}, {steps} steps, {sampler_name}/{scheduler}, "
-              f"{aspect_ratio}, {megapixels:g} MP, snap {multiple}, "
+              f"{aspect_ratio}, {megapixels:g} MP, H3 snap 32, "
               f"shots={'auto' if not shot_count else shot_count}, "
               f"prompts={'file' if use_file_prompts else 'manual'}",
               flush=True)

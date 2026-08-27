@@ -251,19 +251,46 @@ function closestStudioAspect(width, height) {
 function repairMultishotAdvanceControlsLayout(node) {
     const wv = node?.widgets_values;
     if (!Array.isArray(wv)) return false;
+    let changed = false;
     if (typeof wv[0] === "string") {
-        if (typeof wv[5] !== "string") return false;
-        // KursatAs 2026-08-23: Repair saves created before Controls owned seed.
-        wv.splice(4, 0, 0);
-        return true;
+        const named = node?.widgets_values_named ?? {};
+        const legacyMultiple = Number(wv[2]);
+        const hasLegacyMultiple = Object.prototype.hasOwnProperty.call(
+            named, "multiple") || (
+            Number.isInteger(legacyMultiple)
+            && legacyMultiple >= 32
+            && legacyMultiple <= 256
+            && legacyMultiple % 32 === 0
+            && ((wv[5] === "fixed"
+                    && typeof wv[7] === "string"
+                    && typeof wv[8] === "string")
+                || (typeof wv[5] === "string"
+                    && wv[5] !== "fixed"
+                    && typeof wv[6] === "string"))
+        );
+        if (hasLegacyMultiple) {
+            // H3 now owns a fixed 32-pixel grid; remove the retired widget.
+            wv.splice(2, 1);
+            delete named.multiple;
+            delete node?.properties?.h3_advance_widget_values?.multiple;
+            delete node?.properties?.ue_properties
+                ?.widget_ue_connectable?.multiple;
+            changed = true;
+        }
+        if (typeof wv[4] === "string" && wv[4] !== "fixed"
+                && typeof wv[5] === "string") {
+            // Repair saves created before Controls owned seed.
+            wv.splice(3, 0, 0, "fixed");
+            changed = true;
+        }
+        return changed;
     }
     const named = node?.widgets_values_named ?? {};
     const width = Number(named.width ?? wv[0] ?? 896);
     const height = Number(named.height ?? wv[1] ?? 1184);
     const aspect = closestStudioAspect(width, height);
     const megapixels = Math.max(0.1, Math.min(16,
-        Math.round((width * height / 1024 / 1024) * 10) / 10));
-    const multiple = 32;
+        Math.round((width * height / 1024 / 1024) * 100) / 100));
     const frames = named.frames_per_shot ?? wv[2] ?? 243;
     const seed = named.seed ?? 0;
     const steps = named.steps ?? wv[3] ?? 12;
@@ -275,7 +302,7 @@ function repairMultishotAdvanceControlsLayout(node) {
     const window = named.window ?? wv[9] ?? "auto";
     const pinFrames = named.pin_frames ?? wv[10] ?? 22;
     // KursatAs 2026-08-23: Convert legacy dimensions before restoration.
-    node.widgets_values = [aspect, megapixels, multiple, frames, seed, steps,
+    node.widgets_values = [aspect, megapixels, frames, seed, "fixed", steps,
         sampler, scheduler, shots, filePrompts, takeSeconds, window, pinFrames];
     return true;
 }
@@ -2749,7 +2776,7 @@ app.registerExtension({
             h3Console("warn", `mapped ${r} Multishot Advance Project panel(s) to the setup/script/override layout. Save the workflow to make the repair permanent.`);
         }
         if (c) {
-            h3Console("warn", `mapped ${c} Multishot Advance Controls panel(s) to integrated aspect/MP/snap controls with the new fixed seed slot.`);
+            h3Console("warn", `mapped ${c} Multishot Advance Controls panel(s) to official aspect/MP controls on H3's fixed 32-pixel grid.`);
         }
         if (n) {
             h3Console("warn",

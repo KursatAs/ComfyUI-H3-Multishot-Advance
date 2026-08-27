@@ -212,11 +212,13 @@ try:
     from .h3_sampler_vram import (
         h3_evict_dit_before_text_encoder,
         h3_prepare_sampling_memory,
+        h3_reclaim_dit_before_vae,
     )
 except Exception:
     from h3_sampler_vram import (
         h3_evict_dit_before_text_encoder,
         h3_prepare_sampling_memory,
+        h3_reclaim_dit_before_vae,
     )
 
 try:
@@ -441,7 +443,7 @@ class MultishotAdvanceSampler:
             reference_video=None, reference_video_audio=None,
             low_ram_master=False, audio_pin_frames=0, shot_cache="use_cache",
             project=None, first_frame=None, last_frame=None,
-            prompt=None, extra_pnginfo=None):
+            reclaim_dit_before_vae=False, prompt=None, extra_pnginfo=None):
         # KursatAs 2026-08-23: Preserve API metadata before `prompt` is rebound
         # to per-shot conditioning text.
         _api_prompt, _api_pnginfo = prompt, extra_pnginfo
@@ -779,6 +781,12 @@ class MultishotAdvanceSampler:
                         noise, guider, sampler, sigmas, latent)
             finally:
                 _auto_measure_end(_mb, model, steps=steps)
+
+            # KursatAs 2026-08-26: Optional A/B boundary. The sampled latent
+            # remains live, while the completed DiT/AIMDO residency is released
+            # before VideoVAE allocates its decode working set.
+            h3_reclaim_dit_before_vae(
+                reclaim_dit_before_vae, model, _mm)
 
             (imgs, wav, sr, state.cp_prev, state.ho_taper_src, state.ho_v,
              state.ho_a) = h3_decode_shot_outputs(

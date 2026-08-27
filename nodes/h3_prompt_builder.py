@@ -1414,9 +1414,9 @@ class MultishotAdvancePromptBuilder:
         }, "optional": {
             "external_prompt_input": ("STRING", {
                 "forceInput": True,
-                "tooltip": "Optional STRING socket for incomplete/experimental "
-                           "external prompt import. A new connected prompt is "
-                           "imported into editable Prompt Builder fields on "
+                "tooltip": "Optional STRING socket for Prompt Studio output "
+                           "or another external prompt. A new connected prompt "
+                           "is imported into editable Prompt Builder fields on "
                            "the first Run; downstream execution is blocked "
                            "until the user runs the workflow again."
             }),

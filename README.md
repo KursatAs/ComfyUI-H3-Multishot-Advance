@@ -69,7 +69,7 @@ Core nodes:
 | Node | Purpose |
 | --- | --- |
 | `MultishotAdvanceMultiModelLoader` / Multishot Advance Multi Model Loader | Loads the H3 diffusion model, CLIP/text encoder, video VAE and audio VAE from one node. `clip_type` defaults to `minimax`. |
-| `MultishotAdvanceControls` / Multishot Advance Controls | Central render controls: aspect ratio, megapixels, snap multiple, frames per shot, seed, steps, sampler, scheduler and shot count. |
+| `MultishotAdvanceControls` / Multishot Advance Controls | Central render controls: aspect ratio, megapixels on H3's fixed 32-pixel grid, frames per shot, seed, steps, sampler, scheduler and shot count. |
 | `MultishotAdvancePromptBuilder` / Multishot Advance Prompt Builder | Builds a reusable multi-shot script that can connect directly to the Sampler or pass through the optional Project node. |
 | `MultishotAdvanceSampler` / Multishot Advance Sampler | Main multi-shot sampler with continuity options, prompt splitting and shot cache support. |
 | `MultishotAdvanceVideoSavePlayer` / Multishot Advance Video Save/Player | Saves and previews H3 video output with codec/audio controls and embedded workflow metadata. |
@@ -87,15 +87,21 @@ Support nodes:
 ### Loader activation memory reserve
 
 `activation_reserve_gb` on Multishot Advance Multi Model Loader controls how
-activation memory is estimated for the selected H3 model:
+activation memory is managed for the selected H3 model:
 
 - `-1` is the default; any negative value keeps ComfyUI's stock memory
-  estimator and disables the H3 reserve override.
+  estimator and disables every H3 reserve wrapper/VBAR override.
 - `0` enables H3 AUTO mode, which sizes the reserve for the actual render shape
-  and refines its estimate from measured peak usage.
+  and payload. Under DynamicVRAM it applies that reserve as a real AIMDO
+  `ModelVBAR` watermark after model preparation, so excess DiT weights stream
+  instead of consuming the activation pool. It starts conservatively, measures
+  the first normal denoise step, then corrects the VBAR cap for the remaining
+  steps of that same sampling call. This adds no render, sampler step, or second
+  workflow execution. This first implementation does not read or write an AUTO
+  cache.
 - A positive value pins that many GiB as a manual reserve. A manual value is
-  resolution-specific and may perform poorly when reused for another render
-  shape.
+  also enforced through AIMDO VBAR under DynamicVRAM. It is resolution-specific
+  and may perform poorly when reused for another render shape.
 
 ## Prompt format
 

@@ -557,6 +557,18 @@ def h3_memory_sampler_input_types():
                        "This is a real L2VA/FL2VA keyframe and fixes the final "
                        "composition. For every per-clip boundary, use "
                        "continuity=flf_chain with exactly N+1 keyframe_images."}),
+        # KursatAs 2026-08-26: Appended for saved-graph widget compatibility.
+        "reclaim_dit_before_vae": ("BOOLEAN", {
+            "default": False,
+            "label_on": "reclaim before VideoVAE",
+            "label_off": "baseline (co-resident)",
+            "tooltip": "A/B VRAM control. ON unloads only the completed H3 "
+                       "DiT clone family (including DynamicVRAM/AIMDO "
+                       "residency) after sampling and before VideoVAE decode. "
+                       "The sampled latent is preserved. This can prevent "
+                       "DiT + VideoVAE co-residency spill/OOM, but the next "
+                       "shot must reload the DiT. OFF preserves the previous "
+                       "behavior. Disable shot_cache while timing."}),
     },
         # KursatAs 2026-08-23: Hidden inputs do not alter saved widget order.
         "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"}}

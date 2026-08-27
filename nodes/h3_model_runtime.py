@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """Model loading and auto activation-reserve runtime for H3 Multishot Advance."""
 
-import json
 import re
 
 try:
@@ -20,9 +19,10 @@ def _h3_fail(message, exc_type=RuntimeError,
     _h3_error(msg, title=title, tag=tag)
     return exc_type(msg)
 
-# KursatAs 2026-08-23: AUTO reserves the random-access activation pool first
-# and lets sequential weights stream when necessary. Estimates are keyed by
-# GPU, model, shape and payload, then refined from measured allocator peaks.
+# KursatAs 2026-08-26: AUTO reserves the random-access activation pool first
+# and lets sequential weights stream when necessary. Stage one deliberately has
+# no persistent cache: the first real denoise step corrects the VBAR watermark
+# for the remaining steps of that same sampling call.
 
 _AUTO_FLOOR = 8 * 1024**3
 # KursatAs 2026-08-23: Unseen shapes start conservatively because a small
@@ -32,9 +32,15 @@ _AUTO_WEIGHT_NUCLEUS = 2 * 1024**3
 _AUTO_MARGIN = 1.25
 _AUTO_KEEPOUT = 1024 * 1024**2
 _AUTO_MIN_POOL = 1536 * 1024**2
-_auto_cache = None
+_AUTO_VBAR_PAGE = 32 * 1024**2
+# AIMDO 0.4.11+ exposes this clamp through ModelVBAR.prioritize().  It limits
+# only speculative pre-eviction for one cudaMallocAsync request; the allocator
+# still performs its full OOM retry when the allocation genuinely needs it.
+_AUTO_ASYNC_CLAMP = 512 * 1024**2
+_AUTO_DYNAMIC_WRAPPER_KEY = "MultishotAdvance_dynamic_activation_reserve"
 _auto_last = {"key": None, "model": None, "device": None}
 _auto_session = {}
+_auto_measure_active = {"current": None}
 
 
 def _auto_device(patcher=None):
@@ -61,6 +67,14 @@ def _auto_device_name(device=None):
         return torch.cuda.get_device_name(device)
     except Exception:
         return str(device or "cpu")
+
+
+def _auto_is_dynamic(patcher):
+    """Return whether this patcher is actually backed by DynamicVRAM."""
+    try:
+        return bool(patcher.is_dynamic())
+    except Exception:
+        return False
 
 
 def _auto_effective_keepout(model_management):
@@ -120,69 +134,19 @@ def _auto_restore_stock_estimator(patcher):
     return restored
 
 
-def _auto_cache_path():
-    try:
-        import folder_paths
-        base = folder_paths.get_user_directory()
-    except Exception:
-        import os
-        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    import os
-    return os.path.join(base, "h3_auto_reserve.json")
-
-
-# KursatAs 2026-08-23: Bump when cached pool accounting changes meaning.
-_AUTO_SCHEMA = 2
-
-
 def _auto_cache_load():
-    global _auto_cache
-    if _auto_cache is None:
-        import io as _io, os
-        _auto_cache = {}
-        p = _auto_cache_path()
-        if os.path.isfile(p):
-            try:
-                _auto_cache = json.load(_io.open(p, encoding="utf-8"))
-            except Exception:
-                _auto_cache = {}
-        # KursatAs 2026-08-23: Discard cache schemas whose measurements used
-        # different residency accounting.
-        if _auto_cache.pop("_schema", None) != _AUTO_SCHEMA:
-            _stale = len(_auto_cache)
-            if _stale:
-                print("[Multishot-Advance] discarded %d cached reserve(s) written "
-                      "before the partial-load measurement fix. Those numbers "
-                      "could be inflated by the offloaded weight bytes and "
-                      "never shrank. They re-measure on the next run."
-                      % _stale, flush=True)
-            _auto_cache = {}
-    return _auto_cache
+    """Compatibility hook for the planner; stage-one AUTO has no cache."""
+    return {}
 
 
 def _auto_cache_store(key, pool_bytes):
-    """Record a pool measurement. Returns True if it raised the stored value."""
-    cache = _auto_cache_load()
-    prev = cache.get(key, 0)
-    # KursatAs 2026-08-23: Keep the largest observed pool for each key.
-    if pool_bytes <= prev:
-        return False
-    cache[key] = int(pool_bytes)
-    try:
-        import io as _io
-        _out = dict(cache)
-        _out["_schema"] = _AUTO_SCHEMA
-        _io.open(_auto_cache_path(), "w", encoding="utf-8").write(
-            json.dumps(_out, indent=1))
-    except Exception as e:
-        print(f"[Multishot-Advance] cache write failed ({e}) - measurements "
-              f"will not persist across restarts", flush=True)
-    return True
+    """Stage-one compatibility no-op: measurements never persist."""
+    return False
 
 
 def _auto_cache_floor(key, pool_bytes):
-    """Record a lower bound from a card-limited allocator peak."""
-    return _auto_cache_store(key, pool_bytes)
+    """Stage-one compatibility no-op: measurements never persist."""
+    return False
 
 
 _auto_payload = {"sig": ""}
@@ -239,18 +203,340 @@ def _auto_key(model_name, cells, sig=None, device=None):
     return f"{dev}|{stem}|{cells}|{s}"
 
 
+def _auto_shape_cells(input_shape):
+    cells = 1
+    try:
+        for dim in list(input_shape)[1:]:
+            cells *= int(dim)
+    except Exception:
+        return 0
+    return cells
+
+
+def _auto_remove_dynamic_wrapper(patcher):
+    """Remove both AUTO controllers without touching another node's wrappers."""
+    try:
+        import comfy.patcher_extension as patcher_extension
+        for wrapper_type in (
+                patcher_extension.WrappersMP.PREPARE_SAMPLING,
+                patcher_extension.WrappersMP.SAMPLER_SAMPLE):
+            patcher.remove_wrappers_with_key(
+                wrapper_type, _AUTO_DYNAMIC_WRAPPER_KEY)
+        return True
+    except Exception:
+        return False
+
+
+def _auto_install_dynamic_wrapper(patcher):
+    """Install initial-cap and same-sample feedback on a Dynamic patcher."""
+    if not _auto_is_dynamic(patcher):
+        return False
+    try:
+        import comfy.patcher_extension as patcher_extension
+        wrappers = (
+            (patcher_extension.WrappersMP.PREPARE_SAMPLING,
+             _auto_prepare_sampling_wrapper),
+            (patcher_extension.WrappersMP.SAMPLER_SAMPLE,
+             _auto_sampler_sample_wrapper),
+        )
+        for wrapper_type, wrapper in wrappers:
+            patcher.remove_wrappers_with_key(
+                wrapper_type, _AUTO_DYNAMIC_WRAPPER_KEY)
+            patcher.add_wrapper_with_key(
+                wrapper_type, _AUTO_DYNAMIC_WRAPPER_KEY, wrapper)
+        return True
+    except Exception as err:
+        print("[Multishot-Advance] Dynamic AUTO could not install its "
+              "sampling controllers (%s); leaving AIMDO untouched."
+              % err, flush=True)
+        return False
+
+
+def _auto_bootstrap_reserve(patcher, input_shape):
+    """Build a conservative, cache-free reserve for the first real step."""
+    base_model = getattr(patcher, "model", None)
+    stock = getattr(base_model, "h3_stock_memory_required", None)
+    stock_need = 0
+    try:
+        shape = list(input_shape)
+        if shape:
+            # Match ComfyUI's normal maximum-memory preflight.
+            shape[0] = int(shape[0]) * 2
+        if callable(stock):
+            stock_need = int(stock(shape))
+    except Exception:
+        stock_need = 0
+    if stock_need > 0:
+        reserve = max(int(stock_need * 1.30) + 1024**3, _AUTO_MIN_POOL)
+        why = "stock H3 estimate %.1f GB x1.30 + 1.0 GB"
+        return reserve, why % (stock_need / 2**30)
+
+    try:
+        import comfy.model_management as model_management
+        device = _auto_device(patcher)
+        free = max(0, int(model_management.get_free_memory(device)))
+        keepout = _auto_effective_keepout(model_management)
+    except Exception:
+        free = 16 * 1024**3
+        keepout = _AUTO_KEEPOUT
+    reserve = max(_AUTO_FLOOR, int(free * 0.55))
+    reserve = min(reserve, max(_AUTO_MIN_POOL, free - keepout))
+    return reserve, "55% of current free VRAM (stock estimate unavailable)"
+
+
+def _auto_cap_from_budget(staged, budget, reserve, keepout):
+    """Convert one activation reserve into an aligned absolute VBAR cap."""
+    cap = max(0, int(budget) - int(reserve) - int(keepout))
+    cap = (cap // _AUTO_VBAR_PAGE) * _AUTO_VBAR_PAGE
+    return min(max(0, int(staged)), cap)
+
+
+def _auto_prepare_measurement(patcher, key, plan):
+    """Reset peak accounting after the initial VBAR cap is in force."""
+    active = _auto_measure_active.get("current")
+    if not isinstance(active, dict):
+        import time as _time
+        active = {
+            "res": None, "alloc": None, "t0": _time.time(),
+            "device": _auto_device(patcher), "keys": [],
+            "wrapper_owned": True,
+        }
+        _auto_measure_active["current"] = active
+    keys = active.setdefault("keys", [])
+    if key not in keys:
+        keys.append(key)
+    device = _auto_device(patcher)
+    try:
+        import torch
+        torch.cuda.synchronize(device)
+        torch.cuda.reset_peak_memory_stats(device)
+        active["res"] = int(torch.cuda.memory_reserved(device))
+        active["alloc"] = int(torch.cuda.memory_allocated(device))
+        active["device"] = device
+        active["dynamic_prepared"] = True
+        active["feedback_done"] = False
+        active["plan"] = plan
+        active["feedback_error"] = None
+    except Exception as err:
+        active["feedback_error"] = str(err)
+        print("[Multishot-Advance][AUTO] Measurement unavailable: %s; "
+              "keeping the initial VBAR cap." % err, flush=True)
+
+
+def _auto_apply_dynamic_vbar_plan(patcher, input_shape):
+    """Turn an AUTO/manual activation reserve into a real AIMDO weight cap.
+
+    DynamicVRAM ignores ``memory_required`` when every loaded model is dynamic.
+    ModelVBAR's watermark is different: pages above it return the normal
+    streamed-weight fallback, so lowering it places an actual upper bound on
+    resident H3 weights while AIMDO continues reacting to WDDM pressure.
+    """
+    result = {
+        "applied": False, "key": None, "reserve": 0, "cap": None,
+        "staged": None, "free": None, "loaded": None, "budget": None,
+        "keepout": None, "vbar": None, "patcher": patcher,
+    }
+    if not _auto_is_dynamic(patcher):
+        return result
+    base_model = getattr(patcher, "model", None)
+    mode = getattr(base_model, "h3_activation_reserve_mode", "stock")
+    if mode not in ("auto", "manual"):
+        return result
+    model_name = getattr(base_model, "h3_auto_reserve_model_name", None)
+    if not model_name:
+        return result
+    device = _auto_device(patcher)
+    cells = _auto_shape_cells(input_shape)
+    key = _auto_key(model_name, cells, device=device)
+    result["key"] = key
+    if mode == "auto":
+        _auto_last["key"] = key
+        _auto_last["model"] = model_name
+        _auto_last["device"] = device
+
+    if mode == "manual":
+        reserve = int(getattr(
+            base_model, "h3_manual_activation_reserve_bytes", 0))
+        why = "manual value"
+    else:
+        reserve, why = _auto_bootstrap_reserve(patcher, input_shape)
+    result["reserve"] = reserve
+
+    try:
+        vbar = patcher._vbar_get()
+        if vbar is None or not hasattr(vbar, "set_watermark"):
+            raise RuntimeError("ModelVBAR watermark API is unavailable")
+        staged = max(0, int(getattr(vbar, "offset", 0)))
+        loaded = max(0, int(vbar.loaded_size()))
+        if staged <= 0:
+            raise RuntimeError("ModelVBAR contains no staged H3 weights")
+
+        import comfy.model_management as model_management
+        free = max(0, int(model_management.get_free_memory(device)))
+        keepout = _auto_effective_keepout(model_management)
+        # get_free_memory includes reusable PyTorch cache. Add current VBAR
+        # residency because set_watermark can replace those pages with the
+        # selected prefix. Preserve this pre-step budget: recalculation after
+        # step one must not subtract the live activations a second time.
+        budget = free + loaded
+        cap = _auto_cap_from_budget(staged, budget, reserve, keepout)
+
+        # prioritize(clamp) updates AIMDO's device-local async allocation
+        # policy but also restores the full watermark; therefore cap second.
+        try:
+            vbar.prioritize(_AUTO_ASYNC_CLAMP)
+        except TypeError:
+            # Older AIMDO remains usable, but lacks the optional clamp.
+            vbar.prioritize()
+        vbar.set_watermark(cap)
+
+        result.update({
+            "applied": True, "cap": cap, "staged": staged,
+            "free": free, "loaded": loaded, "budget": budget,
+            "keepout": keepout, "vbar": vbar,
+        })
+        if mode == "auto":
+            print("[Multishot-Advance][AUTO 1/4] Bootstrap reserve: "
+                  "%.1f GB (%s)."
+                  % (reserve / 2**30, why), flush=True)
+            print("[Multishot-Advance][AUTO 2/4] Initial VBAR cap: "
+                  "%.1f / %.1f GB staged; keepout %.1f GB; async clamp "
+                  "%.0f MiB."
+                  % (cap / 2**30, staged / 2**30, keepout / 2**30,
+                     _AUTO_ASYNC_CLAMP / 2**20), flush=True)
+            _auto_prepare_measurement(patcher, key, result)
+        else:
+            print("[Multishot-Advance] Dynamic MANUAL: AIMDO VBAR capped at "
+                  "%.1f / %.1f GB staged; %.1f GB activation reserve + "
+                  "%.1f GB driver keepout."
+                  % (cap / 2**30, staged / 2**30, reserve / 2**30,
+                     keepout / 2**30), flush=True)
+    except Exception as err:
+        print("[Multishot-Advance] Dynamic %s could not apply the AIMDO VBAR "
+              "plan (%s); continuing with unmodified DynamicVRAM."
+              % (mode.upper(), err), flush=True)
+    return result
+
+
+def _auto_prepare_sampling_wrapper(executor, model, noise_shape, conds,
+                                   *args, **kwargs):
+    """Run stock preparation first, then cap the now-created H3 VBAR."""
+    prepared = executor(model, noise_shape, conds, *args, **kwargs)
+    _auto_apply_dynamic_vbar_plan(model, noise_shape)
+    return prepared
+
+
+def _auto_recalibrate_after_first_step(patcher, active, step, total_steps):
+    """Apply first-step feedback to the remaining steps of this same sample."""
+    if active.get("feedback_done"):
+        return
+    active["feedback_done"] = True
+    plan = active.get("plan") or {}
+    if not plan.get("applied"):
+        return
+    try:
+        import torch
+        device = active.get("device") or _auto_device(patcher)
+        torch.cuda.synchronize(device)
+        peak_reserved = int(torch.cuda.max_memory_reserved(device))
+        peak_allocated = int(torch.cuda.max_memory_allocated(device))
+        base_reserved = int(active.get("res") or 0)
+        base_allocated = int(active.get("alloc") or 0)
+        reserved_growth = max(0, peak_reserved - base_reserved)
+        allocated_growth = max(0, peak_allocated - base_allocated)
+        pool = max(reserved_growth, allocated_growth)
+        if pool <= 0:
+            raise RuntimeError("first-step allocator growth was zero")
+
+        measured_reserve = max(int(pool * _AUTO_MARGIN), _AUTO_MIN_POOL)
+        old_cap = int(plan["cap"])
+        new_cap = _auto_cap_from_budget(
+            plan["staged"], plan["budget"], measured_reserve,
+            plan["keepout"])
+        # Do not call prioritize() here: it restores the full watermark. The
+        # absolute set_watermark update is enough for later weight faults.
+        plan["vbar"].set_watermark(new_cap)
+        plan["measured_pool"] = pool
+        plan["measured_reserve"] = measured_reserve
+        plan["cap"] = new_cap
+        remaining = max(0, int(total_steps) - int(step) - 1)
+        direction = ("raised" if new_cap > old_cap else
+                     "lowered" if new_cap < old_cap else "kept")
+        print("[Multishot-Advance][AUTO 4/4] Calibration: pool %.1f GB "
+              "(reserved +%.1f, allocated +%.1f); reserve %.1f -> %.1f GB; "
+              "VBAR cap %s %.1f -> %.1f GB; %d step(s) remaining."
+              % (pool / 2**30, reserved_growth / 2**30,
+                 allocated_growth / 2**30, plan["reserve"] / 2**30,
+                 measured_reserve / 2**30, direction, old_cap / 2**30,
+                 new_cap / 2**30, remaining), flush=True)
+    except Exception as err:
+        active["feedback_error"] = str(err)
+        print("[Multishot-Advance][AUTO 4/4] Calibration failed: %s; "
+              "keeping the initial VBAR cap." % err, flush=True)
+
+
+def _auto_sampler_sample_wrapper(executor, guider, sigmas, extra_args,
+                                 callback, noise, *args, **kwargs):
+    """Measure step one and retune VBAR without adding a render or step."""
+    patcher = getattr(guider, "model_patcher", None)
+    base_model = getattr(patcher, "model", None)
+    if (not _auto_is_dynamic(patcher)
+            or getattr(base_model, "h3_activation_reserve_mode", "stock")
+            != "auto"):
+        return executor(guider, sigmas, extra_args, callback, noise,
+                        *args, **kwargs)
+    active = _auto_measure_active.get("current")
+    if not isinstance(active, dict) or not active.get("dynamic_prepared"):
+        print("[Multishot-Advance][AUTO] First-step feedback was not armed; "
+              "continuing with the initial VBAR cap.", flush=True)
+        return executor(guider, sigmas, extra_args, callback, noise,
+                        *args, **kwargs)
+
+    print("[Multishot-Advance][AUTO 3/4] Measuring the first denoise step.",
+          flush=True)
+
+    def auto_callback(step, denoised, x, total_steps):
+        if not active.get("feedback_done"):
+            _auto_recalibrate_after_first_step(
+                patcher, active, step, total_steps)
+        if callback is not None:
+            callback(step, denoised, x, total_steps)
+
+    try:
+        return executor(guider, sigmas, extra_args, auto_callback, noise,
+                        *args, **kwargs)
+    finally:
+        if active.get("wrapper_owned"):
+            if _auto_measure_active.get("current") is active:
+                _auto_measure_active["current"] = None
+
+
 def _install_auto_reserve(patcher, model_name):
     """Shape-aware memory_required on the BaseModel (clone-safe)."""
 
     _auto_remember_stock_estimator(patcher)
 
-    def memory_required(input_shape, *args, **kwargs):
-        cells = 1
+    if _auto_is_dynamic(patcher):
+        # DynamicVRAM does not use memory_required to decide ModelVBAR
+        # residency. Keep ComfyUI's estimator intact and let the two wrappers
+        # implement AUTO through the real VBAR watermark instead.
+        _auto_restore_stock_estimator(patcher)
         try:
-            for d in list(input_shape)[1:]:
-                cells *= int(d)
+            patcher.model.h3_auto_reserve_enabled = True
+            patcher.model.h3_auto_reserve_model_name = str(model_name)
+            patcher.model.h3_activation_reserve_mode = "auto"
+            patcher.model.h3_manual_activation_reserve_bytes = 0
         except Exception:
-            cells = 0
+            pass
+        _auto_last["model"] = model_name
+        if _auto_install_dynamic_wrapper(patcher):
+            print("[Multishot-Advance][AUTO] Dynamic controller ready; the "
+                  "first denoise step will calibrate the VBAR cap.",
+                  flush=True)
+        return
+
+    def memory_required(input_shape, *args, **kwargs):
+        cells = _auto_shape_cells(input_shape)
         device = _auto_device(patcher)
         key = _auto_key(model_name, cells, device=device)
         _auto_last["key"] = key
@@ -330,16 +616,66 @@ def _install_auto_reserve(patcher, model_name):
                           % (bfrom[1] / 2**30, bfrom[0], borrowed / 2**30),
                           flush=True)
                 else:
-                    try:
-                        import comfy.model_management as mm
-                        free = mm.get_free_memory(device)
-                    except Exception:
-                        free = 24 * 1024**3
-                    reserve = max(int(min(free * _AUTO_FRACTION,
-                                          free - _AUTO_WEIGHT_NUCLEUS)),
-                                  _AUTO_FLOOR)
-                    how = (f"first run at this shape: "
-                           f"{_AUTO_FRACTION:.0%} of free")
+                    if _auto_is_dynamic(patcher):
+                        # The stock H3 estimator is useful as a cold-start
+                        # prior, but unlike -1 we actively turn this number
+                        # into a VBAR cap and replace it with a measured pool.
+                        stock_need = 0
+                        try:
+                            stock = getattr(
+                                patcher.model,
+                                "h3_stock_memory_required", None)
+                            if callable(stock):
+                                stock_need = int(stock(
+                                    input_shape, *args, **kwargs))
+                        except Exception:
+                            stock_need = 0
+                        if stock_need > 0:
+                            reserve = max(
+                                int(stock_need * 1.3) + 1024**3,
+                                _AUTO_MIN_POOL)
+                            how = ("first DynamicVRAM run: stock H3 pool "
+                                   "%.1f GB used only as bootstrap x1.3 + "
+                                   "1 GB; this run replaces it with a "
+                                   "post-VBAR measurement"
+                                   % (stock_need / 2**30))
+                        else:
+                            try:
+                                import comfy.model_management as mm
+                                free = int(mm.get_free_memory(device))
+                            except Exception:
+                                free = 16 * 1024**3
+                            reserve = max(
+                                _AUTO_FLOOR, int(free * 0.55))
+                            reserve = min(
+                                reserve,
+                                max(_AUTO_MIN_POOL,
+                                    free - _auto_effective_keepout(mm)
+                                    if 'mm' in locals() else free - 1024**3))
+                            how = ("first DynamicVRAM run: no stock estimate; "
+                                   "conservative %.1f GB bootstrap"
+                                   % (reserve / 2**30))
+                    else:
+                        try:
+                            import comfy.model_management as mm
+                            free = mm.get_free_memory(device)
+                        except Exception:
+                            free = 24 * 1024**3
+                        reserve = max(int(min(free * _AUTO_FRACTION,
+                                              free - _AUTO_WEIGHT_NUCLEUS)),
+                                      _AUTO_FLOOR)
+                        how = (f"first run at this shape: "
+                               f"{_AUTO_FRACTION:.0%} of free")
+        if _auto_is_dynamic(patcher):
+            # DynamicVRAM ignores memory_required for residency decisions. The
+            # PREPARE_SAMPLING wrapper consumes this plan and applies it to the
+            # actual ModelVBAR watermark after the model is prepared.
+            _auto_session[key] = max(int(reserve), _AUTO_MIN_POOL)
+            print("[Multishot-Advance] shape cells=%d: Dynamic AUTO plans "
+                  "%.1f GB (%s); residency is enforced by AIMDO VBAR, not "
+                  "memory_required."
+                  % (cells, _auto_session[key] / 2**30, how), flush=True)
+            return _auto_session[key]
         # KursatAs 2026-08-23: Clamp reserve only above the known pool need;
         # below that boundary, streaming weights is safer than paging activations.
         try:
@@ -540,15 +876,20 @@ def _install_auto_reserve(patcher, model_name):
     try:
         patcher.model.h3_auto_reserve_enabled = True
         patcher.model.h3_auto_reserve_model_name = str(model_name)
+        patcher.model.h3_activation_reserve_mode = "auto"
+        patcher.model.h3_manual_activation_reserve_bytes = 0
     except Exception:
         # KursatAs 2026-08-23: Restricted BaseModel variants lose only the
         # failed-shot pin reset; AUTO estimation itself remains available.
         pass
     _auto_last["model"] = model_name
+    if _auto_install_dynamic_wrapper(patcher):
+        print("[Multishot-Advance][AUTO] Dynamic controller ready; VBAR will "
+              "enforce the calculated activation reserve.", flush=True)
 
 
 def _auto_begin_sampling_run(patcher):
-    """Reset stale plans while keeping one reserve stable within a shot."""
+    """Discard all prior transient AUTO state before one requested sample."""
     base_model = getattr(patcher, "model", None)
     if not getattr(base_model, "h3_auto_reserve_enabled", False):
         _auto_clear_active_plan()
@@ -558,12 +899,9 @@ def _auto_begin_sampling_run(patcher):
         _auto_clear_active_plan()
         return 0
     device = _auto_device(patcher)
-    prefix = _auto_key(model_name, 0, sig="", device=device).rsplit("|", 2)[0] + "|"
-    removed = 0
-    for key in list(_auto_session):
-        if not str(key).startswith("sit|") and str(key).startswith(prefix):
-            _auto_session.pop(key, None)
-            removed += 1
+    removed = len(_auto_session)
+    _auto_session.clear()
+    _auto_measure_active["current"] = None
     _auto_last["key"] = None
     _auto_last["model"] = model_name
     _auto_last["device"] = device
@@ -571,135 +909,84 @@ def _auto_begin_sampling_run(patcher):
 
 
 def _auto_measure_begin(patcher=None):
-    """Call right before sampling: snapshot the allocator + clock."""
+    """Open one sampling measurement.
+
+    DynamicVRAM resets the allocator peak later, in PREPARE_SAMPLING after
+    model/VBAR preparation. Legacy mode keeps the original pre-sample timing.
+    """
     import time as _t
     device = _auto_device(patcher)
+    before = {"res": None, "alloc": None, "t0": _t.time(),
+              "device": device, "keys": []}
+    dynamic_auto = (_auto_is_dynamic(patcher) and bool(getattr(
+        getattr(patcher, "model", None), "h3_auto_reserve_enabled", False)))
     try:
         import torch
-        torch.cuda.reset_peak_memory_stats(device)
-        return {"res": torch.cuda.memory_reserved(device), "t0": _t.time(),
-                "device": device}
+        if not dynamic_auto:
+            torch.cuda.reset_peak_memory_stats(device)
+            before["res"] = int(torch.cuda.memory_reserved(device))
+            before["alloc"] = int(torch.cuda.memory_allocated(device))
     except Exception:
-        return {"res": None, "t0": _t.time(), "device": device}
+        pass
+    _auto_measure_active["current"] = before
+    return before
 
 
 def _auto_measure_end(before, patcher=None, steps=None):
-    """Call right after sampling: cache the real pool, and DETECT the two
-    silent failure modes by name - a system-RAM spill (peak at the card's
-    ceiling + step time collapsed) used to present as an unexplained 5-10x
-    slowdown with nothing in the log."""
+    """Close transient diagnostics; never publish or persist a measurement."""
     import time as _t
     if not isinstance(before, dict):
         before = {"res": before, "t0": None}
-    # KursatAs 2026-08-23: The active key belongs to this completed sampling
-    # run only. Consume it before any early return so a later manual/stock run
-    # can never publish a measurement under this AUTO identity.
-    key = _auto_last["key"]
+    elapsed = (_t.time() - before["t0"]) if before.get("t0") else None
+    plan = before.get("plan") or {}
     _auto_clear_active_plan()
-    if key is None:
+    if _auto_measure_active.get("current") is before:
+        _auto_measure_active["current"] = None
+    if before.get("dynamic_prepared"):
+        if before.get("feedback_done") and plan.get("measured_pool"):
+            timing = ("; %.1fs total, %.1fs/step"
+                      % (elapsed, elapsed / max(1, int(steps)))
+                      if elapsed is not None and steps else "")
+            peak_text = ""
+            try:
+                import torch
+                device = before.get("device") or _auto_device(patcher)
+                peak_text = ("; peak reserved %.1f GB, allocated "
+                             "%.1f GB"
+                             % (int(torch.cuda.max_memory_reserved(device))
+                                / 2**30,
+                                int(torch.cuda.max_memory_allocated(device))
+                                / 2**30))
+            except Exception:
+                pass
+            print("[Multishot-Advance][AUTO] Sampling complete: VBAR cap "
+                  "%.1f GB; reserve %.1f GB%s%s."
+                  % (int(plan.get("cap", 0)) / 2**30,
+                     int(plan.get("measured_reserve", 0)) / 2**30,
+                     timing, peak_text), flush=True)
         return
-# KursatAs 2026-08-23: Track step time even without CUDA allocator statistics.
-    sit = None
-    if before.get("t0") and steps:
-        sit = (_t.time() - before["t0"]) / max(1, int(steps))
-        # KursatAs 2026-08-23: Compare payload variants of the same shape.
-        base_key = "sit|" + key.rsplit("|", 1)[0]
-        best = _auto_session.get(base_key)
-        if best is None or sit < best:
-            _auto_session[base_key] = sit
-        elif best > 0 and sit > 2.5 * best:
-            print(f"[Multishot-Advance] SLOWDOWN: {sit:.0f}s/step vs "
-                  f"{best:.0f}s/step earlier this session ({sit/best:.1f}x). "
-                  f"This is the VRAM-spill signature: the driver is paging "
-                  f"to system RAM instead of erroring. Fix: raise the "
-                  f"activation reserve, drop resolution/frames, or remove "
-                  f"reference payload (audio refs / keyframes ride every "
-                  f"step).", flush=True)
     if before.get("res") is None:
         return
     try:
         import torch
         device = before.get("device") or _auto_device(patcher)
         peak = torch.cuda.max_memory_reserved(device)
+        peak_allocated = torch.cuda.max_memory_allocated(device)
         total = torch.cuda.get_device_properties(device).total_memory
+        mode = getattr(getattr(patcher, "model", None),
+                       "h3_activation_reserve_mode", "stock").upper()
+        timing = ("%.1fs total, %.1fs/step"
+                  % (elapsed, elapsed / max(1, int(steps)))
+                  if elapsed is not None and steps else "timing unavailable")
+        print("[Multishot-Advance][VRAM] %s sampling finished: %s; torch "
+              "peak reserved %.1f GB, allocated %.1f GB."
+              % (mode, timing, peak / 2**30, peak_allocated / 2**30),
+              flush=True)
         if peak >= total * 0.97:
             print(f"[Multishot-Advance] WARNING: peak reserved "
                   f"{peak/2**30:.1f} GB of {total/2**30:.1f} GB - the "
                   f"allocator hit the card's ceiling; any overflow was "
                   f"paged to system RAM by the driver (silent, slow).",
-                  flush=True)
-        loaded = 0
-        try:
-            loaded = int(patcher.loaded_size()) if patcher is not None else 0
-        except Exception:
-            try:
-                loaded = int(getattr(patcher.model,
-                                     "model_loaded_weight_memory", 0))
-            except Exception:
-                loaded = 0
-        full = 0
-        try:
-            full = int(patcher.model_size()) if patcher is not None else 0
-        except Exception:
-            full = 0
-        # KursatAs 2026-08-23: Allocator peak contains only resident weights;
-        # subtract loaded bytes so fully streamed runs still yield a valid pool.
-        pool = peak - before["res"] - loaded
-        _frac = (loaded / float(full)) if full else 1.0
-        _partial = bool(full) and 0.02 < _frac < 0.98
-        # KursatAs 2026-08-23: Partial residency invalidates a measurement only
-        # when the allocator peak is card-limited; otherwise the pool is sound.
-        _total = 0
-        try:
-            import torch as _t
-            _total = int(_t.cuda.get_device_properties(device).total_memory)
-        except Exception:
-            _total = 0
-        _ceiling_bound = bool(_total) and peak > _total * 0.94
-        if _partial and _ceiling_bound:
-            _floor = _auto_cache_floor(key, pool)
-            print(f"[Multishot-Advance] measurement capped: only "
-                  f"{loaded/2**30:.1f} of {full/2**30:.1f} GB of weights were "
-                  f"resident AND peak {peak/2**30:.1f} GB pressed the "
-                  f"{_total/2**30:.1f} GB card, so the pool was truncated. "
-                  f"Keeping {pool/2**30:.1f} GB as a floor"
-                  f"{' (raised)' if _floor else ''}; not treating it as the "
-                  f"full need.", flush=True)
-        elif _partial:
-            # KursatAs 2026-08-23: Streaming weights do not invalidate a pool
-            # that remained clear of the device ceiling.
-            if pool > 512 * 1024**2:
-                _auto_cache_store(key, pool)
-                _auto_session.pop(key, None)
-                print(f"[Multishot-Advance] measured pool {pool/2**30:.1f} GB with "
-                      f"weights streaming ({loaded/2**30:.1f} of "
-                      f"{full/2**30:.1f} GB resident). Peak {peak/2**30:.1f} GB "
-                      f"stayed clear of the {_total/2**30:.1f} GB ceiling, so "
-                      f"the activation figure is sound - recording it. This is "
-                      f"the sample chained shots could never contribute before.",
-                      flush=True)
-        elif bool(full) and _frac <= 0.02 and pool > 512 * 1024**2:
-            # KursatAs 2026-08-23: Reject fully streamed measurements that hug
-            # their pinned reserve because they describe allocator caching.
-            _pinned = _auto_session.get(key) or 0
-            if _pinned and pool >= _pinned * 0.85:
-                print(f"[Multishot-Advance] discarding this shot's pool figure "
-                      f"({pool/2**30:.1f} GB): no weights were resident and "
-                      f"it hugs the {_pinned/2**30:.1f} GB reserve, so it "
-                      f"measures the reserve, not the need.", flush=True)
-            else:
-                _auto_cache_store(key, pool)
-                _auto_session.pop(key, None)
-                print(f"[Multishot-Advance] measured pool {pool/2**30:.1f} GB "
-                      f"with all weights streaming - it sits well under the "
-                      f"reserve, so the figure is real need.", flush=True)
-        elif pool > 512 * 1024**2:          # KursatAs 2026-08-23: Ignore no-op runs.
-            _auto_cache_store(key, pool)
-            _auto_session.pop(key, None)     # KursatAs 2026-08-23: Re-pin measured data.
-            print(f"[Multishot-Advance] measured pool {pool/2**30:.1f} GB for "
-                  f"this shape+payload (peak {peak/2**30:.1f} - resident "
-                  f"weights {loaded/2**30:.1f}) - next run reserves "
-                  f"{max(pool*_AUTO_MARGIN, 2*1024**3)/2**30:.1f} GB",
                   flush=True)
     except Exception:
         pass
@@ -742,12 +1029,13 @@ class _MultishotAdvanceModelLoaderSupport:
                 "default": -1.0, "min": -1.0, "max": 128.0, "step": 0.5,
                 "tooltip": "-1 (default; any negative value) = ComfyUI's "
                 "stock memory estimator, with no H3 override. 0 = AUTO. "
-                "The pack sizes the "
-                "activation reserve for the actual render shape, measures the "
-                "real peak each run, and tightens itself per machine - lower "
-                "resolutions get faster automatically. Set a number only to "
-                "pin the reserve by hand; that number is for ONE resolution "
-                "and the wrong number is 5-10x slower, not a little slower."})}}
+                "With DynamicVRAM, AUTO applies a real post-load AIMDO VBAR "
+                "weight cap, measures the first normal denoise step, then "
+                "retunes that cap for the remaining steps of the same sample. "
+                "It adds no render or sampler step and currently reads/writes "
+                "no cache. Set a positive number only to pin the reserve by "
+                "hand; that number is valid for one resolution/payload "
+                "combination."})}}
 
     @staticmethod
     def _resolve_name(model_name):
@@ -799,7 +1087,7 @@ class _MultishotAdvanceModelLoaderSupport:
               "--enable-triton-backend to your launch line, or use the GGUF "
               "build of this model, which is unaffected.", flush=True)
 
-    def load(self, model_name, activation_reserve_gb=0.0):
+    def load(self, model_name, activation_reserve_gb=-1.0):
         model_name = self._resolve_name(model_name)
         self._warn_quant_backend(model_name)
         out = self._load_inner(model_name)
@@ -835,27 +1123,35 @@ class _MultishotAdvanceModelLoaderSupport:
         reserve_gb = float(activation_reserve_gb or 0.0)
         if reserve_gb < 0:
             _auto_restore_stock_estimator(patcher)
+            _auto_remove_dynamic_wrapper(patcher)
             try:
                 patcher.model.h3_auto_reserve_enabled = False
                 patcher.model.h3_auto_reserve_model_name = None
+                patcher.model.h3_activation_reserve_mode = "stock"
+                patcher.model.h3_manual_activation_reserve_bytes = 0
             except Exception:
                 pass
             print("[Multishot-Advance] activation reserve: ComfyUI stock "
                   "estimator (H3 override disabled)", flush=True)
         elif reserve_gb > 0:
+            _cap = int(reserve_gb * (1024 ** 3))
             try:
                 patcher.model.h3_auto_reserve_enabled = False
-                patcher.model.h3_auto_reserve_model_name = None
+                patcher.model.h3_auto_reserve_model_name = str(model_name)
+                patcher.model.h3_activation_reserve_mode = "manual"
+                patcher.model.h3_manual_activation_reserve_bytes = _cap
             except Exception:
                 pass
-            _cap = int(reserve_gb * (1024 ** 3))
             # KursatAs 2026-08-23: Store the override on the shared BaseModel
             # so ModelPatcher clones retain the manual reserve.
             patcher.model.memory_required = lambda *a, _c=_cap, **k: _c
             patcher.memory_required = lambda *a, _c=_cap, **k: _c
+            dynamic = _auto_install_dynamic_wrapper(patcher)
             print(f"[Multishot-Advance] activation reserve PINNED at "
                   f"{reserve_gb:.1f} GB (manual - correct for one "
-                  f"resolution only; 0 = auto adapts to any)", flush=True)
+                  f"resolution only; 0 = auto adapts to any)"
+                  f"{' and enforced through AIMDO VBAR' if dynamic else ''}",
+                  flush=True)
         else:
             _install_auto_reserve(patcher, model_name)
         return out

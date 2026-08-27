@@ -8,7 +8,7 @@ _GRID = (5, 17)
 # KursatAs 2026-08-23: Prefer the largest fitting window to minimize joins.
 _WINDOWS = (243, 226, 209, 192, 175, 158, 141, 124, 107, 90)
 # KursatAs 2026-08-23: Reserve cells use 24 channels and the fitted H3 time grid.
-# KursatAs 2026-08-23: Conservative family defaults come from local cache data.
+# KursatAs 2026-08-23: Conservative family defaults came from local profiling.
 _GGUF_RATE_GB_PER_MCELL = 2.4
 _NATIVE_RATE_GB_PER_MCELL = 4.3
 _KEEPOUT_GB = 1.0
@@ -61,43 +61,25 @@ def _weights_gb(model):
 
 
 def _rate_gb_per_mcell(model):
-    """Pool per million latent cells: the card's own measurements when it has
-    any, else the family default. Family from the model's stem when wired."""
+    """Pool per million latent cells from the model-family default.
+
+    Stage-one Dynamic AUTO intentionally has no persistent measurement cache,
+    so the planning-only node must not imply that it can reuse live feedback.
+    """
     try:
         try:
-            from .h3_model_runtime import (
-                _auto_cache_load,
-                _auto_device_name,
-                _model_family,
-            )
+            from .h3_model_runtime import _model_family
         except ImportError:
-            from h3_model_runtime import (
-                _auto_cache_load,
-                _auto_device_name,
-                _model_family,
-            )
-        import comfy.model_management as mm
-        dev = _auto_device_name(_model_device(model, mm))
+            from h3_model_runtime import _model_family
         checkpoint = getattr(getattr(model, "model", None),
                              "h3_checkpoint_name", "")
         family = _model_family(checkpoint) if checkpoint else "gguf"
-        rates = []
-        for k, v in _auto_cache_load().items():
-            try:
-                d2, m2, c2, s2 = str(k).split("|", 3)
-                c2 = int(c2)
-            except ValueError:
-                continue
-            if d2 != dev or not v or not c2:
-                continue
-            if _model_family(m2) == family:
-                rates.append(v / 2**30 / (c2 / 1e6))
-        if rates:
-            rates.sort()
-            return rates[len(rates) // 2], "measured on this card"
+        rate = (_NATIVE_RATE_GB_PER_MCELL if family == "native"
+                else _GGUF_RATE_GB_PER_MCELL)
+        return rate, "family default (AUTO cache disabled)"
     except Exception:
         pass
-    return _GGUF_RATE_GB_PER_MCELL, "default (no measurements yet)"
+    return _GGUF_RATE_GB_PER_MCELL, "GGUF default (AUTO cache disabled)"
 
 
 def plan_take(take_seconds, window, width, height, fps, pin_frames, model=None):

@@ -215,6 +215,25 @@ _H3_PB_EXTERNAL_LOCATION_RE = _re.compile(
     r"exterior)\b",
     _re.IGNORECASE,
 )
+_H3_PB_PROMPT_STUDIO_SECTION_RE = _re.compile(
+    r"(?im)^\s*={3,}\s*(SUBJECT NAME|SUBJECT DESCRIPTION|"
+    r"RETENTION FOCUS|SECONDARY SUBJECTS|GLOBAL PROMPT|STYLE PROMPT|"
+    r"SOUNDSCAPE PROMPT|MUSIC PROMPT|SHOT SCRIPT|BUILDER SETTINGS|"
+    r"GENERATION REPORT)\s*={3,}\s*$"
+)
+_H3_PB_PROMPT_STUDIO_SECTION_FIELDS = {
+    "subject name": "subject_name",
+    "subject description": "subject_description",
+    "retention focus": "retention_focus",
+    "secondary subjects": "secondary_subjects",
+    "global prompt": "global_prompt",
+    "style prompt": "style_prompt",
+    "soundscape prompt": "soundscape_prompt",
+    "music prompt": "music_prompt",
+    "shot script": "shot_script",
+    "builder settings": "builder_settings",
+    "generation report": "generation_report",
+}
 
 
 def _h3_pb_external_fingerprint(text):
@@ -606,6 +625,110 @@ def _h3_pb_external_split_clips(text):
     return [item for item in clips if item] or [source]
 
 
+def _h3_pb_prompt_studio_sections(text):
+    """Parse the labelled single-block output emitted by Prompt Studio."""
+    source = _h3_pb_clean_block(text)
+    matches = list(_H3_PB_PROMPT_STUDIO_SECTION_RE.finditer(source))
+    if not matches:
+        return None
+    sections = {}
+    for index, match in enumerate(matches):
+        title = " ".join(str(match.group(1) or "").lower().split())
+        field = _H3_PB_PROMPT_STUDIO_SECTION_FIELDS.get(title)
+        if not field:
+            continue
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(source)
+        sections[field] = _h3_pb_clean_block(source[match.end():end])
+    required = {"subject_name", "subject_description", "shot_script"}
+    return sections if required.issubset(sections) else None
+
+
+def _h3_pb_prompt_studio_settings(text):
+    settings = {}
+    for line in str(text or "").splitlines():
+        if ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        key = _re.sub(r"[^a-z0-9]+", "_", key.strip().lower()).strip("_")
+        if key:
+            settings[key] = value.strip()
+    return settings
+
+
+def _h3_pb_prompt_studio_import(text):
+    sections = _h3_pb_prompt_studio_sections(text)
+    if sections is None:
+        return None
+    settings = _h3_pb_prompt_studio_settings(
+        sections.get("builder_settings", ""))
+    shot_script = sections.get("shot_script", "")
+    clips = _h3_pb_external_split_clips(shot_script)
+
+    def setting(name, fallback=""):
+        value = str(settings.get(name, fallback) or "").strip()
+        return ("" if value.casefold() in {
+            "(blank)", "blank", "none", "n/a",
+        } else value)
+
+    def section(name, fallback="", keep_na=False):
+        value = str(sections.get(name, fallback) or "").strip()
+        if not keep_na and value.casefold() in {"n/a", "none", "(blank)"}:
+            return ""
+        return value
+
+    reference_images = max(
+        _h3_pb_int(setting("reference_images", 0), 0),
+        _h3_pb_external_max_reference(_H3_PB_EXTERNAL_PICTURE_RE, text),
+    )
+    reference_videos = max(
+        _h3_pb_int(setting("reference_videos", 0), 0),
+        _h3_pb_external_max_reference(_H3_PB_EXTERNAL_VIDEO_RE, text),
+    )
+    reference_audios = max(
+        _h3_pb_int(setting("reference_audios", 0), 0),
+        _h3_pb_external_max_reference(_H3_PB_EXTERNAL_AUDIO_RE, text),
+    )
+    return {
+        "subject_name": section("subject_name"),
+        "subject_description": section("subject_description"),
+        "retention_focus": section("retention_focus"),
+        "secondary_subjects": section("secondary_subjects"),
+        "global_prompt": section("global_prompt"),
+        "style_prompt": section("style_prompt"),
+        "soundscape_prompt": section("soundscape_prompt"),
+        "music_prompt": section("music_prompt", "N/A", keep_na=True),
+        "shot_script": shot_script,
+        "identity_mode": setting(
+            "identity_mode", "subject_definitions + retention_analysis"),
+        "reference_images": reference_images,
+        "reference_image_groups": setting("reference_image_groups", ""),
+        "reference_image_role": setting(
+            "reference_image_role",
+            "identity_reference" if reference_images else "off"),
+        "reference_videos": reference_videos,
+        "reference_audios": reference_audios,
+        "global_placement": "every_shot",
+        "style_preset": _H3_PB_OFF,
+        "shot_template": _H3_PB_OFF,
+        "camera_preset": _H3_PB_OFF,
+        "shot_count": _h3_pb_int(
+            setting("shot_count", len(clips)), len(clips)),
+        "speech_policy": "auto",
+        "prompt_contract": setting("prompt_contract", "full_reference"),
+        "task_mode": setting("task_mode", "auto"),
+        "reference_video_role": setting(
+            "reference_video_role", "video_structure_reference"),
+        "reference_video_audio_role": setting(
+            "reference_video_audio_role", "voice_timbre_reference"),
+        # Prompt Studio already supplies editable fields. Do not preserve the
+        # labelled authoring block as a compiled-prompt override.
+        "external_prompt_import_payload": "",
+        "external_prompt_import_message": (
+            "Prompt Studio output imported into editable Prompt Builder "
+            "fields. Review the fields, then Run again to render."),
+    }
+
+
 def _h3_pb_external_snapshot(state):
     values = {
         key: state.get(key)
@@ -769,6 +892,9 @@ def _h3_pb_external_common_value(records, key, fallback=""):
 def _h3_pb_import_external_prompt(text):
     raw_source = str(text or "")
     source = _h3_pb_clean_block(raw_source)
+    prompt_studio_state = _h3_pb_prompt_studio_import(source)
+    if prompt_studio_state is not None:
+        return prompt_studio_state
     source_clips = _h3_pb_external_split_clips(source)
     parsed_records = [
         _h3_pb_external_parsed_clip(clip)

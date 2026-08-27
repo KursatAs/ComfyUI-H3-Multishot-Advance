@@ -128,7 +128,7 @@ class MultishotAdvanceMultiModelLoader:
         return True
 
     def load(self, model_1_name, model_2_name, clip_name, clip_type, video_vae_name,
-             audio_vae_name, activation_reserve_gb=0.0,
+             audio_vae_name, activation_reserve_gb=-1.0,
              mmproj_name="(auto)", active_model=MODEL_SLOT_1):
         import nodes as core_nodes
         if str(video_vae_name).startswith("(no VAE"):
