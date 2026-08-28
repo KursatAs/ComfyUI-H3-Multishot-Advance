@@ -23,6 +23,41 @@ class H3MotionContextPreflightError(RuntimeError):
 _H3_MC_LOOKUP_AT_USE = object()
 
 
+def _motion_context_uses_keyframe_audio(module):
+    """Identify the 0.4-style contract that moved pinned audio to keyframes."""
+    return bool(
+        callable(getattr(module, "_ensure_layout_ok", None))
+        and not callable(getattr(module, "_ensure_layout_patch", None))
+    )
+
+
+def _preflight_keyframe_audio_contract(module):
+    """Verify Motion-Context's native keyframe layout before clip one."""
+    ensure = getattr(module, "_ensure_layout_ok", None)
+    if not callable(ensure):
+        return False
+
+    # KursatAs 2026-08-28: The newer pack owns no ComfyUI runtime patches.
+    # Its public node call is unchanged, while its pinned audio now travels as
+    # a normal keyframe payload. Let the pack prove the active core layout once
+    # and keep our conditioning/reference composition independent of its
+    # internal transport choice.
+    try:
+        ensure()
+    except Exception as err:
+        raise H3MotionContextPreflightError(
+            "continuity=context_pin cannot start because Motion-Context "
+            "rejected the active ComfyUI keyframe layout before sampling: "
+            f"{err}. No new clip was sampled in this run. Update ComfyUI or "
+            "use Motion-Context 0.3.1 with an older core."
+        ) from err
+
+    print("[Multishot-Advance] context_pin preflight: Motion-Context's "
+          "native keyframe-audio layout is ready before sampling.",
+          flush=True)
+    return True
+
+
 def _is_solattn_h3_layout_wrapper(fn):
     """Is PackedLayout.__init__ wrapped by ComfyUI-SolAttn_triton's H3 hook?"""
     where = str(getattr(fn, "__module__", ""))
@@ -227,11 +262,6 @@ def h3_preflight_context_pin(continuity, total_shots, render_start):
     if mc_cls is None:
         return None
 
-    # KursatAs 2026-08-23: Our neutral Sol-Attn composition must get first
-    # refusal. Motion-Context's stock foreign-wrapper guard then remains the
-    # final authority for every layout owner we do not explicitly recognise.
-    h3_motion_context_allow_solattn_layout(mc_cls)
-
     try:
         import sys as sys_mod
         mc_module = sys_mod.modules.get(getattr(mc_cls, "__module__", ""))
@@ -246,6 +276,15 @@ def h3_preflight_context_pin(continuity, total_shots, render_start):
         print("[Multishot-Advance] WARNING: " + msg, flush=True)
         _h3_warning(msg, topic="context_pin", tag="MultishotAdvanceSampler")
         return _H3_MC_LOOKUP_AT_USE
+
+    if _motion_context_uses_keyframe_audio(mc_module):
+        _preflight_keyframe_audio_contract(mc_module)
+        return mc_cls
+
+    # KursatAs 2026-08-23: Our neutral Sol-Attn composition must get first
+    # refusal. Motion-Context's stock foreign-wrapper guard then remains the
+    # final authority for every layout owner we do not explicitly recognise.
+    h3_motion_context_allow_solattn_layout(mc_cls)
 
     missing_checks = []
     if not _preflight_motion_context_hook(
@@ -451,7 +490,7 @@ def h3_apply_context_pin(cond, continuity, si, cp_prev, video_vae, latent,
         context_length=picture_frames, audio_context_length=audio_frames,
         context_latent=pin_src)
     print("[Multishot-Advance] context_pin: previous shot's tail pinned as raw latents "
-          "(%sf video + %df audio ref / %.1f s, trim %d on decode)"
+          "(%sf video + %df audio / %.1f s, trim %d on decode)"
           % (picture_frames, audio_frames, audio_frames / 24.0, cp_trim),
           flush=True)
     return cond, cp_trim, pin_sig0, pin_hf0

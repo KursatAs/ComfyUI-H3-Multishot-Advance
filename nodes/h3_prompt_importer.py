@@ -626,7 +626,7 @@ def _h3_pb_external_split_clips(text):
 
 
 def _h3_pb_prompt_studio_sections(text):
-    """Parse the labelled single-block output emitted by Prompt Studio."""
+    """Parse the labelled output emitted by AI Scenario Director."""
     source = _h3_pb_clean_block(text)
     matches = list(_H3_PB_PROMPT_STUDIO_SECTION_RE.finditer(source))
     if not matches:
@@ -720,11 +720,11 @@ def _h3_pb_prompt_studio_import(text):
             "reference_video_role", "video_structure_reference"),
         "reference_video_audio_role": setting(
             "reference_video_audio_role", "voice_timbre_reference"),
-        # Prompt Studio already supplies editable fields. Do not preserve the
-        # labelled authoring block as a compiled-prompt override.
+        # AI Scenario Director already supplies editable fields. Do not retain
+        # the labelled authoring block as a compiled-prompt override.
         "external_prompt_import_payload": "",
         "external_prompt_import_message": (
-            "Prompt Studio output imported into editable Prompt Builder "
+            "AI Scenario Director output imported into editable Prompt Builder "
             "fields. Review the fields, then Run again to render."),
     }
 

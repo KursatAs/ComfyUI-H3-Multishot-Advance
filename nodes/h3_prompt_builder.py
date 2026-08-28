@@ -1414,7 +1414,8 @@ class MultishotAdvancePromptBuilder:
         }, "optional": {
             "external_prompt_input": ("STRING", {
                 "forceInput": True,
-                "tooltip": "Optional STRING socket for Prompt Studio output "
+                "tooltip": "Optional STRING socket for AI Scenario Director "
+                           "output "
                            "or another external prompt. A new connected prompt "
                            "is imported into editable Prompt Builder fields on "
                            "the first Run; downstream execution is blocked "

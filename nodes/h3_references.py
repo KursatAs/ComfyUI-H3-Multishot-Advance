@@ -2,7 +2,7 @@
 """Reference preparation helpers for H3 Multishot Advance."""
 
 
-def _h3_build_voice_anchor(audio_vae, voice_ref):
+def _h3_encode_voice_anchor(audio_vae, voice_ref):
     if voice_ref is None:
         return None
 
@@ -30,10 +30,37 @@ def _h3_build_voice_anchor(audio_vae, voice_ref):
         waveform = waveform[..., :limit]
 
     audio_latent = audio_vae.encode(waveform.movedim(1, -1))
-    print(f"[Multishot-Advance] voice anchor: {waveform.shape[-1] / sample_rate:.1f}s "
-          f"ref audio rides in every shot as <Audio 1>.", flush=True)
-    return {"kind": "audio", "ref_audio_t": audio_latent.shape[-1],
-            "audio_latent": audio_latent}
+    return ({"kind": "audio", "ref_audio_t": audio_latent.shape[-1],
+             "audio_latent": audio_latent},
+            waveform.shape[-1] / sample_rate)
+
+
+def _h3_build_voice_anchors(audio_vae, voice_refs):
+    """Encode connected subject voices once and preserve their identity map."""
+    anchors = []
+    for subject_index, voice_ref in enumerate(tuple(voice_refs), 1):
+        encoded = _h3_encode_voice_anchor(audio_vae, voice_ref)
+        if encoded is None:
+            continue
+        block, seconds = encoded
+        audio_index = len(anchors) + 1
+        source_key = ("voice_ref" if subject_index == 1
+                      else f"voice_ref_{subject_index}")
+        anchors.append({
+            "block": block,
+            "subject_index": subject_index,
+            "source_key": source_key,
+        })
+        print("[Multishot-Advance] voice anchor: %.1fs mapped "
+              "<Audio %d> -> <Subject %d>; active on speaking shots."
+              % (seconds, audio_index, subject_index), flush=True)
+    return anchors
+
+
+def _h3_build_voice_anchor(audio_vae, voice_ref):
+    """Compatibility helper for callers that still expect one bare block."""
+    encoded = _h3_encode_voice_anchor(audio_vae, voice_ref)
+    return encoded[0] if encoded is not None else None
 
 
 def _h3_build_reference_image_slots(mmh3, video_vae, reference_images,

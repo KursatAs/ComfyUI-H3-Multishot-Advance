@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Local-LLM Ref2VA prompt authoring for H3 Prompt Builder fields."""
+"""AI-directed scenario authoring for Multishot Advance prompt fields."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ import urllib.request
 
 
 _BACKENDS = ["ollama", "lmstudio", "llamacpp"]
-_DEFAULT_CHAT_MODEL = "huihui_ai/gemma3-abliterated:4b"
+_CHAT_MODEL_HINT = "gemma3:12b"
+_VISION_MODEL_HINT = "qwen3.5:9b"
 _IMAGE_ROLES = [
     "identity_reference",
     "first_frame_anchor",
@@ -168,8 +169,13 @@ All generation prose is English except dialogue and literal on-screen text.
 """.strip()
 
 
-class H3PromptStudioError(RuntimeError):
-    """Readable error raised for local prompt-model failures."""
+class H3AIScenarioDirectorError(RuntimeError):
+    """Readable failure raised by the local AI authoring pipeline."""
+
+
+# KursatAs 2026-08-28: Preserve the former exception import for integrations
+# written before the node received its product-level Scenario Director name.
+H3PromptStudioError = H3AIScenarioDirectorError
 
 
 def _clean_url(value):
@@ -211,7 +217,7 @@ def _request_json(url, payload=None, timeout=600):
 
 
 def _load_prompt_studio_defaults():
-    """Read the companion Prompt Studio preferences when they are available."""
+    """Read the previous authoring preferences when they are available."""
     path = pathlib.Path.home() / ".h3_prompt_studio_config.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -276,7 +282,7 @@ def _list_models(backend, server_url, timeout=30):
 
 def _is_auto_model(value):
     return str(value or "").strip().casefold() in {
-        "", "auto", "automatic", "(auto)", "auto-detect",
+        "auto", "automatic", "(auto)", "auto-detect",
     }
 
 
@@ -324,12 +330,22 @@ def _preferred_available_model(records, configured_name, require_vision=False):
 
 def _resolve_models(backend, server_url, chat_model, vision_model,
                     need_vision, timeout=30):
-    """Resolve blank/auto widgets without making model names mandatory."""
+    """Resolve explicitly requested auto models; blanks mean not selected."""
+    chat_value = str(chat_model or "").strip()
+    vision_value = str(vision_model or "").strip()
+    if not chat_value:
+        raise H3PromptStudioError(
+            "chat_model is empty. Enter an installed completion model name "
+            "or type 'auto' explicitly.")
+    if need_vision and not vision_value:
+        raise H3PromptStudioError(
+            "vision_model is empty while visual reference analysis is "
+            "enabled. Enter an installed vision model name, type 'auto' "
+            "explicitly, or disable visual analysis.")
     chat_auto = _is_auto_model(chat_model)
     vision_auto = _is_auto_model(vision_model)
     if not chat_auto and (not need_vision or not vision_auto):
-        return (str(chat_model).strip(),
-                str(vision_model).strip() if need_vision else "", [])
+        return (chat_value, vision_value if need_vision else "", [])
 
     try:
         records = _list_models(
@@ -346,10 +362,10 @@ def _resolve_models(backend, server_url, chat_model, vision_model,
     same_backend = str(defaults.get("llm_backend") or "").strip().lower() in {
         "", backend,
     }
-    default_chat = _DEFAULT_CHAT_MODEL
+    default_chat = defaults.get("chat_model") if same_backend else ""
     default_vision = defaults.get("vision_model") if same_backend else ""
 
-    resolved_chat = str(chat_model or "").strip()
+    resolved_chat = chat_value
     if chat_auto:
         resolved_chat = _preferred_available_model(records, default_chat)
     if not resolved_chat:
@@ -360,7 +376,7 @@ def _resolve_models(backend, server_url, chat_model, vision_model,
     resolved_vision = ""
     if need_vision:
         if not vision_auto:
-            resolved_vision = str(vision_model).strip()
+            resolved_vision = vision_value
         else:
             resolved_vision = _preferred_available_model(
                 records, default_vision, require_vision=True)
@@ -500,12 +516,12 @@ def _offload_models(backend, server_url, models):
         try:
             detail = _offload_model(backend, server_url, model)
             statuses.append("%s: %s" % (model, detail))
-            print("[Multishot-Advance] Prompt Studio offload: %s -> %s" % (
+            print("[Multishot-Advance] AI Scenario Director offload: %s -> %s" % (
                 model, detail), flush=True)
         except Exception as exc:
             detail = "%s: FAILED - %s" % (model, exc)
             statuses.append(detail)
-            print("[Multishot-Advance] WARNING: Prompt Studio offload %s" %
+            print("[Multishot-Advance] WARNING: AI Scenario Director offload %s" %
                   detail, flush=True)
     return statuses
 
@@ -806,8 +822,8 @@ def _compose_prompt_output(generated):
     return "\n\n".join(blocks)
 
 
-class MultishotAdvanceRef2VAPromptStudio:
-    """Generate copy-ready Prompt Builder segments using a local LLM."""
+class MultishotAdvanceAIScenarioDirector:
+    """Direct a user scenario into copy-ready Prompt Builder segments."""
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -819,12 +835,21 @@ class MultishotAdvanceRef2VAPromptStudio:
                     "tooltip": "Ollama, LM Studio, or llama.cpp server root URL.",
                 }),
                 "chat_model": ("STRING", {
-                    "default": _DEFAULT_CHAT_MODEL,
-                    "tooltip": "Local instruction model. 'auto' or blank discovers an installed completion model.",
+                    "default": "",
+                    "placeholder": _CHAT_MODEL_HINT,
+                    "tooltip": "Exact local instruction-model name. The "
+                               "example text is only a hint and is never "
+                               "submitted as a default. Type 'auto' explicitly "
+                               "to request installed-model discovery.",
                 }),
                 "vision_model": ("STRING", {
-                    "default": "auto",
-                    "tooltip": "Optional multimodal model. 'auto' or blank discovers an installed vision model.",
+                    "default": "",
+                    "placeholder": _VISION_MODEL_HINT,
+                    "tooltip": "Exact multimodal model name used for Picture/"
+                               "Video analysis. The example text is a hint, "
+                               "not a default. It may stay blank only when "
+                               "visual analysis is not needed or is disabled; "
+                               "type 'auto' explicitly for discovery.",
                 }),
                 "analyze_visual_references": ("BOOLEAN", {
                     "default": True,
@@ -985,12 +1010,13 @@ class MultishotAdvanceRef2VAPromptStudio:
                 "skipped (no vision-capable model was found; Picture identity "
                 "bindings and user notes remain active)")
 
-        print("[Multishot-Advance] Prompt Studio models: chat=%s; vision=%s; "
+        print("[Multishot-Advance] AI Scenario Director models: chat=%s; "
+              "vision=%s; "
               "visual analysis=%s." % (
                   resolved_chat, resolved_vision or "none",
                   visual_analysis_status), flush=True)
         if discovered_models:
-            print("[Multishot-Advance] Prompt Studio: discovered %d local "
+            print("[Multishot-Advance] AI Scenario Director: discovered %d local "
                   "model(s)." % len(discovered_models), flush=True)
 
         used_models = []
@@ -999,7 +1025,8 @@ class MultishotAdvanceRef2VAPromptStudio:
         generated = None
         library_lines = []
         vision_was_used = False
-        print("[Multishot-Advance] Prompt Studio: Ref2VA authoring started "
+        print("[Multishot-Advance] AI Scenario Director: Ref2VA authoring "
+              "started "
               "(%d Picture, %d Video, %d Audio, %d scene)." % (
                   image_count, len(videos), len(audios), scene_count), flush=True)
         try:
@@ -1052,14 +1079,14 @@ class MultishotAdvanceRef2VAPromptStudio:
             if vision_was_used:
                 if resolved_vision == resolved_chat:
                     print(
-                        "[Multishot-Advance] Prompt Studio handoff: visual "
+                        "[Multishot-Advance] AI Scenario Director handoff: visual "
                         "analysis complete; keeping %s loaded because it is "
                         "also the prompt model." % resolved_vision,
                         flush=True,
                     )
                 else:
                     print(
-                        "[Multishot-Advance] Prompt Studio handoff: visual "
+                        "[Multishot-Advance] AI Scenario Director handoff: visual "
                         "analysis complete; unloading %s before loading %s." % (
                             resolved_vision, resolved_chat),
                         flush=True,
@@ -1072,7 +1099,8 @@ class MultishotAdvanceRef2VAPromptStudio:
                             resolved_vision, exc)
                         offload_statuses.append(status)
                         print(
-                            "[Multishot-Advance] ERROR: Prompt Studio handoff "
+                            "[Multishot-Advance] ERROR: AI Scenario Director "
+                            "handoff "
                             "%s" % status,
                             flush=True,
                         )
@@ -1088,7 +1116,8 @@ class MultishotAdvanceRef2VAPromptStudio:
                         if model != resolved_vision
                     ]
                     print(
-                        "[Multishot-Advance] Prompt Studio handoff: %s -> %s; "
+                        "[Multishot-Advance] AI Scenario Director handoff: "
+                        "%s -> %s; "
                         "VRAM released for %s." % (
                             resolved_vision, detail, resolved_chat),
                         flush=True,
@@ -1114,7 +1143,8 @@ class MultishotAdvanceRef2VAPromptStudio:
                 visual_style, camera_notes, dialogue_notes, soundscape_notes,
                 music_notes, dialogue_language, "\n".join(library_lines))
             used_models.append(resolved_chat)
-            print("[Multishot-Advance] Prompt Studio: generating structured "
+            print("[Multishot-Advance] AI Scenario Director: generating "
+                  "structured "
                   "Prompt Builder fields with %s." % resolved_chat, flush=True)
             raw_text = _chat_completion(
                 backend, server_url, resolved_chat, _SYSTEM_PROMPT, user_prompt,
@@ -1135,10 +1165,12 @@ class MultishotAdvanceRef2VAPromptStudio:
             if isinstance(primary_error, H3PromptStudioError):
                 raise H3PromptStudioError(str(primary_error) + suffix) from primary_error
             raise H3PromptStudioError(
-                "Prompt Studio failed: %s%s" % (primary_error, suffix)) from primary_error
+                "AI Scenario Director failed: %s%s" %
+                (primary_error, suffix)) from primary_error
         if not isinstance(generated, dict):
             raise H3PromptStudioError(
-                "Prompt Studio completed without a generated field payload")
+                "AI Scenario Director completed without a generated field "
+                "payload")
 
         settings_lines = [
             "identity_mode: subject_definitions + retention_analysis",
@@ -1159,7 +1191,7 @@ class MultishotAdvanceRef2VAPromptStudio:
             bindings.append("<Subject %d> %s <- %s" % (
                 item["index"], item["name"], sources))
         report_lines = [
-            "Ref2VA Prompt Studio generation complete.",
+            "AI Scenario Director Ref2VA generation complete.",
             "Scenes: %d; Pictures: %d; Videos: %d; Audios: %d." % (
                 scene_count, image_count, len(videos), len(audios)),
             "Language: all prompt prose is English; spoken dialogue is %s." % (
@@ -1179,7 +1211,8 @@ class MultishotAdvanceRef2VAPromptStudio:
         generated["generation_report"] = "\n".join(report_lines)
         prompt_output = _compose_prompt_output(generated)
         state = {"prompt_output": prompt_output}
-        print("[Multishot-Advance] Prompt Studio: %d Prompt Builder scene "
+        print("[Multishot-Advance] AI Scenario Director: %d Prompt Builder "
+              "scene "
               "block(s) ready." % scene_count, flush=True)
         return {
             "ui": {"h3_ref2va_prompt_studio_state": [state]},
@@ -1187,11 +1220,22 @@ class MultishotAdvanceRef2VAPromptStudio:
         }
 
 
+class MultishotAdvanceAIScenarioDirectorLegacy(
+        MultishotAdvanceAIScenarioDirector):
+    """Workflow-only bridge for the node's former public identifier."""
+
+    DEPRECATED = True
+
+
 NODE_CLASS_MAPPINGS = {
+    "MultishotAdvanceAIScenarioDirector":
+        MultishotAdvanceAIScenarioDirector,
     "MultishotAdvanceRef2VAPromptStudio":
-        MultishotAdvanceRef2VAPromptStudio,
+        MultishotAdvanceAIScenarioDirectorLegacy,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "MultishotAdvanceAIScenarioDirector":
+        "Multishot Advance AI Scenario Director",
     "MultishotAdvanceRef2VAPromptStudio":
-        "Multishot Advance Ref2VA Prompt Studio",
+        "[deprecated] Multishot Advance AI Scenario Director",
 }

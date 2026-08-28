@@ -1,54 +1,28 @@
-"""Enable self-tested interior MiniMax H3 keyframe anchors at runtime."""
+"""Resolve interior MiniMax H3 keyframe support without patching ComfyUI."""
 
 import inspect
-import textwrap
 
 from .h3_console import h3_console_info
 
-_OLD = """                if pixel_index == 0:
-                    cond_t = float(text_len)
-                elif frame_count is not None and pixel_index == frame_count - 1:
-                    cond_t = float(text_len) + sum(_video_t_spans(latent_t)) - FRAME_RESCALE
-                else:
-                    raise ValueError("only first/last keyframe anchors are supported")
-"""
 
-_NEW = """                # KursatAs 2026-08-23: Generalized stock anchor position.
-                cond_t = float(text_len) + FRAME_RESCALE * float(pixel_index)
-"""
-
-_MARK = "_h3_interior_keyframes_patched"
-_MC_LAYOUT_MARK = "_h3_motion_context_layout_patch"
+_LEGACY_PATCH_MARK = "_h3_interior_keyframes_patched"
+_MOTION_CONTEXT_LAYOUT_MARK = "_h3_motion_context_layout_patch"
 _state = {"done": False, "ok": False, "msg": ""}
 
 
-def _selftest(module, cls):
-    """Stock first/last positions must survive the rewrite byte for byte."""
-    frame_rows_probe = []
-    for frame_count, latent_t in ((124, 37), (243, 72), (362, 107)):
-        text_len = 11
-        stock_first = float(text_len)
-        stock_last = (float(text_len)
-                      + sum(module._video_t_spans(latent_t)) - module.FRAME_RESCALE)
-        for pixel_index, expected in ((0, stock_first),
-                                      (frame_count - 1, stock_last)):
-            kf = [{"resolved_frame_index": pixel_index}]
-            lay = cls(text_len, latent_t, 4, 4, 8, keyframes=kf,
-                      frame_count=frame_count)
-            got = float(lay.position_ids[text_len, 0])
-            if abs(got - expected) > 1e-9:
-                return False, (f"self-test FAILED at frame_count={frame_count} "
-                               f"p={pixel_index}: got {got}, stock {expected}")
-            frame_rows_probe.append(got)
-    return True, f"self-test passed ({len(frame_rows_probe)} stock positions reproduced)"
+class _ShapeProbe:
+    """Minimal latent stand-in; PackedLayout only needs its shape."""
+
+    shape = (1, 24, 1, 4, 4)
 
 
 def _motion_context_status():
-    """Return independent Motion-Context registration and patch ownership."""
+    """Report Motion-Context registration separately from layout ownership."""
     registered = None
     layout_owner = None
     try:
         import nodes
+
         mappings = getattr(nodes, "NODE_CLASS_MAPPINGS", {}) or {}
         cls = mappings.get("MiniMaxH3MotionContext")
         if cls is not None:
@@ -56,12 +30,15 @@ def _motion_context_status():
                           or "MiniMaxH3MotionContext")
     except Exception:
         pass
+
     try:
-        import comfy.ldm.minimax.model as mm
-        layout_cls = getattr(mm, "PackedLayout", None)
+        import comfy.ldm.minimax.model as minimax_model
+
+        layout_cls = getattr(minimax_model, "PackedLayout", None)
         init = getattr(layout_cls, "__init__", None)
-        if (getattr(init, _MC_LAYOUT_MARK, False)
-                or getattr(layout_cls, _MC_LAYOUT_MARK, False)):
+        if (getattr(init, _MOTION_CONTEXT_LAYOUT_MARK, False)
+                or getattr(layout_cls,
+                           _MOTION_CONTEXT_LAYOUT_MARK, False)):
             layout_owner = (getattr(init, "__module__", None)
                             or "Motion-Context runtime patch")
     except Exception:
@@ -70,89 +47,91 @@ def _motion_context_status():
 
 
 def _motion_context_present():
-    """Return the active Motion-Context layout owner, if any."""
+    """Return the active Motion-Context layout owner, if one exists."""
     return _motion_context_status()["layout"]
 
 
+def _probe_core_interior_anchors(layout_cls):
+    """Exercise one non-endpoint keyframe against the live PackedLayout."""
+    try:
+        params = inspect.signature(layout_cls.__init__).parameters
+    except Exception as err:
+        return False, "PackedLayout signature is unavailable (%s)" % err
+
+    kwargs = {
+        "keyframes": [{
+            "resolved_frame_index": 3,
+            "latent": _ShapeProbe(),
+        }],
+    }
+    # KursatAs 2026-08-28: Legacy layouts expose frame_count. Passing a real
+    # count lets an already-installed compatible owner prove itself, while an
+    # unmodified first/last-only layout rejects the interior frame normally.
+    if "frame_count" in params:
+        kwargs["frame_count"] = 17
+
+    try:
+        layout = layout_cls(7, 4, 4, 4, 2, **kwargs)
+    except Exception as err:
+        return False, "interior keyframe probe was rejected (%s)" % err
+
+    segments = getattr(layout, "segments", None)
+    if segments is not None:
+        has_condition = any(
+            len(segment) >= 3 and segment[2] == "cond"
+            for segment in segments
+        )
+        if not has_condition:
+            return False, "PackedLayout accepted the probe but emitted no condition rows"
+    return True, "live PackedLayout accepted an interior keyframe"
+
+
 def ensure_interior_keyframes(verbose=True):
-    """Idempotent. Returns (ok, message)."""
+    """Return the live capability status without modifying the H3 runtime."""
     if _state["done"]:
         return _state["ok"], _state["msg"]
     _state["done"] = True
 
-    _mc_status = _motion_context_status()
-    _mc = _mc_status["layout"]
-    if _mc:
+    motion_context = _motion_context_status()
+    if motion_context["layout"]:
         _state["ok"] = True
         _state["msg"] = (
-            f"standing down: {_mc} owns the active keyframe layout patch "
-            f"(its version is a superset). Interior anchors come from that "
-            f"runtime; first/last anchors work either way.")
+            "interior anchors are provided by %s; no Multishot Advance "
+            "runtime patch is needed" % motion_context["layout"])
         if verbose:
             h3_console_info(_state["msg"])
-        return True, _state["msg"]
+        return _state["ok"], _state["msg"]
 
     try:
-        import comfy.ldm.minimax.model as mm
-    except Exception as e:                                    # pragma: no cover
-        _state["msg"] = f"MiniMax H3 not present in this ComfyUI ({e})"
-        return False, _state["msg"]
+        import comfy.ldm.minimax.model as minimax_model
+    except Exception as err:                                 # pragma: no cover
+        _state["msg"] = "MiniMax H3 layout is unavailable (%s)" % err
+        return _state["ok"], _state["msg"]
 
-    cls = getattr(mm, "PackedLayout", None)
-    if cls is None:
-        _state["msg"] = "comfy.ldm.minimax.model.PackedLayout not found"
-        return False, _state["msg"]
+    layout_cls = getattr(minimax_model, "PackedLayout", None)
+    if layout_cls is None:
+        _state["msg"] = "MiniMax H3 PackedLayout is unavailable"
+        return _state["ok"], _state["msg"]
 
-    if getattr(cls, _MARK, False):
+    if (getattr(layout_cls, _LEGACY_PATCH_MARK, False)
+            or getattr(getattr(layout_cls, "__init__", None),
+                       _LEGACY_PATCH_MARK, False)):
         _state["ok"] = True
-        _state["msg"] = "already patched"
-        return True, _state["msg"]
+        _state["msg"] = (
+            "interior anchors are provided by an existing layout owner; "
+            "no Multishot Advance runtime patch is needed")
+    else:
+        _state["ok"], detail = _probe_core_interior_anchors(layout_cls)
+        if _state["ok"]:
+            _state["msg"] = (
+                "ComfyUI provides native interior keyframe anchors; "
+                "capability probe passed")
+        else:
+            _state["msg"] = (
+                "%s. Update ComfyUI to a build with native MiniMax H3 "
+                "interior anchors, or install a compatible Motion-Context "
+                "provider. First/last anchors remain available." % detail)
 
-    try:
-        # KursatAs 2026-08-23: Match before dedenting so stock indentation remains.
-        raw = inspect.getsource(cls.__init__)
-    except Exception as e:                                    # pragma: no cover
-        _state["msg"] = f"could not read PackedLayout source ({e})"
-        return False, _state["msg"]
-
-    if "FRAME_RESCALE * float(pixel_index)" in raw:
-        # KursatAs 2026-08-23: Accept an equivalent pre-existing core patch.
-        cls._h3_interior_keyframes_patched = True
-        _state["ok"] = True
-        _state["msg"] = "core already supports interior anchors; nothing to do"
-        return True, _state["msg"]
-
-    if _OLD not in raw:
-        _state["msg"] = ("anchor text not found in PackedLayout.__init__ - "
-                         "ComfyUI changed this code. Interior keyframes are "
-                         "DISABLED; first/last still work normally.")
-        return False, _state["msg"]
-
-    new_src = textwrap.dedent(raw.replace(_OLD, _NEW, 1))
-    ns = {}
-    try:
-        exec(compile(new_src, "<h3_interior_patch>", "exec"), mm.__dict__, ns)
-        patched = ns["__init__"]
-    except Exception as e:                                    # pragma: no cover
-        _state["msg"] = f"recompile failed ({e}); stock behaviour kept"
-        return False, _state["msg"]
-
-    original = cls.__init__
-    cls.__init__ = patched
-    ok, msg = _selftest(mm, cls)
-    if not ok:
-        # KursatAs 2026-08-23: Restore stock behavior after failed self-test.
-        cls.__init__ = original
-        _state["msg"] = msg + " - rolled back, stock behaviour kept"
-        return False, _state["msg"]
-
-    cls._h3_interior_keyframes_patched = True
-    _state["ok"] = True
-    _state["msg"] = f"interior keyframe anchors ENABLED ({msg})"
-    if _mc_status["registered"]:
-        _state["msg"] += (
-            f"; Motion-Context node is registered ({_mc_status['registered']}) "
-            f"but its layout patch was not active")
     if verbose:
         h3_console_info(_state["msg"])
-    return True, _state["msg"]
+    return _state["ok"], _state["msg"]

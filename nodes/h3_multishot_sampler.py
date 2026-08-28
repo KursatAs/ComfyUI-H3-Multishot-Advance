@@ -29,12 +29,12 @@ except Exception:
 try:
     from .h3_references import (
         _h3_build_reference_image_slots,
-        _h3_build_voice_anchor,
+        _h3_build_voice_anchors,
     )
 except Exception:
     from h3_references import (
         _h3_build_reference_image_slots,
-        _h3_build_voice_anchor,
+        _h3_build_voice_anchors,
     )
 
 try:
@@ -132,6 +132,7 @@ except Exception:
 try:
     from .h3_sampler_setup import (
         h3_apply_sampler_overrides,
+        h3_describe_runtime_bank,
         h3_handoff_geometry,
         h3_load_upscale_model,
         h3_make_stream_assembler,
@@ -147,6 +148,7 @@ try:
 except Exception:
     from h3_sampler_setup import (
         h3_apply_sampler_overrides,
+        h3_describe_runtime_bank,
         h3_handoff_geometry,
         h3_load_upscale_model,
         h3_make_stream_assembler,
@@ -443,7 +445,8 @@ class MultishotAdvanceSampler:
             reference_video=None, reference_video_audio=None,
             low_ram_master=False, audio_pin_frames=0, shot_cache="use_cache",
             project=None, first_frame=None, last_frame=None,
-            reclaim_dit_before_vae=False, prompt=None, extra_pnginfo=None):
+            reclaim_dit_before_vae=False, voice_ref_2=None, voice_ref_3=None,
+            prompt=None, extra_pnginfo=None):
         # KursatAs 2026-08-23: Preserve API metadata before `prompt` is rebound
         # to per-shot conditioning text.
         _api_prompt, _api_pnginfo = prompt, extra_pnginfo
@@ -466,8 +469,10 @@ class MultishotAdvanceSampler:
         steps, sigmas, sampler = h3_prepare_sigmas_and_sampler(
             model, scheduler, steps, sigmas, sampler_name, ncs)
 
-        # KursatAs 2026-08-23: Encode an explicit voice once for every shot.
-        voice_block = _h3_build_voice_anchor(audio_vae, voice_ref)
+        # KursatAs 2026-08-28: Encode connected voices once, but keep the
+        # semantic Subject mapping separate from runtime Audio numbering.
+        voice_anchors = _h3_build_voice_anchors(
+            audio_vae, (voice_ref, voice_ref_2, voice_ref_3))
 
         # KursatAs 2026-08-23: Encode subject references once in fixed slots.
         ref_image_items, ref_image_blocks = _h3_build_reference_image_slots(
@@ -483,11 +488,15 @@ class MultishotAdvanceSampler:
         cap = h3_reference_cap(bank_pinned, memory_frames)
 
         _ref_rows_expected = h3_reference_rows_expected(
-            n, cap, reference_images, reference_video, voice_ref, start_image,
+            n, cap, reference_images, reference_video,
+            next((item for item in (voice_ref, voice_ref_2, voice_ref_3)
+                  if item is not None), None), start_image,
             self_anchor_voice,
             full_reference_prompt=any(
                 parse_prompt(item).contract == PromptContract.FULL_REFERENCE
                 for item in shots),
+            rolling_bank_enabled=(
+                continuity not in ("first_frame", "flf_chain")),
         )
         _, _is_fl, _ = h3_report_checkpoint_setup(
             model, continuity, _ref_rows_expected, start_image)
@@ -610,6 +619,7 @@ class MultishotAdvanceSampler:
                         first_frame=first_frame, last_frame=last_frame,
                         reference_images=reference_images,
                         guide_audio=guide_audio, voice_ref=voice_ref,
+                        voice_ref_2=voice_ref_2, voice_ref_3=voice_ref_3,
                         reference_video=reference_video,
                         reference_video_audio=reference_video_audio,
                         reference_video_audio_role=_reference_video_audio_role,
@@ -628,7 +638,7 @@ class MultishotAdvanceSampler:
                             audio_parts,
                             _lat_v_parts,
                             _lat_a_parts,
-                            voice_block,
+                            voice_anchors,
                             state,
                         ) = h3_restore_sampler_cache_state(_state, bank)
                 except Exception as _e:
@@ -668,7 +678,7 @@ class MultishotAdvanceSampler:
             ref_items, ref_blocks, reference_registry = h3_build_shot_refs(
                 mmh3, video_vae, audio_vae, si, width, height,
                 anchor_frames, start_image, ref_image_items, ref_image_blocks,
-                voice_block, reference_video, reference_video_audio,
+                voice_anchors, reference_video, reference_video_audio,
                 continuity, bank, speech_active=speech_active,
                 reference_image_role=(
                     _prompt_builder_state.get("reference_image_role", "off")
@@ -677,12 +687,7 @@ class MultishotAdvanceSampler:
                     _prompt_builder_state.get(
                         "reference_video_role", "video_structure_reference")
                     if _prompt_builder_state else "video_structure_reference"),
-                reference_video_audio_role=_reference_video_audio_role,
-                # KursatAs 2026-08-25: Keep sampler-generated voice continuity
-                # distinct from an operator-connected voice reference.
-                voice_source_key=(
-                    "voice_ref" if voice_ref is not None
-                    else "self_anchor_voice"))
+                reference_video_audio_role=_reference_video_audio_role)
             kf_vision, keyframes = h3_build_shot_keyframes(
                 mmh3, si, continuity, keyframe_images,
                 first_frame, last_frame, n, state.last_tail,
@@ -696,7 +701,8 @@ class MultishotAdvanceSampler:
 
             print("[Multishot-Advance] shot %d/%d (%df @ %dx%d) | bank %s%s | "
                   "speech %s (%s)"
-                  % (si + 1, n, frames_per_shot, width, height, bank.describe(),
+                  % (si + 1, n, frames_per_shot, width, height,
+                     h3_describe_runtime_bank(continuity, bank),
                      " + identity ref" if (start_image is not None
                                            and anchor_frames > 0) else "",
                      "on" if speech_active else "off", speech_reason),
@@ -807,7 +813,11 @@ class MultishotAdvanceSampler:
                 imgs, wav, sr, continuity, si, state.last_tail,
                 state.dbg_pins, handoff_depth, state.ho_wav_tail)
 
-            if self_anchor_voice and voice_block is None and speech_active:
+            has_subject_one_voice = any(
+                int(anchor.get("subject_index", 0)) == 1
+                for anchor in voice_anchors)
+            if (self_anchor_voice and not has_subject_one_voice
+                    and speech_active):
                 # KursatAs 2026-08-23: Use the first speaking shot as the fixed
                 # voice anchor; silent ambience must never define the voice.
                 _aw = wav[:1] if wav.ndim == 3 else wav.unsqueeze(0)[:1]
@@ -815,10 +825,17 @@ class MultishotAdvanceSampler:
                 if _aw.shape[-1] > _alim:
                     _aw = _aw[..., :_alim]
                 _avz = audio_vae.encode(_aw.movedim(1, -1))
-                voice_block = {"kind": "audio", "ref_audio_t": _avz.shape[-1],
-                               "audio_latent": _avz}
-                print("[Multishot-Advance] self-anchor: shot %d voice (%.1fs) is now "
-                      "<Audio 1> for the remaining %d shot(s)."
+                voice_anchors.append({
+                    "block": {
+                        "kind": "audio",
+                        "ref_audio_t": _avz.shape[-1],
+                        "audio_latent": _avz,
+                    },
+                    "subject_index": 1,
+                    "source_key": "self_anchor_voice",
+                })
+                print("[Multishot-Advance] self-anchor: shot %d voice (%.1fs) "
+                      "is now <Subject 1>'s anchor for the remaining %d shot(s)."
                       % (si + 1, _aw.shape[-1] / sr, max(0, n - si - 1)),
                       flush=True)
             # KursatAs 2026-08-23: Bank a centered clip with matching audio.
@@ -878,7 +895,7 @@ class MultishotAdvanceSampler:
                 si + 1,
                 h3_build_sampler_cache_state(
                     bank, frames_parts, audio_parts, _lat_v_parts,
-                    _lat_a_parts, voice_block, state))
+                    _lat_a_parts, voice_anchors, state))
             if _project_active and _saved_prefix:
                 h3_advance_project_record_prefix(
                     project, si + 1, n, _cache.base_key,

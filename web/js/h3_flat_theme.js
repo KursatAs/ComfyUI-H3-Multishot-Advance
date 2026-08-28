@@ -4,6 +4,7 @@ const THEMED_NODE_TYPES = new Set([
     "MultishotAdvanceSampler",
     "MultishotAdvanceMultiModelLoader",
     "MultishotAdvancePromptBuilder",
+    "MultishotAdvanceAIScenarioDirector",
     "MultishotAdvanceRef2VAPromptStudio",
     "MultishotAdvanceMarkdownPreview",
     "MultishotAdvanceVideoSavePlayer",

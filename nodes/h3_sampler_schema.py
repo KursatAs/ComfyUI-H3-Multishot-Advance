@@ -149,10 +149,11 @@ def h3_memory_sampler_input_types():
                        "seamless_tail = LEGACY, kept for comparison: "
                        "pins the previous shot's frames -9/-5/-1 at "
                        "keyframe indices 0/4/8 so velocity carries too. "
-                       "Needs interior keyframe anchors, which CONFLICT "
-                       "with the Motion-Context pack - with that pack "
-                       "installed this mode stops with an error naming "
-                       "the alternatives instead of crashing mid-chain.\n"
+                       "Uses ComfyUI's live interior-keyframe capability. "
+                       "If an older Motion-Context or another extension owns "
+                       "that layout only for its own nodes, this mode warns "
+                       "and falls back to one previous-tail first-frame "
+                       "anchor for the affected shot.\n"
                        "latent_handoff = one denoise trajectory: the next "
                        "shot's first latent block (video AND audio) is "
                        "hard-locked to the previous shot's actual tail "
@@ -569,6 +570,21 @@ def h3_memory_sampler_input_types():
                        "DiT + VideoVAE co-residency spill/OOM, but the next "
                        "shot must reload the DiT. OFF preserves the previous "
                        "behavior. Disable shot_cache while timing."}),
+        # KursatAs 2026-08-28: Additional AUDIO sockets are appended so older
+        # saved canvases keep every widget value at its original index.
+        "voice_ref_2": ("AUDIO", {
+            "tooltip": "Optional voice identity for <Subject 2>. Connect a "
+                       "clean solo recording; on speaking shots the sampler "
+                       "binds its runtime <Audio> label specifically to "
+                       "<Subject 2>, independent of <Subject 1>'s voice_ref. "
+                       "Disconnected inputs consume no reference slot."}),
+        "voice_ref_3": ("AUDIO", {
+            "tooltip": "Optional voice identity for <Subject 3>. Runtime "
+                       "audio numbering follows connected-input order, while "
+                       "the prompt registry preserves the Subject binding. "
+                       "Use only when a third speaking character needs a "
+                       "fixed timbre; every connected voice costs reference "
+                       "rows on each sampling step."}),
     },
         # KursatAs 2026-08-23: Hidden inputs do not alter saved widget order.
         "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"}}

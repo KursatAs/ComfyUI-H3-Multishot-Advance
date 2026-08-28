@@ -9,9 +9,9 @@ from enum import Enum
 from typing import Iterable, Mapping
 
 
-# KursatAs 2026-08-24: Revision 10 preserves sparse semantic Subject IDs and
-# reports undefined Subject usage without aborting otherwise valid renders.
-H3_PROMPT_CONTRACT_REVISION = 10
+# KursatAs 2026-08-28: Revision 11 binds runtime voice references to their
+# declared Subject instead of treating every audio reference as Subject 1.
+H3_PROMPT_CONTRACT_REVISION = 11
 
 
 class PromptContract(str, Enum):
@@ -99,6 +99,7 @@ class ReferenceBinding:
     role: ReferenceRole
     index: int
     source_key: str
+    subject_index: int | None = None
 
     @property
     def label(self) -> str:
@@ -130,7 +131,8 @@ class ReferenceRegistry:
 
     def register(self, kind: ReferenceKind | str,
                  role: ReferenceRole | str,
-                 source_key: str) -> ReferenceBinding:
+                 source_key: str,
+                 subject_index: int | None = None) -> ReferenceBinding:
         ref_kind = _reference_kind(kind)
         ref_role = _reference_role(role)
         source = str(source_key or "").strip()
@@ -148,12 +150,27 @@ class ReferenceRegistry:
                 "reference_role_kind_mismatch",
                 f"Role {ref_role.value!r} cannot be assigned to {ref_kind.value}.",
             )
+        subject = None
+        if subject_index is not None:
+            try:
+                subject = int(subject_index)
+            except (TypeError, ValueError) as err:
+                raise H3PromptContractError(
+                    "invalid_reference_subject",
+                    "Reference subject_index must be a positive integer.",
+                ) from err
+            if subject < 1:
+                raise H3PromptContractError(
+                    "invalid_reference_subject",
+                    "Reference subject_index must be a positive integer.",
+                )
         self._counts[ref_kind] += 1
         binding = ReferenceBinding(
             ref_kind,
             ref_role,
             self._counts[ref_kind],
             source,
+            subject,
         )
         self._bindings.append(binding)
         self._sources.add(source)

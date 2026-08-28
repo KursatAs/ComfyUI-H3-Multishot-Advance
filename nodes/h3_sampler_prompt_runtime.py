@@ -236,6 +236,11 @@ def _binding_definition(binding) -> str:
     if role == ReferenceRole.AUDIO_WEAK_REFERENCE:
         return f"{label} is a weak audio-style reference."
     if role == ReferenceRole.VOICE_TIMBRE_REFERENCE:
+        if binding.subject_index is not None:
+            return (
+                f"{label} contains <Subject {binding.subject_index}>'s voice "
+                "and is the timbre reference for that Subject's spoken performance."
+            )
         return f"{label} is a voice-timbre reference for explicit spoken performance."
     if role == ReferenceRole.AMBIENCE_REFERENCE:
         return f"{label} is an environmental ambience reference for the target soundtrack."
@@ -248,7 +253,13 @@ def _binding_retention(binding) -> str:
     label = binding.label
     marker = binding.retention_marker
     if binding.role == ReferenceRole.VOICE_TIMBRE_REFERENCE:
-        detail = "its speaker timbre guides explicitly requested spoken performance."
+        if binding.subject_index is not None:
+            detail = (
+                "its speaker timbre guides <Subject %d>'s explicitly requested "
+                "spoken performance." % binding.subject_index
+            )
+        else:
+            detail = "its speaker timbre guides explicitly requested spoken performance."
     elif binding.role == ReferenceRole.AMBIENCE_REFERENCE:
         detail = "its environmental texture and spatial ambience guide the target audio."
     elif binding.role == ReferenceRole.RHYTHM_REFERENCE:
@@ -290,10 +301,15 @@ def _identity_subject_lines(registry: ReferenceRegistry,
     ]
     if video_identity:
         grouped.setdefault(1, []).extend(video_identity)
-    if not grouped:
-        return ["<Subject 1> is the primary visible subject in the target video."]
+    voice_subjects = {
+        int(binding.subject_index)
+        for binding in registry.bindings
+        if (binding.role == ReferenceRole.VOICE_TIMBRE_REFERENCE
+            and binding.subject_index is not None)
+    }
+    subject_count = max([1, *grouped.keys(), *voice_subjects])
     lines = []
-    for subject_index in range(1, max(grouped) + 1):
+    for subject_index in range(1, subject_count + 1):
         labels = grouped.get(subject_index, [])
         if labels:
             source_text = ", ".join(labels)

@@ -7,7 +7,7 @@ install_console_patch()
 from .nodes import h3_multishot_sampler as _core
 
 # KursatAs 2026-08-24: keep the runtime version aligned with package metadata.
-__version__ = "1.2.3"
+__version__ = "1.3.0"
 VERSION = __version__
 WEB_DIRECTORY = "web/js"
 NODE_CLASS_MAPPINGS = {}
@@ -55,9 +55,14 @@ def _register(mapping, display_mapping):
         if adv_key is None:
             continue
         display = _advance_display(key, (display_mapping or {}).get(key))
+        wrapped = _advance_class(adv_key, cls)
         if display is None:
+            # KursatAs 2026-08-28: Keep renamed node ids readable by existing
+            # workflows without advertising a duplicate in the add-node menu.
+            wrapped.DEPRECATED = True
+            NODE_CLASS_MAPPINGS[adv_key] = wrapped
             continue
-        NODE_CLASS_MAPPINGS[adv_key] = _advance_class(adv_key, cls)
+        NODE_CLASS_MAPPINGS[adv_key] = wrapped
         NODE_DISPLAY_NAME_MAPPINGS[adv_key] = display
 
 
@@ -100,6 +105,8 @@ except Exception as _e:                                   # pragma: no cover
 # KursatAs 2026-08-24: Announce only after every available node module has
 # completed registration, so the displayed total reflects the active pack.
 h3_console_banner(
-    f"H3-Multishot-Advance  ->  {len(NODE_CLASS_MAPPINGS)} Nodes Loaded",
+    "H3-Multishot-Advance  ->  %d Nodes Loaded" % sum(
+        not getattr(cls, "DEPRECATED", False)
+        for cls in NODE_CLASS_MAPPINGS.values()),
     "https://github.com/KursatAs/ComfyUI-H3-Multishot-Advance",
 )

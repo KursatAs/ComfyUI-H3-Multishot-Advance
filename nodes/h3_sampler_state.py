@@ -26,7 +26,7 @@ class MultishotAdvanceSamplerState:
 
 
 def h3_build_sampler_cache_state(bank, frames_parts, audio_parts, lat_v_parts,
-                                 lat_a_parts, voice_block, state):
+                                 lat_a_parts, voice_anchors, state):
     return {
         "bank_entries": bank._entries,
         "frames_parts": frames_parts,
@@ -34,7 +34,7 @@ def h3_build_sampler_cache_state(bank, frames_parts, audio_parts, lat_v_parts,
         "lat_v_parts": lat_v_parts,
         "lat_a_parts": lat_a_parts,
         "sr": state.sr,
-        "voice_block": voice_block,
+        "voice_anchors": voice_anchors,
         "cg_ref": state.cg_ref,
         "last_tail": state.last_tail,
         "ho_v": state.ho_v,
@@ -73,12 +73,23 @@ def h3_restore_sampler_cache_state(payload, bank):
         cg_last_raw=payload["cg_last_raw"],
         cp_trim=payload["cp_trim"],
     )
+    voice_anchors = payload.get("voice_anchors")
+    if voice_anchors is None:
+        # KursatAs 2026-08-28: Old cache-v2 prefixes stored a single Subject 1
+        # block. Keep those prefixes readable even though new base fingerprints
+        # normally prevent them from being selected for a multi-voice run.
+        legacy_block = payload.get("voice_block")
+        voice_anchors = ([] if legacy_block is None else [{
+            "block": legacy_block,
+            "subject_index": 1,
+            "source_key": "voice_ref",
+        }])
     return (
         list(payload["frames_parts"]),
         list(payload["audio_parts"]),
         list(payload["lat_v_parts"]),
         list(payload["lat_a_parts"]),
-        payload["voice_block"],
+        list(voice_anchors),
         state,
     )
 
