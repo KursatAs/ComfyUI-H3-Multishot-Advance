@@ -71,6 +71,7 @@ Core nodes:
 | `MultishotAdvanceMultiModelLoader` / Multishot Advance Multi Model Loader | Loads the H3 diffusion model, CLIP/text encoder, video VAE and audio VAE from one node. `clip_type` defaults to `minimax`. |
 | `MultishotAdvanceControls` / Multishot Advance Controls | Central render controls: aspect ratio, megapixels on H3's fixed 32-pixel grid, frames per shot, seed, steps, sampler, scheduler and shot count. |
 | `MultishotAdvancePromptBuilder` / Multishot Advance Prompt Builder | Builds a reusable multi-shot script that can connect directly to the Sampler or pass through the optional Project node. |
+| `MultishotAdvanceAIScenarioDirector` / Multishot Advance AI Scenario Director | Converts a user scenario, with optional reference analysis, into structured English fields for Prompt Builder. |
 | `MultishotAdvanceSampler` / Multishot Advance Sampler | Main multi-shot sampler with continuity options, prompt splitting and shot cache support. |
 | `MultishotAdvanceVideoSavePlayer` / Multishot Advance Video Save/Player | Saves and previews H3 video output with codec/audio controls and embedded workflow metadata. |
 | `MultishotAdvanceProject` / Multishot Advance Project | Optional project/session node that lets users save a named multi-shot project, close ComfyUI, reopen it later, edit shots, and resume rendering from the first changed shot. |
@@ -524,6 +525,12 @@ The sampler's default `continuity=context_pin` mode needs
 [ComfyUI-H3-Motion-Context](https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context).
 That pack provides the `MiniMaxH3MotionContext` node used to pin the previous
 shot's raw latent tail into the next shot.
+
+Motion Context `0.3.1` and `0.4.x` are both supported for
+`continuity=context_pin`. The sampler detects their capabilities rather than
+their version: the legacy release preflights its layout/payload hooks, while
+`0.4.x` verifies the native ComfyUI keyframe-audio layout before clip 1. A
+failed check stops the run before any shot is sampled.
 
 If Motion Context is not installed, switch `continuity` to a mode that does not
 need it, such as `first_frame`, `cut`, `flf_chain`, or `latent_handoff`.

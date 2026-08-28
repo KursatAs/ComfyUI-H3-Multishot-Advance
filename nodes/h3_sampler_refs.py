@@ -50,14 +50,21 @@ def _h3_fail(message, exc_type: type[Exception] = RuntimeError,
     return exc_type(msg)
 
 
+def _h3_runtime_reference_clips(continuity, explicit_clips, bank):
+    """Combine operator clips with only the continuity modes that use bank rows."""
+    clips = list(explicit_clips)
+    if continuity in ("first_frame", "flf_chain"):
+        return clips
+    return clips + list(bank.frames())
+
+
 def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
                        anchor_frames, start_image, ref_image_items,
-                       ref_image_blocks, voice_block, reference_video,
+                       ref_image_blocks, voice_anchors, reference_video,
                        reference_video_audio, continuity, bank,
                        speech_active=True, reference_image_role="off",
                        reference_video_role="video_structure_reference",
-                       reference_video_audio_role="voice_timbre_reference",
-                       voice_source_key="voice_ref"):
+                       reference_video_audio_role="voice_timbre_reference"):
     ref_items, ref_blocks = [], []
     registry = ReferenceRegistry()
     operator_picture_role = (
@@ -89,16 +96,19 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
             operator_picture_role,
             f"reference_image:{ref_index}",
         )
-    # KursatAs 2026-08-19: voice identity remains stored in voice_block,
-    # but it only enters conditioning for shots that explicitly speak.
-    if voice_block is not None and speech_active:
-        ref_items.append({"type": "audio"})
-        ref_blocks.append(voice_block)
-        registry.register(
-            ReferenceKind.AUDIO,
-            ReferenceRole.VOICE_TIMBRE_REFERENCE,
-            str(voice_source_key or "voice_ref"),
-        )
+    # KursatAs 2026-08-28: Audio numbering follows connected-input order, while
+    # the registry keeps each timbre bound to its semantic Subject. Silent
+    # shots still withhold every voice row through the existing speech guard.
+    if speech_active:
+        for anchor in tuple(voice_anchors or ()):
+            ref_items.append({"type": "audio"})
+            ref_blocks.append(anchor["block"])
+            registry.register(
+                ReferenceKind.AUDIO,
+                ReferenceRole.VOICE_TIMBRE_REFERENCE,
+                str(anchor["source_key"]),
+                subject_index=int(anchor["subject_index"]),
+            )
 
     # KursatAs 2026-08-23: Seed identity once, then let the bank carry it.
     if start_image is not None and anchor_frames > 0:
@@ -120,7 +130,7 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
         )
 
     # KursatAs 2026-08-23: Use core-compatible video_audio bank slots; explicit
-    # reference video precedes the rolling bank, which first_frame bypasses.
+    # reference video precedes the rolling bank.
     extra_clips = []
     if reference_video is not None and int(reference_video.shape[0]):
         rv_audio = reference_video_audio
@@ -145,10 +155,11 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
                   % rv_n, flush=True)
         extra_clips.append((reference_video, rv_audio))
 
-    runtime_clips = (
-        extra_clips
-        + ([] if continuity == "first_frame" else bank.frames())
-    )
+    # KursatAs 2026-08-28: FLF boundary plates own both ends of every clip.
+    # Feeding the rolling bank as an unbound Ref2VA clip lets an earlier plate
+    # leak into later shots, so FLF bypasses bank rows just like first_frame.
+    runtime_clips = _h3_runtime_reference_clips(
+        continuity, extra_clips, bank)
     for clip_index, (clip_frames, clip_audio) in enumerate(runtime_clips):
         source_prefix = (
             "reference_video" if clip_index < len(extra_clips)
@@ -197,7 +208,7 @@ def h3_build_shot_refs(mmh3, video_vae, audio_vae, si, width, height,
     return ref_items, ref_blocks, registry
 
 
-def _load_interior_keyframe_patch():
+def _load_interior_keyframe_support():
     try:
         from .h3_interior_patch import (_motion_context_status,
                                         ensure_interior_keyframes)
@@ -208,7 +219,8 @@ def _load_interior_keyframe_patch():
                                            ensure_interior_keyframes)
             return _motion_context_status, ensure_interior_keyframes
         except ImportError:
-            # KursatAs 2026-08-23: Load the sibling module for loose installs.
+            # KursatAs 2026-08-28: Keep loose installs on the same capability
+            # path without assuming that ComfyUI was modified in-place.
             import importlib.util as _ilu
             import os as _os
             path = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
@@ -354,37 +366,37 @@ def h3_build_shot_keyframes(mmh3, si, continuity, keyframe_images,
         keyframes.append({"resolved_frame_index": 0, "image": kf_img})
     elif (continuity != "flf_chain" and last_tail is not None
           and continuity == "seamless_tail"):
-        # KursatAs 2026-08-23: Bracket the previous -9/-5/-1 frames at 0/4/8;
-        # only an active foreign layout patch blocks these interior anchors.
+        # KursatAs 2026-08-28: Bracket the previous -9/-5/-1 frames at 0/4/8.
+        # A foreign owner may reserve the layout for its own nodes; otherwise
+        # we verify the live ComfyUI capability before adding the anchors.
         motion_context_status, ensure_interior_keyframes = (
-            _load_interior_keyframe_patch())
+            _load_interior_keyframe_support())
         mc_status = motion_context_status()
-        mc_pack = mc_status["layout"]
+        mc_owner = mc_status["layout"]
         fallback_reason = None
-        if mc_pack:
+        if mc_owner:
             fallback_reason = (
                 "continuity=seamless_tail needs interior keyframe anchors, "
-                f"and {mc_pack} owns that patch site but only serves its own "
+                f"but {mc_owner} owns the active layout and only serves its own "
                 "nodes. Falling back to a single previous-tail first-frame "
                 "anchor for this shot.")
-        if si == 1 and mc_status["registered"] and not mc_pack:
-            # KursatAs 2026-08-17: a registered Motion-Context node is
-            # not enough to block seamless_tail; only an active layout patch
-            # owns the site.
+        if si == 1 and mc_status["registered"] and not mc_owner:
+            # KursatAs 2026-08-28: Registration alone does not reserve the
+            # layout. The live capability probe remains authoritative.
             msg = ("seamless_tail: Motion-Context node is registered but its "
-                   "layout patch is not active; using H3's "
-                   "interior-keyframe patch.")
+                   "layout is not active; using the live ComfyUI "
+                   "interior-anchor provider.")
             print("[Multishot-Advance] " + msg, flush=True)
             _h3_info(msg, topic="seamless_tail", tag="MultishotAdvanceSampler",
                      timeout_ms=7000)
         if fallback_reason is None:
             ik_ok, ik_msg = ensure_interior_keyframes(verbose=False)
         else:
-            ik_ok, ik_msg = False, "layout patch owned by another pack"
+            ik_ok, ik_msg = False, "interior-anchor layout owned elsewhere"
         if not ik_ok and fallback_reason is None:
             fallback_reason = (
                 "continuity=seamless_tail needs interior keyframe anchors "
-                f"but the layout patch failed: {ik_msg}. Falling back to a "
+                f"but the capability check failed: {ik_msg}. Falling back to a "
                 "single previous-tail first-frame anchor for this shot.")
         if fallback_reason is not None:
             print("[Multishot-Advance] WARNING: " + fallback_reason, flush=True)

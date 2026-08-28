@@ -198,8 +198,10 @@ def h3_build_sampler_cache_base(
         upscale_model_name, pin_frames, pin_noise,
         pin_renorm, reference_subjects, audio_pin_frames, model, clip,
         video_vae, audio_vae, start_image, keyframe_images, first_frame,
-         last_frame, reference_images, guide_audio, voice_ref, reference_video,
-         reference_video_audio, reference_video_audio_role="voice_timbre_reference",
+        last_frame, reference_images, guide_audio, voice_ref, voice_ref_2,
+        voice_ref_3, reference_video,
+        reference_video_audio,
+        reference_video_audio_role="voice_timbre_reference",
         project=None):
     project_mode = (
         isinstance(project, dict)
@@ -283,6 +285,8 @@ def h3_build_sampler_cache_base(
             "reference_images": _h3_cache_fingerprint(reference_images),
             "guide_audio": _h3_cache_fingerprint(guide_audio),
             "voice_ref": _h3_cache_fingerprint(voice_ref),
+            "voice_ref_2": _h3_cache_fingerprint(voice_ref_2),
+            "voice_ref_3": _h3_cache_fingerprint(voice_ref_3),
             "reference_video": _h3_cache_fingerprint(reference_video),
             "reference_video_audio": _h3_cache_fingerprint(
                 reference_video_audio),

@@ -2,7 +2,10 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { H3_FLAT_THEME } from "./h3_flat_theme.js";
 
-const NODE_TYPE = "MultishotAdvanceRef2VAPromptStudio";
+const NODE_TYPES = new Set([
+    "MultishotAdvanceAIScenarioDirector",
+    "MultishotAdvanceRef2VAPromptStudio",
+]);
 const RESULT_FIELD = "prompt_output";
 const STYLE_ID = "h3-ref2va-prompt-studio-style";
 const BACKEND_VALUES = new Set(["ollama", "lmstudio", "llamacpp"]);
@@ -120,7 +123,7 @@ const PROMPT_TEXT_FIELD_MIN_HEIGHTS = {
 const PROMPT_TEXT_FIELDS = Object.keys(PROMPT_TEXT_FIELD_MIN_HEIGHTS);
 
 function isPromptStudioNode(node) {
-    return node?.type === NODE_TYPE || node?.comfyClass === NODE_TYPE;
+    return NODE_TYPES.has(node?.type) || NODE_TYPES.has(node?.comfyClass);
 }
 
 function ensurePromptStudioStyle() {
@@ -302,7 +305,7 @@ function migrateLegacyWidgetOrder(node, info) {
             }
         }
         console.info(
-            "[Multishot-Advance] Prompt Studio migrated legacy widget order.",
+            "[Multishot-Advance] AI Scenario Director migrated legacy widget order.",
         );
     }
 
@@ -839,7 +842,10 @@ function installCopyControls(node) {
             try {
                 await copyPromptOutput(node);
             } catch (error) {
-                console.error("[Multishot-Advance] Prompt Studio copy failed", error);
+                console.error(
+                    "[Multishot-Advance] AI Scenario Director copy failed",
+                    error,
+                );
             }
         },
     );
@@ -852,7 +858,7 @@ function installCopyControls(node) {
 }
 
 app.registerExtension({
-    name: "h3.ref2vaPromptStudio",
+    name: "h3.aiScenarioDirector",
 
     setup() {
         api.addEventListener?.("executed", (event) => {

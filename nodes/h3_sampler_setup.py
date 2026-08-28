@@ -164,11 +164,13 @@ def _has_batch(x):
 
 def h3_reference_rows_expected(n, cap, reference_images, reference_video,
                                voice_ref, start_image, self_anchor_voice,
-                               full_reference_prompt=False):
-    # KursatAs 2026-08-17: checkpoint warnings must follow real ref-row
-    # sources, not only the memory_frames widget.
+                               full_reference_prompt=False,
+                               rolling_bank_enabled=True):
+    # KursatAs 2026-08-28: Checkpoint warnings follow rows that can actually
+    # reach conditioning. FLF and first-frame may keep a bank for bookkeeping,
+    # but their runtime paths never submit those rolling rows to the model.
     return (
-        (n > 1 and cap > 0)
+        (rolling_bank_enabled and n > 1 and cap > 0)
         or _has_batch(reference_images)
         or _has_batch(reference_video)
         or voice_ref is not None
@@ -176,6 +178,13 @@ def h3_reference_rows_expected(n, cap, reference_images, reference_video,
         or (self_anchor_voice and n > 1)
         or bool(full_reference_prompt)
     )
+
+
+def h3_describe_runtime_bank(continuity, bank):
+    """Describe the bank that reaches conditioning, not stored bookkeeping."""
+    if continuity in ("first_frame", "flf_chain"):
+        return "bypassed"
+    return bank.describe()
 
 
 def h3_report_checkpoint_setup(model, continuity, ref_rows_expected,
@@ -395,6 +404,12 @@ def h3_report_chain_setup(chain_gain_control, continuity, n, bank_pinned, cap,
         print("[Multishot-Advance] first_frame mode: memory-bank reference rows are "
               "bypassed; continuity comes from the fl2va previous-frame "
               "handoff.", flush=True)
+    elif continuity == "flf_chain":
+        # KursatAs 2026-08-28: Keep the operator-facing setup report aligned
+        # with the conditioning path; boundary plates, not bank rows, own FLF.
+        print("[Multishot-Advance] flf_chain mode: rolling memory-bank "
+              "references are bypassed; the N+1 boundary plates provide "
+              "clip-to-clip continuity.", flush=True)
     else:
         bank_suffix = (
             "active ref2va reference-row path."
