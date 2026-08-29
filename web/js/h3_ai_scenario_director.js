@@ -2,20 +2,17 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { H3_FLAT_THEME } from "./h3_flat_theme.js";
 
-const NODE_TYPES = new Set([
-    "MultishotAdvanceAIScenarioDirector",
-    "MultishotAdvanceRef2VAPromptStudio",
-]);
+const NODE_TYPE = "MultishotAdvanceAIScenarioDirector";
 const RESULT_FIELD = "prompt_output";
-const STYLE_ID = "h3-ref2va-prompt-studio-style";
-const BACKEND_VALUES = new Set(["ollama", "lmstudio", "llamacpp"]);
-const WIDGET_ORDER_VERSION_PROPERTY = "h3_prompt_studio_widget_order_version";
-const WIDGET_ORDER_VERSION = 2;
-const TEXT_HEIGHTS_PROPERTY = "h3_prompt_studio_text_heights";
-const DETAILS_EXPANDED_PROPERTY = "h3_prompt_studio_details_expanded";
+const STYLE_ID = "h3-ai-scenario-director-style";
+const TEXT_HEIGHTS_PROPERTY = "h3_ai_scenario_director_text_heights";
+const DETAILS_EXPANDED_PROPERTY = "h3_ai_scenario_director_details_expanded";
 const DETAILS_COLLAPSED_HEIGHT = 38;
 const DETAILS_EXPANDED_HEIGHT = 720;
 const SCENARIO_LABEL_HEIGHT = 24;
+const PROMPT_OUTPUT_HEIGHT = 280;
+const COPY_BUTTON_TOP_GAP = 24;
+const COPY_BUTTON_BOTTOM_PADDING = 32;
 const DETAILS_FIELD_NAMES = [
     "scene_briefs",
     "visual_style",
@@ -26,87 +23,6 @@ const DETAILS_FIELD_NAMES = [
     "reference_image_notes",
     "reference_video_notes",
     "reference_audio_notes",
-];
-const ORIGINAL_WIDGET_ORDER = [
-    "scenario",
-    "scene_count",
-    "scene_briefs",
-    "duration_per_scene",
-    "visual_style",
-    "camera_notes",
-    "dialogue_notes",
-    "dialogue_language",
-    "soundscape_notes",
-    "music_notes",
-    "reference_image_groups",
-    "reference_image_role",
-    "reference_video_role",
-    "reference_audio_role",
-    "reference_image_notes",
-    "reference_video_notes",
-    "reference_audio_notes",
-    "backend",
-    "server_url",
-    "chat_model",
-    "vision_model",
-    "analyze_visual_references",
-    "temperature",
-    "num_ctx",
-    "timeout_seconds",
-];
-const PREVIOUS_WIDGET_ORDER = [
-    "backend",
-    "server_url",
-    "chat_model",
-    "vision_model",
-    "analyze_visual_references",
-    "temperature",
-    "num_ctx",
-    "timeout_seconds",
-    "scene_count",
-    "duration_per_scene",
-    "dialogue_language",
-    "reference_image_groups",
-    "reference_image_role",
-    "reference_video_role",
-    "reference_audio_role",
-    "scenario",
-    "scene_briefs",
-    "visual_style",
-    "camera_notes",
-    "dialogue_notes",
-    "soundscape_notes",
-    "music_notes",
-    "reference_image_notes",
-    "reference_video_notes",
-    "reference_audio_notes",
-];
-const CURRENT_WIDGET_ORDER = [
-    "backend",
-    "server_url",
-    "chat_model",
-    "vision_model",
-    "analyze_visual_references",
-    "temperature",
-    "num_ctx",
-    "timeout_seconds",
-    "scene_count",
-    "duration_per_scene",
-    "dialogue_language",
-    "reference_image_groups",
-    "reference_image_role",
-    "reference_video_role",
-    "reference_audio_role",
-    "scene_briefs",
-    "visual_style",
-    "camera_notes",
-    "dialogue_notes",
-    "soundscape_notes",
-    "music_notes",
-    "reference_image_notes",
-    "reference_video_notes",
-    "reference_audio_notes",
-    "scenario",
 ];
 const PROMPT_TEXT_FIELD_MIN_HEIGHTS = {
     scene_briefs: 120,
@@ -122,14 +38,14 @@ const PROMPT_TEXT_FIELD_MIN_HEIGHTS = {
 };
 const PROMPT_TEXT_FIELDS = Object.keys(PROMPT_TEXT_FIELD_MIN_HEIGHTS);
 
-function isPromptStudioNode(node) {
-    return NODE_TYPES.has(node?.type) || NODE_TYPES.has(node?.comfyClass);
+function isAIScenarioDirectorNode(node) {
+    return node?.type === NODE_TYPE || node?.comfyClass === NODE_TYPE;
 }
 
-function ensurePromptStudioStyle() {
+function ensureAIScenarioDirectorStyle() {
     const css = `
-        textarea.h3-ref2va-prompt-studio-textarea,
-        .h3-ref2va-prompt-studio-output textarea {
+        textarea.h3-ai-scenario-director-textarea,
+        .h3-ai-scenario-director-output textarea {
             box-sizing: border-box;
             padding: 8px;
             border: 1px solid ${H3_FLAT_THEME.border};
@@ -140,13 +56,13 @@ function ensurePromptStudioStyle() {
             font: 12px/1.42 ui-monospace, SFMono-Regular, Consolas, monospace;
             white-space: pre-wrap;
         }
-        textarea.h3-ref2va-prompt-studio-textarea:focus,
-        .h3-ref2va-prompt-studio-output textarea:focus {
+        textarea.h3-ai-scenario-director-textarea:focus,
+        .h3-ai-scenario-director-output textarea:focus {
             border-color: ${H3_FLAT_THEME.title};
         }
-        .h3-ref2va-prompt-studio-output {
+        .h3-ai-scenario-director-output {
             width: 100%;
-            height: 280px;
+            height: ${PROMPT_OUTPUT_HEIGHT}px;
             box-sizing: border-box;
             padding: 8px;
             border: 1px solid ${H3_FLAT_THEME.border};
@@ -155,16 +71,16 @@ function ensurePromptStudioStyle() {
             background: ${H3_FLAT_THEME.surface};
             color: ${H3_FLAT_THEME.text};
         }
-        .h3-ref2va-prompt-studio-output textarea {
+        .h3-ai-scenario-director-output textarea {
             width: 100%;
             height: 100%;
             resize: none;
         }
-        .h3-ref2va-prompt-studio-output textarea::placeholder,
-        textarea.h3-ref2va-prompt-studio-textarea::placeholder {
+        .h3-ai-scenario-director-output textarea::placeholder,
+        textarea.h3-ai-scenario-director-textarea::placeholder {
             color: ${H3_FLAT_THEME.textMuted};
         }
-        .h3-ref2va-prompt-studio-details {
+        .h3-ai-scenario-director-details {
             width: 100%;
             height: ${DETAILS_COLLAPSED_HEIGHT}px;
             box-sizing: border-box;
@@ -175,7 +91,7 @@ function ensurePromptStudioStyle() {
             color: ${H3_FLAT_THEME.text};
             font: 11px/1.35 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
         }
-        .h3-ref2va-prompt-studio-details-toggle {
+        .h3-ai-scenario-director-details-toggle {
             width: 100%;
             height: 32px;
             min-height: 32px;
@@ -193,10 +109,10 @@ function ensurePromptStudioStyle() {
             font: inherit;
             font-weight: 600;
         }
-        .h3-ref2va-prompt-studio-details-toggle:hover {
+        .h3-ai-scenario-director-details-toggle:hover {
             border-color: ${H3_FLAT_THEME.accent};
         }
-        .h3-ref2va-prompt-studio-details-body {
+        .h3-ai-scenario-director-details-body {
             height: ${DETAILS_EXPANDED_HEIGHT - DETAILS_COLLAPSED_HEIGHT - 6}px;
             min-height: ${DETAILS_EXPANDED_HEIGHT - DETAILS_COLLAPSED_HEIGHT - 6}px;
             box-sizing: border-box;
@@ -209,7 +125,7 @@ function ensurePromptStudioStyle() {
             border-bottom: 1px solid ${H3_FLAT_THEME.border};
             background: ${H3_FLAT_THEME.body};
         }
-        .h3-ref2va-prompt-studio-details-row {
+        .h3-ai-scenario-director-details-row {
             width: 100%;
             box-sizing: border-box;
             display: flex;
@@ -217,14 +133,14 @@ function ensurePromptStudioStyle() {
             flex-direction: column;
             gap: 4px;
         }
-        .h3-ref2va-prompt-studio-details-row > span {
+        .h3-ai-scenario-director-details-row > span {
             color: ${H3_FLAT_THEME.textMuted};
         }
-        .h3-ref2va-prompt-studio-details-row textarea {
+        .h3-ai-scenario-director-details-row textarea {
             width: 100%;
             flex: 0 0 auto;
         }
-        .h3-ref2va-prompt-studio-scenario {
+        .h3-ai-scenario-director-scenario {
             width: 100%;
             box-sizing: border-box;
             display: flex;
@@ -233,11 +149,11 @@ function ensurePromptStudioStyle() {
             color: ${H3_FLAT_THEME.text};
             font: 11px/1.35 ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
         }
-        .h3-ref2va-prompt-studio-scenario > span {
+        .h3-ai-scenario-director-scenario > span {
             height: ${SCENARIO_LABEL_HEIGHT - 4}px;
             color: ${H3_FLAT_THEME.textMuted};
         }
-        .h3-ref2va-prompt-studio-scenario textarea {
+        .h3-ai-scenario-director-scenario textarea {
             width: 100%;
             flex: 0 0 auto;
         }
@@ -251,8 +167,8 @@ function ensurePromptStudioStyle() {
     if (style.textContent !== css) style.textContent = css;
 }
 
-function applyPromptStudioTheme(node) {
-    if (!isPromptStudioNode(node)) return;
+function applyAIScenarioDirectorTheme(node) {
+    if (!isAIScenarioDirectorNode(node)) return;
     node.color = H3_FLAT_THEME.title;
     node.bgcolor = H3_FLAT_THEME.body;
     node.boxcolor = H3_FLAT_THEME.accent;
@@ -262,59 +178,6 @@ function applyPromptStudioTheme(node) {
 
 function widgetByName(node, name) {
     return node?.widgets?.find((widget) => widget?.name === name);
-}
-
-function migrateLegacyWidgetOrder(node, info) {
-    const values = info?.widgets_values;
-    const storedVersion = Number(
-        info?.properties?.[WIDGET_ORDER_VERSION_PROPERTY] || 0,
-    );
-    const looksOriginal = Array.isArray(values)
-        && values.length >= ORIGINAL_WIDGET_ORDER.length
-        && BACKEND_VALUES.has(String(values[17] ?? ""))
-        && typeof values[21] === "boolean"
-        && typeof values[23] === "number"
-        && typeof values[24] === "number";
-    const looksPrevious = Array.isArray(values)
-        && values.length >= PREVIOUS_WIDGET_ORDER.length
-        && BACKEND_VALUES.has(String(values[0] ?? ""))
-        && typeof values[4] === "boolean"
-        && typeof values[6] === "number"
-        && typeof values[7] === "number";
-    const sourceOrder = storedVersion >= WIDGET_ORDER_VERSION
-        ? null
-        : looksOriginal
-            ? ORIGINAL_WIDGET_ORDER
-            : looksPrevious
-                ? PREVIOUS_WIDGET_ORDER
-                : null;
-
-    if (sourceOrder) {
-        const valueByName = new Map(
-            sourceOrder.map((name, index) => [name, values[index]]),
-        );
-        info.widgets_values = CURRENT_WIDGET_ORDER.map(
-            (name) => valueByName.get(name),
-        );
-        for (const widget of node?.widgets || []) {
-            if (!valueByName.has(widget?.name)) continue;
-            const value = valueByName.get(widget.name);
-            widget.value = value;
-            if (widget.inputEl && "value" in widget.inputEl) {
-                widget.inputEl.value = value ?? "";
-            }
-        }
-        console.info(
-            "[Multishot-Advance] AI Scenario Director migrated legacy widget order.",
-        );
-    }
-
-    node.properties = node.properties || {};
-    node.properties[WIDGET_ORDER_VERSION_PROPERTY] = WIDGET_ORDER_VERSION;
-    if (info) {
-        info.properties = info.properties || {};
-        info.properties[WIDGET_ORDER_VERSION_PROPERTY] = WIDGET_ORDER_VERSION;
-    }
 }
 
 function promptTextHeightState(node) {
@@ -365,32 +228,32 @@ function syncPromptTextRow(textarea, height) {
 }
 
 function applyPromptTextWidgetHeight(widget, height, minHeight) {
-    widget.__h3PromptStudioHeight = height;
+    widget.__h3AIScenarioDirectorHeight = height;
     widget.options = widget.options || {};
     widget.options.minHeight = minHeight;
     widget.options.height = height;
     widget.minHeight = minHeight;
     widget.computedHeight = height;
-    if (!widget.__h3PromptStudioComputeSizePatched) {
+    if (!widget.__h3AIScenarioDirectorComputeSizePatched) {
         const originalComputeSize = widget.computeSize;
         widget.computeSize = function (width) {
             const size = originalComputeSize?.call(this, width)
-                || [width || 0, this.__h3PromptStudioHeight || minHeight];
+                || [width || 0, this.__h3AIScenarioDirectorHeight || minHeight];
             return [
                 size?.[0] ?? width ?? 0,
-                this.__h3PromptStudioHeight || minHeight,
+                this.__h3AIScenarioDirectorHeight || minHeight,
             ];
         };
-        widget.__h3PromptStudioComputeSizePatched = true;
+        widget.__h3AIScenarioDirectorComputeSizePatched = true;
     }
 }
 
 function stylePromptTextarea(node, widget, textarea, fieldName, height) {
     if (!(textarea instanceof HTMLTextAreaElement)) return;
-    ensurePromptStudioStyle();
+    ensureAIScenarioDirectorStyle();
     const minHeight = PROMPT_TEXT_FIELD_MIN_HEIGHTS[fieldName] || 90;
     textarea.classList.remove("resize-none");
-    textarea.classList.add("h3-ref2va-prompt-studio-textarea");
+    textarea.classList.add("h3-ai-scenario-director-textarea");
     textarea.style.resize = "vertical";
     textarea.style.overflow = "auto";
     textarea.style.boxSizing = "border-box";
@@ -404,9 +267,9 @@ function stylePromptTextarea(node, widget, textarea, fieldName, height) {
     }
     syncPromptTextRow(textarea, height);
 
-    if (!textarea.__h3PromptStudioResizeObserver
+    if (!textarea.__h3AIScenarioDirectorResizeObserver
         && typeof ResizeObserver !== "undefined") {
-        textarea.__h3PromptStudioResizeObserver = new ResizeObserver((entries) => {
+        textarea.__h3AIScenarioDirectorResizeObserver = new ResizeObserver((entries) => {
             const entry = entries?.[0];
             const observed = promptTextHeight(
                 fieldName,
@@ -414,16 +277,16 @@ function stylePromptTextarea(node, widget, textarea, fieldName, height) {
                     || entry?.contentRect?.height
                     || textarea.offsetHeight,
             );
-            if (Math.abs(observed - Number(widget.__h3PromptStudioHeight || 0)) < 1) {
+            if (Math.abs(observed - Number(widget.__h3AIScenarioDirectorHeight || 0)) < 1) {
                 return;
             }
             promptTextHeightState(node)[fieldName] = observed;
             applyPromptTextWidgetHeight(widget, observed, minHeight);
             syncPromptTextRow(textarea, observed);
-            requestAnimationFrame(() => fitPromptStudioNode(node));
+            requestAnimationFrame(() => fitAIScenarioDirectorNode(node));
             app.graph?.setDirtyCanvas?.(true, true);
         });
-        textarea.__h3PromptStudioResizeObserver.observe(textarea);
+        textarea.__h3AIScenarioDirectorResizeObserver.observe(textarea);
     }
 }
 
@@ -460,14 +323,14 @@ function setPromptWidgetValue(node, widget, value) {
 
 function makeDetailsRow(node, fieldName, widget) {
     const row = document.createElement("label");
-    row.className = "h3-ref2va-prompt-studio-details-row";
+    row.className = "h3-ai-scenario-director-details-row";
     row.title = String(widget?.options?.tooltip || widget?.tooltip || "");
 
     const label = document.createElement("span");
     label.textContent = fieldName;
 
     const textarea = document.createElement("textarea");
-    textarea.className = "h3-ref2va-prompt-studio-textarea";
+    textarea.className = "h3-ai-scenario-director-textarea";
     textarea.value = String(widget?.value ?? "");
     textarea.style.resize = "vertical";
     textarea.style.overflow = "auto";
@@ -495,7 +358,7 @@ function makeDetailsRow(node, fieldName, widget) {
             promptTextHeightState(node)[fieldName] = height;
         });
         observer.observe(textarea);
-        textarea.__h3PromptStudioResizeObserver = observer;
+        textarea.__h3AIScenarioDirectorResizeObserver = observer;
     }
 
     row.append(label, textarea);
@@ -503,7 +366,7 @@ function makeDetailsRow(node, fieldName, widget) {
 }
 
 function syncDetailsControls(node) {
-    const bindings = node?._h3PromptStudioDetailsUI?.bindings;
+    const bindings = node?._h3AIScenarioDirectorDetailsUI?.bindings;
     if (!bindings) return;
     for (const { textarea, widget } of bindings.values()) {
         const value = String(widget?.value ?? "");
@@ -512,7 +375,7 @@ function syncDetailsControls(node) {
 }
 
 function applyDetailsPanelState(node, resize = true) {
-    const ui = node?._h3PromptStudioDetailsUI;
+    const ui = node?._h3AIScenarioDirectorDetailsUI;
     if (!ui?.root) return;
     const expanded = Boolean(node?.properties?.[DETAILS_EXPANDED_PROPERTY]);
     const height = detailsPanelHeight(node);
@@ -520,17 +383,17 @@ function applyDetailsPanelState(node, resize = true) {
     ui.body.style.display = expanded ? "flex" : "none";
     ui.toggle.setAttribute("aria-expanded", String(expanded));
     ui.chevron.textContent = expanded ? "▼" : "▶";
-    if (node._h3PromptStudioDetailsWidget) {
-        node._h3PromptStudioDetailsWidget.computedHeight = height;
+    if (node._h3AIScenarioDirectorDetailsWidget) {
+        node._h3AIScenarioDirectorDetailsWidget.computedHeight = height;
     }
     syncDetailsControls(node);
     if (!resize) return;
-    fitPromptStudioNode(node);
-    requestAnimationFrame(() => fitPromptStudioNode(node));
+    fitAIScenarioDirectorNode(node);
+    requestAnimationFrame(() => fitAIScenarioDirectorNode(node));
 }
 
 function installDetailsPanel(node) {
-    if (!isPromptStudioNode(node) || node?._h3PromptStudioDetailsUI?.root) {
+    if (!isAIScenarioDirectorNode(node) || node?._h3AIScenarioDirectorDetailsUI?.root) {
         syncDetailsControls(node);
         applyDetailsPanelState(node, false);
         return;
@@ -539,11 +402,11 @@ function installDetailsPanel(node) {
 
     const bindings = new Map();
     const root = document.createElement("div");
-    root.className = "h3-ref2va-prompt-studio-details";
+    root.className = "h3-ai-scenario-director-details";
 
     const toggle = document.createElement("button");
     toggle.type = "button";
-    toggle.className = "h3-ref2va-prompt-studio-details-toggle";
+    toggle.className = "h3-ai-scenario-director-details-toggle";
     toggle.setAttribute("aria-label", "Toggle Scene & Reference Details");
     const title = document.createElement("span");
     title.textContent = "Scene & Reference Details";
@@ -551,7 +414,7 @@ function installDetailsPanel(node) {
     toggle.append(title, chevron);
 
     const body = document.createElement("div");
-    body.className = "h3-ref2va-prompt-studio-details-body";
+    body.className = "h3-ai-scenario-director-details-body";
     for (const fieldName of DETAILS_FIELD_NAMES) {
         const widget = widgetByName(node, fieldName);
         if (!widget) continue;
@@ -574,7 +437,7 @@ function installDetailsPanel(node) {
     });
 
     const detailsWidget = node.addDOMWidget(
-        "h3_prompt_studio_details",
+        "h3_ai_scenario_director_details",
         "scene and reference details",
         root,
         {
@@ -595,13 +458,13 @@ function installDetailsPanel(node) {
             widget.options.hidden = true;
             widget.options.advanced = false;
         }
-        node._h3PromptStudioDetailsUI = { root, toggle, chevron, body, bindings };
+        node._h3AIScenarioDirectorDetailsUI = { root, toggle, chevron, body, bindings };
         detailsWidget.serialize = false;
         detailsWidget.computedHeight = detailsPanelHeight(node);
         detailsWidget.computeSize = function (width) {
             return [width, detailsPanelHeight(node)];
         };
-        node._h3PromptStudioDetailsWidget = detailsWidget;
+        node._h3AIScenarioDirectorDetailsWidget = detailsWidget;
     }
     syncDetailsControls(node);
     applyDetailsPanelState(node, false);
@@ -615,15 +478,15 @@ function scenarioEditorHeight(node) {
 }
 
 function syncScenarioEditor(node) {
-    const ui = node?._h3PromptStudioScenarioUI;
+    const ui = node?._h3AIScenarioDirectorScenarioUI;
     if (!ui?.textarea) return;
     const value = String(ui.widget?.value ?? "");
     if (ui.textarea.value !== value) ui.textarea.value = value;
 }
 
 function applyScenarioEditorSize(node, resize = false) {
-    const ui = node?._h3PromptStudioScenarioUI;
-    const domWidget = node?._h3PromptStudioScenarioWidget;
+    const ui = node?._h3AIScenarioDirectorScenarioUI;
+    const domWidget = node?._h3AIScenarioDirectorScenarioWidget;
     if (!ui?.root || !domWidget) return;
     const textHeight = promptTextHeight(
         "scenario",
@@ -635,12 +498,12 @@ function applyScenarioEditorSize(node, resize = false) {
     domWidget.computedHeight = height;
     syncScenarioEditor(node);
     if (!resize) return;
-    fitPromptStudioNode(node);
-    requestAnimationFrame(() => fitPromptStudioNode(node));
+    fitAIScenarioDirectorNode(node);
+    requestAnimationFrame(() => fitAIScenarioDirectorNode(node));
 }
 
 function installScenarioEditor(node) {
-    if (!isPromptStudioNode(node) || node?._h3PromptStudioScenarioUI?.root) {
+    if (!isAIScenarioDirectorNode(node) || node?._h3AIScenarioDirectorScenarioUI?.root) {
         syncScenarioEditor(node);
         applyScenarioEditorSize(node, false);
         return;
@@ -650,11 +513,11 @@ function installScenarioEditor(node) {
     if (!widget) return;
 
     const root = document.createElement("label");
-    root.className = "h3-ref2va-prompt-studio-scenario";
+    root.className = "h3-ai-scenario-director-scenario";
     const label = document.createElement("span");
     label.textContent = "scenario";
     const textarea = document.createElement("textarea");
-    textarea.className = "h3-ref2va-prompt-studio-textarea";
+    textarea.className = "h3-ai-scenario-director-textarea";
     textarea.value = String(widget.value ?? "");
     textarea.placeholder = "Describe the requested scenario here...";
     textarea.style.resize = "vertical";
@@ -671,7 +534,7 @@ function installScenarioEditor(node) {
     });
 
     const scenarioWidget = node.addDOMWidget(
-        "h3_prompt_studio_scenario",
+        "h3_ai_scenario_director_scenario",
         "scenario",
         root,
         {
@@ -694,8 +557,8 @@ function installScenarioEditor(node) {
     scenarioWidget.computeSize = function (width) {
         return [width, scenarioEditorHeight(node)];
     };
-    node._h3PromptStudioScenarioUI = { root, textarea, widget };
-    node._h3PromptStudioScenarioWidget = scenarioWidget;
+    node._h3AIScenarioDirectorScenarioUI = { root, textarea, widget };
+    node._h3AIScenarioDirectorScenarioWidget = scenarioWidget;
 
     if (typeof ResizeObserver !== "undefined") {
         const observer = new ResizeObserver((entries) => {
@@ -712,28 +575,31 @@ function installScenarioEditor(node) {
             applyScenarioEditorSize(node, true);
         });
         observer.observe(textarea);
-        textarea.__h3PromptStudioResizeObserver = observer;
+        textarea.__h3AIScenarioDirectorResizeObserver = observer;
     }
     applyScenarioEditorSize(node, false);
 }
 
-function fitPromptStudioNode(node) {
-    if (!isPromptStudioNode(node)) return;
-    ensurePromptStudioStyle();
-    applyPromptStudioTheme(node);
+function fitAIScenarioDirectorNode(node) {
+    if (!isAIScenarioDirectorNode(node)) return;
+    ensureAIScenarioDirectorStyle();
+    applyAIScenarioDirectorTheme(node);
     applyPromptTextLayout(node);
     applyDetailsPanelState(node, false);
     applyScenarioEditorSize(node, false);
     const computed = node.computeSize?.();
     const width = Math.max(Number(node.size?.[0] || 0), Number(computed?.[0] || 0), 560);
-    const height = Math.max(Number(computed?.[1] || 0), 760);
+    const height = Math.max(
+        Number(computed?.[1] || 0) + COPY_BUTTON_BOTTOM_PADDING,
+        760 + COPY_BUTTON_BOTTOM_PADDING,
+    );
     node.setSize?.([width, height]);
     node.setDirtyCanvas?.(true, true);
 }
 
-function schedulePromptStudioLayout(node) {
+function scheduleAIScenarioDirectorLayout(node) {
     for (const delay of [0, 100, 500]) {
-        setTimeout(() => fitPromptStudioNode(node), delay);
+        setTimeout(() => fitAIScenarioDirectorNode(node), delay);
     }
 }
 
@@ -754,7 +620,7 @@ function extractState(message) {
     ];
     for (const candidate of candidates) {
         if (!candidate || typeof candidate !== "object") continue;
-        const state = unwrapUiValue(candidate.h3_ref2va_prompt_studio_state);
+        const state = unwrapUiValue(candidate.h3_ai_scenario_director_state);
         if (state && typeof state === "object" && !Array.isArray(state)) {
             return state;
         }
@@ -763,36 +629,36 @@ function extractState(message) {
 }
 
 function applyState(node, state) {
-    if (!isPromptStudioNode(node) || !state) return;
+    if (!isAIScenarioDirectorNode(node) || !state) return;
     installPromptOutputPanel(node);
     const value = String(state[RESULT_FIELD] ?? "");
-    node.__h3PromptStudioOutput = value;
-    if (node.__h3PromptStudioOutputTextarea) {
-        node.__h3PromptStudioOutputTextarea.value = value;
+    node.__h3AIScenarioDirectorOutput = value;
+    if (node.__h3AIScenarioDirectorOutputTextarea) {
+        node.__h3AIScenarioDirectorOutputTextarea.value = value;
     }
-    if (node.__h3PromptStudioFallbackWidget) {
-        node.__h3PromptStudioFallbackWidget.value = value;
+    if (node.__h3AIScenarioDirectorFallbackWidget) {
+        node.__h3AIScenarioDirectorFallbackWidget.value = value;
     }
     node.setDirtyCanvas?.(true, true);
     app.graph?.setDirtyCanvas?.(true, true);
 }
 
 async function copyPromptOutput(node) {
-    const value = String(node.__h3PromptStudioOutput ?? "");
+    const value = String(node.__h3AIScenarioDirectorOutput ?? "");
     if (!value) return;
     await navigator.clipboard.writeText(value);
 }
 
 function installPromptOutputPanel(node) {
-    if (!isPromptStudioNode(node) || node.__h3PromptStudioOutputPanel) return;
-    ensurePromptStudioStyle();
-    applyPromptStudioTheme(node);
-    node.__h3PromptStudioOutputPanel = true;
-    node.__h3PromptStudioOutput = "";
+    if (!isAIScenarioDirectorNode(node) || node.__h3AIScenarioDirectorOutputPanel) return;
+    ensureAIScenarioDirectorStyle();
+    applyAIScenarioDirectorTheme(node);
+    node.__h3AIScenarioDirectorOutputPanel = true;
+    node.__h3AIScenarioDirectorOutput = "";
 
     if (typeof node.addDOMWidget === "function") {
         const root = document.createElement("div");
-        root.className = "h3-ref2va-prompt-studio-output";
+        root.className = "h3-ai-scenario-director-output";
         const textarea = document.createElement("textarea");
         textarea.readOnly = true;
         textarea.placeholder = "Generated Prompt Builder block will appear here.";
@@ -800,20 +666,23 @@ function installPromptOutputPanel(node) {
         textarea.addEventListener("wheel", (event) => event.stopPropagation());
         root.append(textarea);
         const widget = node.addDOMWidget(
-            "h3_prompt_studio_output",
+            "h3_ai_scenario_director_output",
             "prompt output",
             root,
             {
                 serialize: false,
                 hideOnZoom: false,
-                getHeight: () => 280,
-                getMinHeight: () => 280,
-                getMaxHeight: () => 280,
+                getHeight: () => PROMPT_OUTPUT_HEIGHT + COPY_BUTTON_TOP_GAP,
+                getMinHeight: () => PROMPT_OUTPUT_HEIGHT + COPY_BUTTON_TOP_GAP,
+                getMaxHeight: () => PROMPT_OUTPUT_HEIGHT + COPY_BUTTON_TOP_GAP,
             },
         );
         if (widget) {
-            widget.computedHeight = 280;
-            node.__h3PromptStudioOutputTextarea = textarea;
+            widget.computedHeight = PROMPT_OUTPUT_HEIGHT + COPY_BUTTON_TOP_GAP;
+            widget.computeSize = function (width) {
+                return [width, PROMPT_OUTPUT_HEIGHT + COPY_BUTTON_TOP_GAP];
+            };
+            node.__h3AIScenarioDirectorOutputTextarea = textarea;
             return;
         }
     }
@@ -821,16 +690,15 @@ function installPromptOutputPanel(node) {
     const fallback = node.addWidget(
         "text", RESULT_FIELD, "", () => {}, { multiline: true });
     fallback.serialize = false;
-    node.__h3PromptStudioFallbackWidget = fallback;
+    node.__h3AIScenarioDirectorFallbackWidget = fallback;
 }
 
 function installCopyControls(node) {
-    if (!isPromptStudioNode(node) || node.__h3PromptStudioCopyControls) return;
-    ensurePromptStudioStyle();
-    applyPromptStudioTheme(node);
-    node.__h3PromptStudioCopyControls = true;
+    if (!isAIScenarioDirectorNode(node) || node.__h3AIScenarioDirectorCopyControls) return;
+    ensureAIScenarioDirectorStyle();
+    applyAIScenarioDirectorTheme(node);
+    node.__h3AIScenarioDirectorCopyControls = true;
     node.properties = node.properties || {};
-    node.properties[WIDGET_ORDER_VERSION_PROPERTY] = WIDGET_ORDER_VERSION;
     installDetailsPanel(node);
     installScenarioEditor(node);
     installPromptOutputPanel(node);
@@ -852,9 +720,9 @@ function installCopyControls(node) {
     copyButton.serialize = false;
     node.setSize?.([
         Math.max(Number(node.size?.[0] || 0), 560),
-        Math.max(Number(node.size?.[1] || 0), 760),
+        Math.max(Number(node.size?.[1] || 0), 760 + COPY_BUTTON_BOTTOM_PADDING),
     ]);
-    schedulePromptStudioLayout(node);
+    scheduleAIScenarioDirectorLayout(node);
 }
 
 app.registerExtension({
@@ -864,14 +732,14 @@ app.registerExtension({
         api.addEventListener?.("executed", (event) => {
             const detail = event?.detail;
             const node = app.graph?.getNodeById?.(detail?.node);
-            if (!isPromptStudioNode(node)) return;
+            if (!isAIScenarioDirectorNode(node)) return;
             const state = extractState(detail);
             if (state) applyState(node, state);
         });
     },
 
     nodeCreated(node) {
-        if (isPromptStudioNode(node)) installCopyControls(node);
+        if (isAIScenarioDirectorNode(node)) installCopyControls(node);
     },
 
     beforeRegisterNodeDef(nodeType, nodeData) {
@@ -880,15 +748,14 @@ app.registerExtension({
         nodeType.prototype.onNodeCreated = function () {
             const result = originalCreated?.apply(this, arguments);
             installCopyControls(this);
-            schedulePromptStudioLayout(this);
+            scheduleAIScenarioDirectorLayout(this);
             return result;
         };
 
         const originalConfigure = nodeType.prototype.onConfigure;
-        nodeType.prototype.onConfigure = function (info) {
-            migrateLegacyWidgetOrder(this, info);
+        nodeType.prototype.onConfigure = function () {
             const result = originalConfigure?.apply(this, arguments);
-            schedulePromptStudioLayout(this);
+            scheduleAIScenarioDirectorLayout(this);
             return result;
         };
     },

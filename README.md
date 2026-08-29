@@ -71,7 +71,7 @@ Core nodes:
 | `MultishotAdvanceMultiModelLoader` / Multishot Advance Multi Model Loader | Loads the H3 diffusion model, CLIP/text encoder, video VAE and audio VAE from one node. `clip_type` defaults to `minimax`. |
 | `MultishotAdvanceControls` / Multishot Advance Controls | Central render controls: aspect ratio, megapixels on H3's fixed 32-pixel grid, frames per shot, seed, steps, sampler, scheduler and shot count. |
 | `MultishotAdvancePromptBuilder` / Multishot Advance Prompt Builder | Builds a reusable multi-shot script that can connect directly to the Sampler or pass through the optional Project node. |
-| `MultishotAdvanceAIScenarioDirector` / Multishot Advance AI Scenario Director | Converts a user scenario, with optional reference analysis, into structured English fields for Prompt Builder. |
+| `MultishotAdvanceAIScenarioDirector` / Multishot Advance AI Scenario Director | Converts a user scenario, with optional reference analysis, into structured English fields for Prompt Builder. See the [AI Scenario Director Guide](user_guide/AI%20Scenario%20Director%20Guide.md). |
 | `MultishotAdvanceSampler` / Multishot Advance Sampler | Main multi-shot sampler with continuity options, prompt splitting and shot cache support. |
 | `MultishotAdvanceVideoSavePlayer` / Multishot Advance Video Save/Player | Saves and previews H3 video output with codec/audio controls and embedded workflow metadata. |
 | `MultishotAdvanceProject` / Multishot Advance Project | Optional project/session node that lets users save a named multi-shot project, close ComfyUI, reopen it later, edit shots, and resume rendering from the first changed shot. |
@@ -508,6 +508,7 @@ Restart ComfyUI and look for:
 
 - `Multishot Advance Multi Model Loader`
 - `Multishot Advance Controls`
+- `Multishot Advance AI Scenario Director`
 - `Multishot Advance Prompt Builder`
 - `Multishot Advance Sampler`
 - `Multishot Advance Project`

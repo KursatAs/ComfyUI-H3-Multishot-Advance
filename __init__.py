@@ -82,7 +82,7 @@ _register(_core.NODE_CLASS_MAPPINGS, _core.NODE_DISPLAY_NAME_MAPPINGS)
 
 for _m in ("h3_multiloader",
            "h3_prompt_builder",
-           "h3_ref2va_prompt_studio",
+           "h3_ai_scenario_director",
            "h3_markdown_preview",
            "h3_video_save_player",
            "h3_project",

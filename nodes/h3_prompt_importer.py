@@ -215,13 +215,13 @@ _H3_PB_EXTERNAL_LOCATION_RE = _re.compile(
     r"exterior)\b",
     _re.IGNORECASE,
 )
-_H3_PB_PROMPT_STUDIO_SECTION_RE = _re.compile(
+_H3_PB_AI_SCENARIO_DIRECTOR_SECTION_RE = _re.compile(
     r"(?im)^\s*={3,}\s*(SUBJECT NAME|SUBJECT DESCRIPTION|"
     r"RETENTION FOCUS|SECONDARY SUBJECTS|GLOBAL PROMPT|STYLE PROMPT|"
     r"SOUNDSCAPE PROMPT|MUSIC PROMPT|SHOT SCRIPT|BUILDER SETTINGS|"
     r"GENERATION REPORT)\s*={3,}\s*$"
 )
-_H3_PB_PROMPT_STUDIO_SECTION_FIELDS = {
+_H3_PB_AI_SCENARIO_DIRECTOR_SECTION_FIELDS = {
     "subject name": "subject_name",
     "subject description": "subject_description",
     "retention focus": "retention_focus",
@@ -625,16 +625,16 @@ def _h3_pb_external_split_clips(text):
     return [item for item in clips if item] or [source]
 
 
-def _h3_pb_prompt_studio_sections(text):
+def _h3_pb_ai_scenario_director_sections(text):
     """Parse the labelled output emitted by AI Scenario Director."""
     source = _h3_pb_clean_block(text)
-    matches = list(_H3_PB_PROMPT_STUDIO_SECTION_RE.finditer(source))
+    matches = list(_H3_PB_AI_SCENARIO_DIRECTOR_SECTION_RE.finditer(source))
     if not matches:
         return None
     sections = {}
     for index, match in enumerate(matches):
         title = " ".join(str(match.group(1) or "").lower().split())
-        field = _H3_PB_PROMPT_STUDIO_SECTION_FIELDS.get(title)
+        field = _H3_PB_AI_SCENARIO_DIRECTOR_SECTION_FIELDS.get(title)
         if not field:
             continue
         end = matches[index + 1].start() if index + 1 < len(matches) else len(source)
@@ -643,7 +643,7 @@ def _h3_pb_prompt_studio_sections(text):
     return sections if required.issubset(sections) else None
 
 
-def _h3_pb_prompt_studio_settings(text):
+def _h3_pb_ai_scenario_director_settings(text):
     settings = {}
     for line in str(text or "").splitlines():
         if ":" not in line:
@@ -655,11 +655,11 @@ def _h3_pb_prompt_studio_settings(text):
     return settings
 
 
-def _h3_pb_prompt_studio_import(text):
-    sections = _h3_pb_prompt_studio_sections(text)
+def _h3_pb_ai_scenario_director_import(text):
+    sections = _h3_pb_ai_scenario_director_sections(text)
     if sections is None:
         return None
-    settings = _h3_pb_prompt_studio_settings(
+    settings = _h3_pb_ai_scenario_director_settings(
         sections.get("builder_settings", ""))
     shot_script = sections.get("shot_script", "")
     clips = _h3_pb_external_split_clips(shot_script)
@@ -892,9 +892,9 @@ def _h3_pb_external_common_value(records, key, fallback=""):
 def _h3_pb_import_external_prompt(text):
     raw_source = str(text or "")
     source = _h3_pb_clean_block(raw_source)
-    prompt_studio_state = _h3_pb_prompt_studio_import(source)
-    if prompt_studio_state is not None:
-        return prompt_studio_state
+    ai_scenario_director_state = _h3_pb_ai_scenario_director_import(source)
+    if ai_scenario_director_state is not None:
+        return ai_scenario_director_state
     source_clips = _h3_pb_external_split_clips(source)
     parsed_records = [
         _h3_pb_external_parsed_clip(clip)

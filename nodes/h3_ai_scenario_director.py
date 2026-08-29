@@ -168,20 +168,28 @@ monolithic H3 prompt. The JSON values must be the separate Prompt Builder fields
 All generation prose is English except dialogue and literal on-screen text.
 """.strip()
 
+_JSON_RECOVERY_SYSTEM_PROMPT = r"""
+You are a strict JSON recovery formatter. Convert the supplied malformed model
+response into exactly one valid JSON object that follows the supplied schema.
+Preserve the original subject identities, reference bindings, scene meaning,
+dialogue language, and requested scene count. Use the original authoring request
+only to restore required fields that are missing or syntactically damaged.
+Return JSON only: no markdown fences, commentary, or reasoning text.
+""".strip()
+
 
 class H3AIScenarioDirectorError(RuntimeError):
     """Readable failure raised by the local AI authoring pipeline."""
 
 
-# KursatAs 2026-08-28: Preserve the former exception import for integrations
-# written before the node received its product-level Scenario Director name.
-H3PromptStudioError = H3AIScenarioDirectorError
+class H3MalformedJSONError(H3AIScenarioDirectorError):
+    """A prompt-model response that cannot be decoded as the required JSON."""
 
 
 def _clean_url(value):
     url = str(value or "").strip().rstrip("/")
     if not url.startswith(("http://", "https://")):
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "server_url must begin with http:// or https://")
     return url
 
@@ -204,21 +212,21 @@ def _request_json(url, payload=None, timeout=600):
             detail = exc.read().decode("utf-8", "replace")
         except Exception:
             detail = str(exc)
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "HTTP %s from %s: %s" % (exc.code, url, detail[:1200])) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "Cannot reach local LLM server at %s: %s" % (url, exc)) from exc
     try:
         return json.loads(raw) if raw.strip() else {}
     except json.JSONDecodeError as exc:
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "Local LLM server returned invalid JSON from %s" % url) from exc
 
 
-def _load_prompt_studio_defaults():
+def _load_ai_scenario_director_defaults():
     """Read the previous authoring preferences when they are available."""
-    path = pathlib.Path.home() / ".h3_prompt_studio_config.json"
+    path = pathlib.Path.home() / ".h3_ai_scenario_director_config.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
@@ -334,11 +342,11 @@ def _resolve_models(backend, server_url, chat_model, vision_model,
     chat_value = str(chat_model or "").strip()
     vision_value = str(vision_model or "").strip()
     if not chat_value:
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "chat_model is empty. Enter an installed completion model name "
             "or type 'auto' explicitly.")
     if need_vision and not vision_value:
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "vision_model is empty while visual reference analysis is "
             "enabled. Enter an installed vision model name, type 'auto' "
             "explicitly, or disable visual analysis.")
@@ -350,15 +358,15 @@ def _resolve_models(backend, server_url, chat_model, vision_model,
     try:
         records = _list_models(
             backend, server_url, timeout=max(5, min(30, int(timeout))))
-    except H3PromptStudioError:
+    except H3AIScenarioDirectorError:
         if chat_auto:
-            raise H3PromptStudioError(
+            raise H3AIScenarioDirectorError(
                 "chat_model is auto, but installed models could not be read "
                 "from %s. Start the selected backend or enter chat_model "
                 "explicitly." % server_url)
         records = []
 
-    defaults = _load_prompt_studio_defaults()
+    defaults = _load_ai_scenario_director_defaults()
     same_backend = str(defaults.get("llm_backend") or "").strip().lower() in {
         "", backend,
     }
@@ -369,7 +377,7 @@ def _resolve_models(backend, server_url, chat_model, vision_model,
     if chat_auto:
         resolved_chat = _preferred_available_model(records, default_chat)
     if not resolved_chat:
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "No completion-capable local model was found. Install one in %s "
             "or enter chat_model explicitly." % backend)
 
@@ -389,11 +397,37 @@ def _resolve_models(backend, server_url, chat_model, vision_model,
     return resolved_chat, resolved_vision, [_model_name(item) for item in records]
 
 
+def _resolve_thinking_mode(backend, server_url, model, requested, timeout=30):
+    """Enable native thinking only when the selected backend confirms support."""
+    if not bool(requested):
+        return False, "disabled by user"
+    if backend != "ollama":
+        return False, (
+            "requested, but %s does not expose Ollama's native thinking "
+            "capability; safe fallback to non-thinking generation" % backend)
+    try:
+        record = _request_json(
+            server_url + "/api/show",
+            {"model": str(model or "").strip()},
+            timeout=max(5, min(30, int(timeout))),
+        )
+    except H3AIScenarioDirectorError as exc:
+        return False, (
+            "requested, but model capability discovery failed; safe fallback "
+            "to non-thinking generation (%s)" % exc)
+    if "thinking" in _model_capabilities(record):
+        return True, "enabled (advertised by the selected Ollama model)"
+    return False, (
+        "requested, but not advertised by the selected model; safe fallback "
+        "to non-thinking generation")
+
+
 def _chat_completion(backend, server_url, model, system_prompt, user_prompt,
-                     temperature, num_ctx, timeout, scene_count=1):
+                     temperature, num_ctx, timeout, scene_count=1,
+                     thinking=False):
     model = str(model or "").strip()
     if not model:
-        raise H3PromptStudioError("chat_model is required")
+        raise H3AIScenarioDirectorError("chat_model is required")
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
@@ -408,6 +442,7 @@ def _chat_completion(backend, server_url, model, system_prompt, user_prompt,
                 "model": model,
                 "messages": messages,
                 "format": _output_schema_for_scene_count(scene_count),
+                "think": bool(thinking),
                 "options": options,
                 "stream": False,
             },
@@ -425,7 +460,7 @@ def _chat_completion(backend, server_url, model, system_prompt, user_prompt,
     try:
         response = _request_json(
             server_url + "/v1/chat/completions", payload, timeout)
-    except H3PromptStudioError as exc:
+    except H3AIScenarioDirectorError as exc:
         # Older OpenAI-compatible servers may reject response_format even
         # though the same model can follow the JSON-only system instruction.
         if not re.search(r"HTTP (?:400|404|422)\b", str(exc)):
@@ -442,7 +477,7 @@ def _vision_completion(backend, server_url, model, png_b64, instruction,
                        timeout):
     model = str(model or "").strip()
     if not model:
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "A vision_model (or a multimodal chat_model) is required when "
             "analyze_visual_references is enabled")
     if backend == "ollama":
@@ -505,7 +540,7 @@ def _offload_model(backend, server_url, model, timeout=30):
     if backend == "llamacpp":
         _request_json(server_url + "/models/unload", {"model": model}, timeout)
         return "unloaded via llama.cpp /models/unload"
-    raise H3PromptStudioError("Unsupported LLM backend: %s" % backend)
+    raise H3AIScenarioDirectorError("Unsupported LLM backend: %s" % backend)
 
 
 def _offload_models(backend, server_url, models):
@@ -530,15 +565,15 @@ def _tensor_to_pil(frame, max_side=1024):
     try:
         image_module = importlib.import_module("PIL.Image")
     except Exception as exc:  # pragma: no cover - ComfyUI always supplies PIL
-        raise H3PromptStudioError("PIL is required for reference analysis") from exc
+        raise H3AIScenarioDirectorError("PIL is required for reference analysis") from exc
     try:
         array = frame.detach().cpu().float().clamp(0, 1).numpy()
         array = (array * 255.0 + 0.5).astype("uint8")
     except Exception as exc:
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "Reference image must be a ComfyUI IMAGE tensor") from exc
     if array.ndim != 3 or array.shape[-1] not in (1, 3, 4):
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "Reference image frame must have shape [H,W,C]")
     if array.shape[-1] == 1:
         image = image_module.fromarray(array[..., 0], mode="L").convert("RGB")
@@ -572,11 +607,11 @@ def _video_contact_sheet(video):
         frames = video["images"]
         rate = float(video.get("frame_rate") or 0.0)
     else:
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "reference_video must be a ComfyUI VIDEO or IMAGE-frame batch")
     count = int(frames.shape[0])
     if count < 1:
-        raise H3PromptStudioError("reference_video contains no frames")
+        raise H3AIScenarioDirectorError("reference_video contains no frames")
     indices = sorted({0, count // 2, count - 1})
     images = [_tensor_to_pil(frames[index], max_side=720) for index in indices]
     image_module = importlib.import_module("PIL.Image")
@@ -596,11 +631,11 @@ def _video_contact_sheet(video):
 
 def _audio_metadata(audio):
     if not isinstance(audio, dict):
-        raise H3PromptStudioError("reference_audio must be a ComfyUI AUDIO")
+        raise H3AIScenarioDirectorError("reference_audio must be a ComfyUI AUDIO")
     waveform = audio.get("waveform")
     sample_rate = int(audio.get("sample_rate") or 0)
     if waveform is None or sample_rate <= 0:
-        raise H3PromptStudioError("reference_audio is missing waveform/sample_rate")
+        raise H3AIScenarioDirectorError("reference_audio is missing waveform/sample_rate")
     shape = tuple(int(value) for value in waveform.shape)
     samples = shape[-1] if shape else 0
     channels = shape[-2] if len(shape) >= 2 else 1
@@ -643,13 +678,13 @@ def _image_subject_map(spec, image_count):
     try:
         groups = [int(item.strip()) for item in text.split(",") if item.strip()]
     except ValueError as exc:
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "reference_image_groups must contain comma-separated integers") from exc
     if not groups or any(value <= 0 for value in groups):
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "reference_image_groups must contain positive group sizes")
     if sum(groups) != image_count:
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "reference_image_groups sums to %d, but the IMAGE batch contains %d"
             % (sum(groups), image_count))
     mapping = []
@@ -734,12 +769,12 @@ def _extract_json_object(text):
     cleaned = re.sub(r"\s*```$", "", cleaned)
     start, end = cleaned.find("{"), cleaned.rfind("}")
     if start < 0 or end <= start:
-        raise H3PromptStudioError(
+        raise H3MalformedJSONError(
             "Prompt model did not return the required JSON object")
     try:
         return json.loads(cleaned[start:end + 1])
     except json.JSONDecodeError as exc:
-        raise H3PromptStudioError(
+        raise H3MalformedJSONError(
             "Prompt model returned malformed JSON: %s" % exc) from exc
 
 
@@ -747,7 +782,7 @@ def _normalise_generation(raw_text, scene_count, dialogue_language=""):
     data = _extract_json_object(raw_text)
     subjects = data.get("subjects")
     if not isinstance(subjects, list) or not subjects:
-        raise H3PromptStudioError("Prompt model returned no subjects")
+        raise H3AIScenarioDirectorError("Prompt model returned no subjects")
     ordered = []
     for fallback_index, item in enumerate(subjects, 1):
         if not isinstance(item, dict):
@@ -758,7 +793,7 @@ def _normalise_generation(raw_text, scene_count, dialogue_language=""):
         if not name:
             name = "visible subject %d" % index
         if not description:
-            raise H3PromptStudioError(
+            raise H3AIScenarioDirectorError(
                 "Prompt model left Subject %d description empty" % index)
         sources = item.get("source_labels") or []
         if isinstance(sources, str):
@@ -771,10 +806,10 @@ def _normalise_generation(raw_text, scene_count, dialogue_language=""):
         })
     ordered.sort(key=lambda item: item["index"])
     if [item["index"] for item in ordered] != list(range(1, len(ordered) + 1)):
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "Prompt model returned non-contiguous Subject indices")
     if len(ordered) > 8:
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "Prompt model returned more than Prompt Builder's eight subjects")
 
     scenes = data.get("scenes") or []
@@ -782,7 +817,7 @@ def _normalise_generation(raw_text, scene_count, dialogue_language=""):
         scenes = _split_scene_briefs(scenes)
     scenes = [str(value or "").strip() for value in scenes if str(value or "").strip()]
     if len(scenes) != int(scene_count):
-        raise H3PromptStudioError(
+        raise H3AIScenarioDirectorError(
             "Prompt model returned %d scene(s); exactly %d were requested" %
             (len(scenes), int(scene_count)))
     normalised_scenes = []
@@ -813,6 +848,62 @@ def _normalise_generation(raw_text, scene_count, dialogue_language=""):
     }
 
 
+def _build_json_recovery_prompt(user_prompt, malformed_text, scene_count):
+    schema = json.dumps(
+        _output_schema_for_scene_count(scene_count),
+        ensure_ascii=False,
+        indent=2,
+    )
+    return "\n\n".join((
+        "ORIGINAL AUTHORING REQUEST:\n" + str(user_prompt or "").strip(),
+        "MALFORMED MODEL RESPONSE:\n" + str(malformed_text or "").strip(),
+        "REQUIRED JSON SCHEMA:\n" + schema,
+    ))
+
+
+def _generate_structured_prompt(backend, server_url, model, user_prompt,
+                                temperature, num_ctx, timeout, scene_count,
+                                dialogue_language, thinking=False):
+    """Generate once, retrying only malformed thinking output without thinking."""
+    raw_text = _chat_completion(
+        backend, server_url, model, _SYSTEM_PROMPT, user_prompt,
+        temperature, num_ctx, timeout, scene_count=scene_count,
+        thinking=thinking)
+    try:
+        return (
+            _normalise_generation(raw_text, scene_count, dialogue_language),
+            False,
+        )
+    except H3MalformedJSONError as primary_error:
+        if not thinking:
+            raise
+        print(
+            "[Multishot-Advance] WARNING: AI Scenario Director received "
+            "malformed structured output with Thinking enabled; retrying once "
+            "with Thinking disabled.",
+            flush=True,
+        )
+        recovery_prompt = _build_json_recovery_prompt(
+            user_prompt, raw_text, scene_count)
+        recovered_text = _chat_completion(
+            backend, server_url, model, _JSON_RECOVERY_SYSTEM_PROMPT,
+            recovery_prompt, 0.0, num_ctx, timeout,
+            scene_count=scene_count, thinking=False)
+        try:
+            generated = _normalise_generation(
+                recovered_text, scene_count, dialogue_language)
+        except H3AIScenarioDirectorError as recovery_error:
+            raise H3AIScenarioDirectorError(
+                "%s; automatic non-thinking JSON recovery also failed: %s" %
+                (primary_error, recovery_error)) from recovery_error
+        print(
+            "[Multishot-Advance] AI Scenario Director: malformed Thinking "
+            "output recovered with one non-thinking structured pass.",
+            flush=True,
+        )
+        return generated, True
+
+
 def _compose_prompt_output(generated):
     """Render every Prompt Builder segment inside one copyable text block."""
     blocks = []
@@ -841,6 +932,13 @@ class MultishotAdvanceAIScenarioDirector:
                                "example text is only a hint and is never "
                                "submitted as a default. Type 'auto' explicitly "
                                "to request installed-model discovery.",
+                }),
+                "thinking": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Enable native Thinking only when the selected "
+                               "Ollama chat model advertises support. Unsupported "
+                               "or unverified models safely generate without it; "
+                               "malformed Thinking JSON gets one non-thinking retry.",
                 }),
                 "vision_model": ("STRING", {
                     "default": "",
@@ -944,7 +1042,7 @@ class MultishotAdvanceAIScenarioDirector:
     CATEGORY = "conditioning/minimax"
     OUTPUT_NODE = True
 
-    def generate(self, backend, server_url, chat_model, vision_model,
+    def generate(self, backend, server_url, chat_model, thinking, vision_model,
                  analyze_visual_references, temperature, num_ctx,
                  timeout_seconds, scenario, scene_count, scene_briefs,
                  duration_per_scene, visual_style, camera_notes,
@@ -959,21 +1057,21 @@ class MultishotAdvanceAIScenarioDirector:
                  reference_audio_3=None):
         backend = str(backend or "ollama").strip().lower()
         if backend not in _BACKENDS:
-            raise H3PromptStudioError("Unsupported LLM backend: %s" % backend)
+            raise H3AIScenarioDirectorError("Unsupported LLM backend: %s" % backend)
         server_url = _clean_url(server_url)
         if not str(scenario or "").strip() and not str(scene_briefs or "").strip():
-            raise H3PromptStudioError(
+            raise H3AIScenarioDirectorError(
                 "scenario or scene_briefs must describe the requested result")
         scene_count = max(1, min(30, int(scene_count)))
         supplied_briefs = _split_scene_briefs(scene_briefs)
         if supplied_briefs and len(supplied_briefs) != scene_count:
-            raise H3PromptStudioError(
+            raise H3AIScenarioDirectorError(
                 "scene_briefs contains %d --- block(s), but scene_count is %d" %
                 (len(supplied_briefs), scene_count))
 
         image_count = int(reference_images.shape[0]) if reference_images is not None else 0
         if image_count > 9:
-            raise H3PromptStudioError(
+            raise H3AIScenarioDirectorError(
                 "Ref2VA accepts at most nine Picture references; received %d" %
                 image_count)
         videos = [item for item in (
@@ -983,7 +1081,7 @@ class MultishotAdvanceAIScenarioDirector:
             reference_audio_1, reference_audio_2, reference_audio_3)
             if item is not None]
         if image_count + len(videos) + len(audios) > 12:
-            raise H3PromptStudioError(
+            raise H3AIScenarioDirectorError(
                 "Ref2VA accepts at most twelve total reference assets")
         image_subjects, normalised_groups = _image_subject_map(
             reference_image_groups, image_count)
@@ -999,6 +1097,10 @@ class MultishotAdvanceAIScenarioDirector:
         resolved_chat, resolved_vision, discovered_models = _resolve_models(
             backend, server_url, chat_model, vision_model, need_vision,
             timeout_seconds)
+        thinking_requested = bool(thinking)
+        thinking_effective, thinking_status = _resolve_thinking_mode(
+            backend, server_url, resolved_chat, thinking_requested,
+            timeout_seconds)
         if not analyze_visual_references:
             visual_analysis_status = "disabled by user"
         elif not (image_count or len(videos)):
@@ -1011,10 +1113,13 @@ class MultishotAdvanceAIScenarioDirector:
                 "bindings and user notes remain active)")
 
         print("[Multishot-Advance] AI Scenario Director models: chat=%s; "
-              "vision=%s; "
-              "visual analysis=%s." % (
+              "vision=%s; visual analysis=%s; Thinking requested=%s, "
+              "effective=%s (%s)." % (
                   resolved_chat, resolved_vision or "none",
-                  visual_analysis_status), flush=True)
+                  visual_analysis_status,
+                  "on" if thinking_requested else "off",
+                  "on" if thinking_effective else "off",
+                  thinking_status), flush=True)
         if discovered_models:
             print("[Multishot-Advance] AI Scenario Director: discovered %d local "
                   "model(s)." % len(discovered_models), flush=True)
@@ -1023,6 +1128,7 @@ class MultishotAdvanceAIScenarioDirector:
         offload_statuses = []
         primary_error = None
         generated = None
+        json_recovery_used = False
         library_lines = []
         vision_was_used = False
         print("[Multishot-Advance] AI Scenario Director: Ref2VA authoring "
@@ -1104,7 +1210,7 @@ class MultishotAdvanceAIScenarioDirector:
                             "%s" % status,
                             flush=True,
                         )
-                        raise H3PromptStudioError(
+                        raise H3AIScenarioDirectorError(
                             "Visual analysis completed, but the vision model "
                             "could not be unloaded before prompt generation: %s" %
                             exc) from exc
@@ -1146,12 +1252,10 @@ class MultishotAdvanceAIScenarioDirector:
             print("[Multishot-Advance] AI Scenario Director: generating "
                   "structured "
                   "Prompt Builder fields with %s." % resolved_chat, flush=True)
-            raw_text = _chat_completion(
-                backend, server_url, resolved_chat, _SYSTEM_PROMPT, user_prompt,
-                temperature, num_ctx, timeout_seconds,
-                scene_count=scene_count)
-            generated = _normalise_generation(
-                raw_text, scene_count, dialogue_language)
+            generated, json_recovery_used = _generate_structured_prompt(
+                backend, server_url, resolved_chat, user_prompt,
+                temperature, num_ctx, timeout_seconds, scene_count,
+                dialogue_language, thinking=thinking_effective)
         except Exception as exc:
             primary_error = exc
         finally:
@@ -1162,13 +1266,13 @@ class MultishotAdvanceAIScenarioDirector:
             suffix = ""
             if offload_statuses:
                 suffix = "\nOffload: " + " | ".join(offload_statuses)
-            if isinstance(primary_error, H3PromptStudioError):
-                raise H3PromptStudioError(str(primary_error) + suffix) from primary_error
-            raise H3PromptStudioError(
+            if isinstance(primary_error, H3AIScenarioDirectorError):
+                raise H3AIScenarioDirectorError(str(primary_error) + suffix) from primary_error
+            raise H3AIScenarioDirectorError(
                 "AI Scenario Director failed: %s%s" %
                 (primary_error, suffix)) from primary_error
         if not isinstance(generated, dict):
-            raise H3PromptStudioError(
+            raise H3AIScenarioDirectorError(
                 "AI Scenario Director completed without a generated field "
                 "payload")
 
@@ -1184,6 +1288,13 @@ class MultishotAdvanceAIScenarioDirector:
             "reference_audios: %d" % len(audios),
             "reference_video_audio_role: %s" % reference_audio_role,
             "shot_count: %d" % scene_count,
+            "thinking_requested: %s" % (
+                "on" if thinking_requested else "off"),
+            "thinking_effective: %s" % (
+                "on" if thinking_effective else "off"),
+            "thinking_status: %s" % thinking_status,
+            "json_recovery: %s" % (
+                "used" if json_recovery_used else "not needed"),
         ]
         bindings = []
         for item in generated["subjects"]:
@@ -1200,6 +1311,11 @@ class MultishotAdvanceAIScenarioDirector:
             "Models: chat=%s; vision=%s." % (
                 resolved_chat, resolved_vision or "none"),
             "Visual analysis: %s." % visual_analysis_status,
+            "Thinking: requested=%s; effective=%s; %s; JSON recovery=%s." % (
+                "on" if thinking_requested else "off",
+                "on" if thinking_effective else "off",
+                thinking_status,
+                "used" if json_recovery_used else "not needed"),
             "Bindings: " + " | ".join(bindings),
         ]
         if generated.get("generation_notes"):
@@ -1215,27 +1331,16 @@ class MultishotAdvanceAIScenarioDirector:
               "scene "
               "block(s) ready." % scene_count, flush=True)
         return {
-            "ui": {"h3_ref2va_prompt_studio_state": [state]},
+            "ui": {"h3_ai_scenario_director_state": [state]},
             "result": (prompt_output,),
         }
-
-
-class MultishotAdvanceAIScenarioDirectorLegacy(
-        MultishotAdvanceAIScenarioDirector):
-    """Workflow-only bridge for the node's former public identifier."""
-
-    DEPRECATED = True
 
 
 NODE_CLASS_MAPPINGS = {
     "MultishotAdvanceAIScenarioDirector":
         MultishotAdvanceAIScenarioDirector,
-    "MultishotAdvanceRef2VAPromptStudio":
-        MultishotAdvanceAIScenarioDirectorLegacy,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "MultishotAdvanceAIScenarioDirector":
         "Multishot Advance AI Scenario Director",
-    "MultishotAdvanceRef2VAPromptStudio":
-        "[deprecated] Multishot Advance AI Scenario Director",
 }
