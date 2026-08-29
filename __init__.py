@@ -7,7 +7,7 @@ install_console_patch()
 from .nodes import h3_multishot_sampler as _core
 
 # KursatAs 2026-08-24: keep the runtime version aligned with package metadata.
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 VERSION = __version__
 WEB_DIRECTORY = "web/js"
 NODE_CLASS_MAPPINGS = {}
