@@ -429,7 +429,7 @@
         true,
         120,
         16,
-        "taeh3_diger.safetensors",
+        "taeh3.safetensors",
         ""
       ],
       "widgets_values_named": {
@@ -438,7 +438,7 @@
         "suppress_default_preview": true,
         "preview_frames": 120,
         "preview_fps": 16,
-        "tiny_vae": "taeh3_diger.safetensors",
+        "tiny_vae": "taeh3.safetensors",
         "preview": ""
       }
     },

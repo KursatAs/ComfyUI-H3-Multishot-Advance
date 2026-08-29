@@ -7,13 +7,14 @@ This project is derived from the MIT-licensed
 work by RiftCast / jlucasmcrell. This repository contains ComfyUI custom-node
 code. Model files are not bundled. The Advance fork keeps the H3 long-form
 workflow focused: a small node surface, a unified loader, centralized
-controls, and a shot cache designed for fast iteration on multi-scene prompts.
+controls, and a target-clip cache (`shot_cache`) designed for fast iteration on
+multi-scene prompts.
 
 A key Advance feature is the Multishot Advance Project. It gives long multi-shot
 renders a reusable project/session layer: render a sequence, close ComfyUI,
-reopen the same named project later, edit a shot, and continue from the first
-changed shot while safe earlier cached state is reused. This is meant for
-iterative video work, not for storing final video outputs.
+reopen the same named project later, edit a target clip, and continue from the
+first changed target clip while safe earlier cached state is reused. This is
+meant for iterative video work, not for storing final video outputs.
 
 ## Example Workflows
 
@@ -51,16 +52,16 @@ longer sequence while keeping the workflow practical for prompt iteration:
 
 - write one script with independent target clips separated by `---`, using
   `[Shot N]` for camera shots/cuts inside each clip;
-- change a later shot without re-rendering every earlier compatible shot;
+- change a later target clip without re-rendering every earlier compatible clip;
 - save a named project, close ComfyUI, reopen it later and continue editing
-  from the first changed shot;
-- keep model loading, resolution, seed, frame count, sampler and scheduler in
-  one clean workflow lane;
-- reuse raw cached shot state instead of rebuilding unchanged clips from final
-  MP4/video output.
+  from the first changed target clip;
+- keep model loading, resolution, seed, frames per target clip, sampler,
+  scheduler and target-clip count in one clean workflow lane;
+- reuse raw cached target-clip state instead of rebuilding unchanged clips
+  from final MP4/video output.
 
 The main goal is iteration speed without changing the generation path for
-uncached shots.
+uncached target clips.
 
 ## Nodes
 
@@ -69,19 +70,19 @@ Core nodes:
 | Node | Purpose |
 | --- | --- |
 | `MultishotAdvanceMultiModelLoader` / Multishot Advance Multi Model Loader | Loads the H3 diffusion model, CLIP/text encoder, video VAE and audio VAE from one node. `clip_type` defaults to `minimax`. |
-| `MultishotAdvanceControls` / Multishot Advance Controls | Central render controls: aspect ratio, megapixels on H3's fixed 32-pixel grid, frames per shot, seed, steps, sampler, scheduler and shot count. |
-| `MultishotAdvancePromptBuilder` / Multishot Advance Prompt Builder | Builds a reusable multi-shot script that can connect directly to the Sampler or pass through the optional Project node. |
-| `MultishotAdvanceAIScenarioDirector` / Multishot Advance AI Scenario Director | Converts a user scenario, with optional reference analysis, into structured English fields for Prompt Builder. See the [AI Scenario Director Guide](user_guide/AI%20Scenario%20Director%20Guide.md). |
-| `MultishotAdvanceSampler` / Multishot Advance Sampler | Main multi-shot sampler with continuity options, prompt splitting and shot cache support. |
+| `MultishotAdvanceControls` / Multishot Advance Controls | Central render controls: aspect ratio, megapixels on H3's fixed 32-pixel grid, frames per target clip (`frames_per_shot`), seed, steps, sampler, scheduler and target-clip count (`shot_count`). |
+| `MultishotAdvancePromptBuilder` / Multishot Advance Prompt Builder | Builds a reusable target-clip script that can connect directly to the Sampler or pass through the optional Project node. |
+| `MultishotAdvanceAIScenarioDirector` / Multishot Advance AI Scenario Director | Experimental and optional local-LLM authoring node. Converts a user scenario, with optional reference analysis, into structured English fields for Prompt Builder. It is not yet feature-complete; see the [AI Scenario Director Guide](user_guide/AI%20Scenario%20Director%20Guide.md). |
+| `MultishotAdvanceSampler` / Multishot Advance Sampler | Main multi-shot sampler with continuity options, prompt splitting and target-clip cache (`shot_cache`) support. |
 | `MultishotAdvanceVideoSavePlayer` / Multishot Advance Video Save/Player | Saves and previews H3 video output with codec/audio controls and embedded workflow metadata. |
-| `MultishotAdvanceProject` / Multishot Advance Project | Optional project/session node that lets users save a named multi-shot project, close ComfyUI, reopen it later, edit shots, and resume rendering from the first changed shot. |
+| `MultishotAdvanceProject` / Multishot Advance Project | Optional project/session node that lets users save a named multi-clip project, close ComfyUI, reopen it later, edit target clips, and resume rendering from the first changed target clip. |
 
 Support nodes:
 
 | Node | Purpose |
 | --- | --- |
 | `MultishotAdvanceCartridgeLoader` / Multishot Advance Cartridge Loader (.riftcast) | Loads `.riftcast` character/project cartridges when that format is used. |
-| `MultishotAdvanceMarkdownPreview` / Multishot Advance Markdown Preview | Displays connected STRING/TEXT or markdown in the node UI and passes the same text through from `text_out`. |
+| `MultishotAdvanceMarkdownPreview` / Multishot Advance Markdown Preview | Trims leading/trailing whitespace, displays the normalized STRING/TEXT or markdown in the node UI, and passes that normalized value through `text_out`. Empty input is displayed and returned as `_No text received._`. |
 | `MultishotAdvanceProjectCachePreview` / Multishot Advance Project Cache Preview | Plays compatible cached project clips without sampling, model loading, or VAE decoding. |
 | `MultishotAdvanceSpeedBoosters` / Multishot Advance Speed Boosters (optional packs) | Applies optional H3 speed/VRAM helper patches when the matching external packs are installed. |
 
@@ -113,6 +114,12 @@ The sampler treats `---` and `[Shot N]` as different levels:
 - `[Shot 1]`, `[Shot 2]`, `[Shot 3]` describe camera shots/cuts inside one
   target clip. Every independent `---` clip restarts at `[Shot 1]`.
 
+Throughout this README, **target clip** means one independently sampled `---`
+block, while **in-clip shot** means a `[Shot N]` camera shot/cut inside that
+block. Public widget/API names such as `shot_count`, `shot_cache` and
+`apply_shot_override` are kept verbatim even though they operate on target
+clips.
+
 Plain text is accepted, but each block is normalized into an official H3
 contract before conditioning:
 
@@ -132,7 +139,8 @@ JSON is also accepted:
 ```
 
 When `shot_count` is higher than the number of prompt blocks, the sampler keeps
-the existing fallback behavior and reuses the previous prompt for missing shots.
+the existing fallback behavior and reuses the previous prompt for missing
+target clips.
 
 ### Base task modes: T2VA, I2VA, FL2VA and L2VA
 
@@ -301,8 +309,9 @@ New Prompt Builder authoring helpers are optional and default-safe:
   full-reference prompts. Their behavior is independent of `shot_template`.
 - `report` now includes lint warnings/suggestions, and the extra
   `compiled_preview` output shows the exact final prompt text as markdown.
-- `Multishot Advance Markdown Preview` displays any connected STRING/TEXT value
-  in its node UI and passes the same text through from `text_out`.
+- `Multishot Advance Markdown Preview` trims leading/trailing whitespace,
+  displays the normalized STRING/TEXT value, and passes that value through
+  `text_out`. Empty input becomes `_No text received._`.
 
 ### Cartridge wiring
 
@@ -333,16 +342,16 @@ the ComfyUI prompt/workflow metadata when `save_metadata` is on.
 
 Multishot Advance Project is an optional project/session node for long multi-shot H3
 workflows. It lets a user save a named project, close ComfyUI, reopen the same
-project later, edit one shot, and continue rendering from the first changed shot
-instead of starting the whole chain again.
+project later, edit one target clip, and continue rendering from the first
+changed target clip instead of starting the whole chain again.
 
 It is not a completed-video archive. Final MP4/video outputs stay in ComfyUI's
 normal output folders. The project stores editable render state:
 
-- the effective shot script;
-- per-shot prompt hashes;
+- the effective target-clip script;
+- per-target-clip prompt hashes;
 - sampler/cache compatibility metadata;
-- reusable per-shot cache-v2 artifacts and their verified manifest.
+- reusable per-target-clip cache-v2 artifacts and their verified manifest.
 
 Project folders are created under:
 
@@ -370,24 +379,26 @@ Keep the sampler's `shot_cache` set to `use_cache` for normal project reuse.
 ### Normal use
 
 1. Set a stable `project_name`.
-2. Put the shot script into the Project node's `script` input.
+2. Put the target-clip script into the Project node's `script` input.
 3. Use `mode=load_or_create`.
 4. Render normally.
 5. Later, even after closing and reopening ComfyUI, use the same
    `project_name` to load the saved project, edit the script, and continue from
-   the first changed shot.
+   the first changed target clip.
 
-If shot 2 changes in a three-shot project, the project marks shot 2 as dirty.
-The sampler can restore the safe prefix for shot 1, then re-render shot 2 and
-shot 3. This is intentional: later shots depend on earlier memory/context state,
-so changing shot 2 must invalidate everything after it.
+If target clip 2 changes in a three-clip project, the project marks target clip
+2 as dirty. The sampler can restore the safe prefix for target clip 1, then
+re-render target clips 2 and 3. This is intentional: later target clips depend
+on earlier memory/context state, so changing target clip 2 must invalidate
+everything after it.
 
 ### Project node options
 
-- `shot_count=0` means use the number of shots found in the script. If the
-  script already has the exact number of shots, this is the cleanest setting.
+- `shot_count=0` means use the number of target clips found in the script. If
+  the script already has the exact number of target clips, this is the cleanest
+  setting.
 - `shot_count>0` makes the Project node produce an effective script with exactly
-  that many shots, using the same repeat/truncate behavior as the sampler.
+  that many target clips, using the same repeat/truncate behavior as the sampler.
 - `mode=load_or_create` is the normal write/update mode.
 - `mode=read_only` loads and reports project state without updating
   `project.json` or project cache metadata.
@@ -396,7 +407,7 @@ so changing shot 2 must invalidate everything after it.
 - `project_picker` lists existing project folders. Leave it on
   `(manual / new project_name)` when creating a new project; select an existing
   project to load it without typing the name.
-- `apply_shot_override` replaces one effective shot prompt before cache
+- `apply_shot_override` replaces one effective target-clip prompt before cache
   invalidation is calculated. In write mode, that edited effective script becomes
   the saved project script.
 
@@ -454,31 +465,32 @@ guarantee. `ref2va` remains the recommended choice when the workflow depends on
 reference-row identity behavior, while `fl2va` may still be tested when its
 rendered result is preferable for a particular scene.
 
-## Shot cache
+## Target-clip cache (`shot_cache`)
 
 `shot_cache` defaults to `use_cache`.
 
-The cache is meant for lossless iteration. It stores raw shot state and checks a
-stable technical key before reuse. A shot can be reused only when the settings
-that affect it still match, including:
+The cache is meant for lossless iteration. It stores raw target-clip state and
+checks a stable technical key before reuse. A target clip can be reused only
+when the settings that affect it still match, including:
 
 - model/checkpoint identity;
-- seed and seed-per-shot behavior;
-- resolution and frames per shot;
+- seed and `seed_per_shot` behavior;
+- resolution and frames per target clip (`frames_per_shot`);
 - sampler, scheduler and steps;
 - reference image/audio/video fingerprints;
 - continuity, pin and bank settings;
 - prompt prefix and all previous prompts needed for chain state.
 
-Practical result: if a five-shot workflow is already rendered and only shot 5's
-prompt changes, compatible earlier shots can be loaded from cache and the run
-continues from the first changed shot. The cache does not improve or degrade
-quality by itself; it avoids recomputing matching work.
+Practical result: if a five-clip workflow is already rendered and only target
+clip 5's prompt changes, compatible earlier clips can be loaded from cache and
+the run continues from the first changed target clip. The cache does not improve
+or degrade quality by itself; it avoids recomputing matching work.
 
-Cache-v2 stores one `.safetensors` artifact per completed shot plus an atomically
-published `cache_manifest.json`. Each artifact contains that shot's timeline data
-and its end-of-shot resume checkpoint; earlier decoded frames and latents are not
-copied into every later prefix. Artifact size, SHA-256, prompt prefix, sampler
+Cache-v2 stores one `.safetensors` artifact per completed target clip plus an
+atomically published `cache_manifest.json`. Each artifact contains that target
+clip's timeline data and its end-of-clip resume checkpoint; earlier decoded
+frames and latents are not copied into every later prefix. Artifact size,
+SHA-256, prompt prefix, sampler
 identity, cache version, and state schema are checked before restore. An invalid or
 unsupported cache is treated as a recoverable cache miss, so rendering starts from
 the first required clip instead of crashing the workflow.
@@ -508,12 +520,15 @@ Restart ComfyUI and look for:
 
 - `Multishot Advance Multi Model Loader`
 - `Multishot Advance Controls`
-- `Multishot Advance AI Scenario Director`
+- `Multishot Advance AI Scenario Director` *(experimental / optional)*
 - `Multishot Advance Prompt Builder`
 - `Multishot Advance Sampler`
 - `Multishot Advance Project`
 - `Multishot Advance Project Cache Preview`
 - `Multishot Advance Video Save/Player`
+- `Multishot Advance Markdown Preview`
+- `Multishot Advance Cartridge Loader (.riftcast)`
+- `Multishot Advance Speed Boosters (optional packs)`
 
 If you use GGUF H3 checkpoints or GGUF text encoders, install
 [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF). This pack includes the
@@ -525,13 +540,14 @@ installs that need an on-disk patch.
 The sampler's default `continuity=context_pin` mode needs
 [ComfyUI-H3-Motion-Context](https://github.com/NikoDemon80/ComfyUI-H3-Motion-Context).
 That pack provides the `MiniMaxH3MotionContext` node used to pin the previous
-shot's raw latent tail into the next shot.
+target clip's raw latent tail into the next target clip.
 
-Motion Context `0.3.1` and `0.4.x` are both supported for
-`continuity=context_pin`. The sampler detects their capabilities rather than
-their version: the legacy release preflights its layout/payload hooks, while
-`0.4.x` verifies the native ComfyUI keyframe-audio layout before clip 1. A
-failed check stops the run before any shot is sampled.
+Motion Context `0.4.x` is supported with ComfyUI `0.34.0` or newer. For ComfyUI
+`0.33.4` or older, use Motion Context `0.3.1`, which is also supported for
+`continuity=context_pin`. The sampler detects capabilities rather than relying
+only on version numbers: the legacy release preflights its layout/payload hooks,
+while `0.4.x` verifies the native ComfyUI keyframe-audio layout before target
+clip 1. A failed check stops the run before any target clip is sampled.
 
 If Motion Context is not installed, switch `continuity` to a mode that does not
 need it, such as `first_frame`, `cut`, `flf_chain`, or `latent_handoff`.
@@ -549,10 +565,10 @@ replacement for the `MiniMaxH3MotionContext` node id expected by `context_pin`.
 
 ## Caution
 
-Multishot Advance Project folders and shot cache files can become large over
-time. They store raw reusable render state, not just small text metadata. Users
-should periodically clean old projects/cache folders manually when they no
-longer need them.
+Multishot Advance Project folders and target-clip cache files can become large
+over time. They store raw reusable render state, not just small text metadata.
+Users should periodically clean old projects/cache folders manually when they
+no longer need them.
 
 They are stored under:
 
@@ -579,11 +595,6 @@ This project builds on work from:
   GGUF model support.
 - MiniMax-H3 by MiniMax. Model files and their licenses are not included in this
   repository.
-
-The original upstream distribution also referenced
-[ComfyUI_JoyAI_Echo_GGUF_Nodes](https://github.com/RealRebelAI/ComfyUI_JoyAI_Echo_GGUF_Nodes)
-by RealRebelAI for LLM prompt writing. This Advance repository does not bundle
-or depend on that package.
 
 ## License
 
