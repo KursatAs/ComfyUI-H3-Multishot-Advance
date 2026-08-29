@@ -539,6 +539,17 @@ def _h3_pb_join_blocks(*blocks):
     return "\n\n".join(block for block in cleaned if block).strip()
 
 
+# KursatAs 2026-08-30: Keep Picture-list grammar correct for both singular and
+# plural full-reference summaries.
+def _h3_pb_join_english_labels(labels):
+    labels = [str(label).strip() for label in labels if str(label).strip()]
+    if len(labels) <= 1:
+        return labels[0] if labels else ""
+    if len(labels) == 2:
+        return "%s and %s" % (labels[0], labels[1])
+    return "%s, and %s" % (", ".join(labels[:-1]), labels[-1])
+
+
 def _h3_pb_parse_shots(script):
     text = str(script or "").strip()
     local_shot_script = bool(_re.match(
@@ -675,6 +686,61 @@ def _h3_pb_angle_reference_labels(text):
         return "<%s %d>" % (match.group(1).capitalize(), int(match.group(2)))
 
     return _H3_PB_PLAIN_REFERENCE_RE.sub(replace, str(text or ""))
+
+
+# KursatAs 2026-08-29: Detect semantic Picture assignments already written in
+# editable Director/Builder prose and preserve positive source ownership without
+# adding a duplicate role widget.
+_H3_PB_ANGLE_PICTURE_RE = _re.compile(
+    r"<\s*Picture\s+([1-9]\d*)\s*>", _re.IGNORECASE)
+
+
+def _h3_pb_picture_labels(text):
+    angled = _h3_pb_angle_reference_labels(text)
+    return {
+        "<Picture %d>" % int(match.group(1))
+        for match in _H3_PB_ANGLE_PICTURE_RE.finditer(angled)
+    }
+
+
+def _h3_pb_semantic_picture_policy(
+        reference_images, reference_image_groups, subject_description,
+        secondary_subjects, retention_focus, global_prompt, style_prompt,
+        soundscape_prompt, music_prompt, shot_script):
+    """Protect explicit Picture prose without adding another Builder widget."""
+    count = max(0, int(reference_images))
+    if count <= 0:
+        return False, ()
+    subject_text = _h3_pb_join_blocks(
+        subject_description, secondary_subjects)
+    all_text = _h3_pb_join_blocks(
+        subject_text, retention_focus, global_prompt, style_prompt,
+        soundscape_prompt, music_prompt, shot_script)
+    subject_labels = _h3_pb_picture_labels(subject_text)
+    all_labels = _h3_pb_picture_labels(all_text)
+    groups = _h3_pb_image_subjects(reference_image_groups, count)
+    semantic_mode = bool(all_labels) or (count > 1 and not groups)
+    if not semantic_mode:
+        return False, ()
+
+    lines = []
+    for picture_index in range(1, count + 1):
+        label = "<Picture %d>" % picture_index
+        if label in subject_labels:
+            continue
+        if label in all_labels:
+            lines.append(
+                "Reference usage: %s contributes exactly the facets described "
+                "in the editable Prompt Builder scene/style/shot fields. Every "
+                "remaining property follows the target scene or another explicit "
+                "binding; Subject assignment requires explicit subject prose." %
+                label)
+        else:
+            lines.append(
+                "Reference usage: %s remains AUTO and contributes zero identity "
+                "or appearance attributes until an explicit semantic assignment; "
+                "Subject ownership requires explicit subject prose." % label)
+    return True, tuple(lines)
 
 
 def _h3_pb_image_role_plan(reference_images, reference_image_role):
@@ -817,7 +883,8 @@ def _h3_pb_full_reference_sections(
         subject_name, subject_description, secondary_subjects, retention_focus,
         reference_images, reference_videos, reference_audios,
         reference_image_groups, reference_image_role, reference_video_role,
-        reference_video_audio_role, speech_policy):
+        reference_video_audio_role, speech_policy,
+        semantic_picture_mode=False, semantic_picture_lines=()):
     registry, pictures, videos, audios, dual_identity = (
         _h3_pb_reference_registry(
             reference_images, reference_videos, reference_audios,
@@ -834,6 +901,10 @@ def _h3_pb_full_reference_sections(
     subject_indices = [1, *sorted(secondary)]
     sources = {idx: [] for idx in subject_indices}
     for binding in pictures:
+        # KursatAs 2026-08-29: Explicit semantic prose owns the Picture facets;
+        # do not reapply the legacy all-identity/Subject-1 interpretation.
+        if semantic_picture_mode:
+            continue
         subject_index = image_groups[binding.index - 1] if image_groups else 1
         if not binding.standalone_definition or binding.index in dual_identity:
             sources.setdefault(subject_index, []).append(binding.label)
@@ -848,6 +919,7 @@ def _h3_pb_full_reference_sections(
         subject_lines.append(
             _h3_pb_subject_definition(
                 index, secondary[index], sources.get(index, [])))
+    subject_lines.extend(semantic_picture_lines)
     for binding in registry.bindings:
         if binding.standalone_definition:
             subject_lines.append(
@@ -857,9 +929,11 @@ def _h3_pb_full_reference_sections(
         "the same face, skin, hair, body proportions, wardrobe identity, "
         "lighting, and overall visual consistency."
     )
+    # KursatAs 2026-08-30: Use a stable label instead of concatenating a verb;
+    # Director or legacy full-sentence values then remain grammatical.
     retention_lines = [
         "<Subject 1> (appears in [Shot 1]): fully_preserved - <Subject 1> "
-        "retains " + focus[0].lower() + focus[1:]
+        "Continuity focus: " + focus[0].lower() + focus[1:]
     ]
     for index in sorted(secondary):
         retention_lines.append(
@@ -879,9 +953,17 @@ def _h3_pb_full_reference_sections(
         "The target video is one continuous H3 clip featuring %s." % who,
     ]
     if pictures:
-        summary_parts.append(
-            "%s supplies the declared identity, keyframe, or storyboard roles."
-            % ", ".join(binding.label for binding in pictures))
+        picture_labels = [binding.label for binding in pictures]
+        picture_subject = _h3_pb_join_english_labels(picture_labels)
+        picture_verb = "supplies" if len(picture_labels) == 1 else "supply"
+        if semantic_picture_mode:
+            summary_parts.append(
+                "%s %s only the per-Picture semantic facets declared in "
+                "subject_definitions." % (picture_subject, picture_verb))
+        else:
+            summary_parts.append(
+                "%s %s the declared identity, keyframe, or storyboard roles."
+                % (picture_subject, picture_verb))
     if videos:
         summary_parts.append(
             "%s supplies its explicitly selected video reference role."
@@ -1271,7 +1353,9 @@ class MultishotAdvancePromptBuilder:
             }),
             "reference_image_role": (_H3_PB_REFERENCE_IMAGE_ROLES, {
                 "default": "off",
-                "tooltip": "Declared role for <Picture N> items. Identity-only "
+                "tooltip": "Global H3 transport role for <Picture N> items. "
+                            "Semantic bindings control contributed facets but "
+                            "do not change tensor transport. Identity-only "
                             "pictures stay inside their <Subject N> source; "
                             "concrete first/last frame and storyboard roles get "
                             "standalone definitions. The Sampler validates the "
@@ -1357,8 +1441,11 @@ class MultishotAdvancePromptBuilder:
                            "physical proportions, wardrobe identity, lighting "
                            "continuity and overall visual consistency",
                 "tooltip": "What the retention_analysis block tells H3 to "
-                           "preserve across clips. Do not write "
-                           "'retention_analysis:' here; the builder adds it."
+                            "preserve across clips. Write a concise subject-specific "
+                            "phrase or statement placed after 'Continuity focus:'; "
+                            "place scene or location continuity in global_prompt. "
+                            "Do not write "
+                            "'retention_analysis:' here; the builder adds it."
             }),
             "secondary_subjects": ("STRING", {
                 "multiline": True,
@@ -1463,11 +1550,11 @@ class MultishotAdvancePromptBuilder:
               project_picker="(manual / new project_name)",
               reference_image_role="off", external_prompt_import_hash="",
               external_prompt_input=None, prompt_contract="auto",
-               task_mode="auto",
-               reference_video_role="video_structure_reference",
-               external_prompt_import_payload="",
-               reference_video_audio_role="voice_timbre_reference",
-               cartridge_metadata=None):
+              task_mode="auto",
+              reference_video_role="video_structure_reference",
+              external_prompt_import_payload="",
+              reference_video_audio_role="voice_timbre_reference",
+              cartridge_metadata=None):
         external_text = _h3_pb_clean_block(external_prompt_input)
         external_fingerprint = _h3_pb_external_fingerprint(external_text)
         if (external_text and external_fingerprint
@@ -1585,6 +1672,14 @@ class MultishotAdvancePromptBuilder:
         reference_images = _h3_pb_clamp_int(reference_images, 0, 16, 1)
         reference_videos = _h3_pb_clamp_int(reference_videos, 0, 4, 0)
         reference_audios = _h3_pb_clamp_int(reference_audios, 0, 4, 0)
+        # KursatAs 2026-08-29: Infer semantic mode from existing editable
+        # fields; this deliberately adds no widget or positional manifest field.
+        semantic_picture_mode, semantic_picture_lines = (
+            _h3_pb_semantic_picture_policy(
+                reference_images, reference_image_groups,
+                subject_description, secondary_subjects,
+                retention_focus, global_prompt, style_prompt,
+                soundscape_prompt, music_prompt, shot_script))
         import_editable_state = {
             "subject_name": str(subject_name or ""),
             "identity_mode": identity_mode,
@@ -1672,7 +1767,8 @@ class MultishotAdvancePromptBuilder:
                         retention_focus, reference_images, reference_videos,
                         clip_reference_audios, reference_image_groups,
                         reference_image_role, reference_video_role,
-                        reference_video_audio_role, speech_policy)
+                        reference_video_audio_role, speech_policy,
+                        semantic_picture_mode, semantic_picture_lines)
                     subject_sections_by_clip.append(sections[:3])
                     if not image_groups:
                         image_groups = sections[3]
@@ -1736,9 +1832,11 @@ class MultishotAdvancePromptBuilder:
             image_groups or [])
         compiled_preview = _h3_pb_compiled_preview(
             effective, warnings, suggestions)
+        # KursatAs 2026-08-29: Bump the serialized Builder state revision after
+        # semantic Picture policy became part of deterministic compilation.
         state = {
             "type": "MULTISHOT_ADVANCE_PROMPT_BUILDER_STATE",
-            "version": 6,
+            "version": 7,
             "project_name": project_name,
             "subject_name": str(subject_name or ""),
             "subject_description": str(subject_description or ""),
@@ -1798,6 +1896,9 @@ class MultishotAdvancePromptBuilder:
             "resolved builder contract: %s" % resolved_contract_label,
             "base task intent: %s" % task_mode,
             "reference image role: %s" % reference_image_role,
+            "picture semantic policy: %s" % (
+                "explicit Builder/Director prose"
+                if semantic_picture_mode else "legacy global/group role"),
             "reference video role: %s" % reference_video_role,
             "reference video audio role: %s" % reference_video_audio_role,
             "style preset: %s" % style_preset,

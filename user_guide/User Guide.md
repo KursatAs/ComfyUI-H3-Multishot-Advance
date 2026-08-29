@@ -8,7 +8,7 @@ the more advanced source-video edit:
 3. Edit an existing source video by replacing one selected performer with one identity supplied by a reference image.
 4. Edit an existing source video by replacing two performers with two identities supplied by reference images.
 
-Last reviewed: 2026-08-23. Comes with absolutely NO warranty.
+Last reviewed: 2026-08-29. Comes with absolutely NO warranty.
 
 Reference labels follow input order. The single-person workflow uses:
 
@@ -62,6 +62,39 @@ unexpectedly good results with workflows originally authored around reference
 conditioning. Such FL2VA results are experimental and are not part of MiniMax's
 official Ref2VA support contract, so use Ref2VA when reproducibility and documented
 reference behavior matter, and treat FL2VA as an optional test path.
+
+### Shared Multi Model Loader setup
+
+All workflows in this guide use the video project's Multishot Advance Multi Model
+Loader. Its widgets are ordered as follows:
+
+```text
+model_1_name
+model_2_name
+model_3_name
+video_vae_name
+audio_vae_name
+clip_name
+clip_type
+mmproj_name
+active_model
+activation_reserve_gb
+```
+
+The fixed output order is:
+
+```text
+model
+video_vae
+audio_vae
+clip
+```
+
+The loader follows the workflow's real output connections. Connecting `model`
+loads only the slot selected by `active_model`; the other two model slots remain
+unloaded. If `model` is disconnected, none of the three model slots is loaded.
+The `video_vae`, `audio_vae`, and `clip` resources are likewise loaded only when
+their own outputs are connected.
 
 When authoring more than one independently sampled target clip, separate the clips with `---`. Every new `---` clip restarts with `[Shot 1]`. Within one clip, `[Shot 2]`, `[Shot 3]`, and later labels represent real camera cuts inside that same clip.
 
@@ -959,6 +992,17 @@ The compiled preview must still contain the same six official sections in order.
   Performer A, while `(S2)` remains bound to Subject 2 and Performer B.
 
 ## 5. Common authoring rules
+
+### Flexible Picture assignments
+
+Write Picture assignments directly in the existing Prompt Builder text fields.
+Picture and Subject numbers are independent, and one Picture may supply
+explicitly named properties for multiple subjects, objects, animals, the scene,
+or any body part/anatomical feature. Only the declared properties transfer.
+
+With multiple Pictures and a blank `reference_image_groups`, unassigned Pictures
+remain `AUTO` rather than becoming Subject 1. Use `reference_image_groups` only
+when the legacy identity-group shorthand is intended, such as `2,1`.
 
 ### Full-reference language and description density
 

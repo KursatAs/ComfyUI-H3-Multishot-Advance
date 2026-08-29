@@ -28,11 +28,38 @@ def _h3_fail(message, exc_type=RuntimeError,
     return exc_type(msg)
 
 
+# KursatAs 2026-08-29: Resolve the executable node's connected outputs so model,
+# CLIP, and each remaining VAE are loaded only when their own output is consumed.
+def _connected_output_indices(prompt, unique_id):
+    """Return output slots referenced by the current executable prompt."""
+    node_id = str(unique_id) if unique_id is not None else ""
+    if node_id and isinstance(prompt, dict):
+        connected = set()
+        for node in prompt.values():
+            if not isinstance(node, dict):
+                continue
+            inputs = node.get("inputs", {})
+            if not isinstance(inputs, dict):
+                continue
+            for value in inputs.values():
+                if (isinstance(value, (list, tuple)) and len(value) == 2
+                        and str(value[0]) == node_id
+                        and isinstance(value[1], int)
+                        and 0 <= value[1] < 4):
+                    connected.add(value[1])
+        return connected
+
+    # Direct Python callers have no executable graph to inspect. Preserve the
+    # historical complete-stack behavior for that non-ComfyUI path.
+    return {0, 1, 2, 3}
+
+
 class MultishotAdvanceMultiModelLoader:
     """Load the full MiniMax-H3 model stack from one node."""
 
     MODEL_SLOT_1 = "model_1"
     MODEL_SLOT_2 = "model_2"
+    MODEL_SLOT_3 = "model_3"
 
     @staticmethod
     def _vae_names():
@@ -48,7 +75,8 @@ class MultishotAdvanceMultiModelLoader:
         lk = str(kind).lower()
         for name in names:
             low = str(name).lower()
-            if ("minimax" in low and "h3" in low and lk in low
+            if ("minimax" in low and "h3" in low
+                    and lk in low
                     and "vae" in low):
                 return name
         for name in names:
@@ -66,6 +94,9 @@ class MultishotAdvanceMultiModelLoader:
             return spec
         values = spec[0]
         options = dict(spec[1]) if len(spec) > 1 and isinstance(spec[1], dict) else {}
+        options.setdefault(
+            "tooltip",
+            "CLIP loader architecture. MiniMax-H3 uses the minimax type.")
         try:
             if "minimax" in values:
                 options["default"] = "minimax"
@@ -92,12 +123,13 @@ class MultishotAdvanceMultiModelLoader:
         # KursatAs 2026-08-18: One H3 stack loader keeps the canvas
         # clean while preserving the exact proven model/CLIP/VAE loaders.
         model_spec = model_inputs["required"]["model_name"]
+        # KursatAs 2026-08-29: Publish the canonical video-project
+        # model/video/audio/CLIP order. Output connections come from ComfyUI's
+        # hidden PROMPT graph, never from a user-facing connection-mask widget.
         return {"required": {
             "model_1_name": cls._model_slot_spec(model_spec, "Model slot 1"),
             "model_2_name": cls._model_slot_spec(model_spec, "Model slot 2"),
-            "clip_name": clip_inputs["required"]["clip_name"],
-            "clip_type": cls._clip_type_default(
-                clip_inputs["required"]["type"]),
+            "model_3_name": cls._model_slot_spec(model_spec, "Model slot 3"),
             "video_vae_name": (vaes, {
                 "default": cls._pick_vae(vaes, "video"),
                 "tooltip": "MiniMax-H3 video VAE. Defaults to the first "
@@ -106,67 +138,114 @@ class MultishotAdvanceMultiModelLoader:
                 "default": cls._pick_vae(vaes, "audio"),
                 "tooltip": "MiniMax-H3 audio VAE. Defaults to the first "
                            "minimax/h3/audio VAE match when available."}),
-        }, "optional": {
-            "activation_reserve_gb":
-                model_inputs["optional"]["activation_reserve_gb"],
+            "clip_name": clip_inputs["required"]["clip_name"],
+            "clip_type": cls._clip_type_default(
+                clip_inputs["required"]["type"]),
             "mmproj_name": clip_inputs["optional"]["mmproj_name"],
-            "active_model": ((cls.MODEL_SLOT_1, cls.MODEL_SLOT_2), {
+            "active_model": ((cls.MODEL_SLOT_1, cls.MODEL_SLOT_2,
+                              cls.MODEL_SLOT_3), {
                 "default": cls.MODEL_SLOT_1,
                 "tooltip": "Choose which MiniMax-H3 model slot is loaded. "
-                           "The inactive slot is not loaded at all."}),
+                           "The inactive slots are not loaded at all."}),
+            "activation_reserve_gb":
+                model_inputs["optional"]["activation_reserve_gb"],
+        }, "hidden": {
+            "prompt": "PROMPT",
+            "unique_id": "UNIQUE_ID",
         }}
 
-    RETURN_TYPES = ("MODEL", "CLIP", "VAE", "VAE")
-    RETURN_NAMES = ("model", "clip", "video_vae", "audio_vae")
+    # KursatAs 2026-08-29: Keep output order aligned with the video-project
+    # input order and the frontend's legacy-video link migration table.
+    RETURN_TYPES = ("MODEL", "VAE", "VAE", "CLIP")
+    RETURN_NAMES = ("model", "video_vae", "audio_vae", "clip")
+    OUTPUT_TOOLTIPS = (
+        "Loads the model selected by active_model only when this output is connected.",
+        "Loads video_vae_name only when this output is connected.",
+        "Loads audio_vae_name only when this output is connected.",
+        "Loads clip_name/mmproj_name only when this output is connected.",
+    )
     FUNCTION = "load"
     CATEGORY = "loaders/minimax"
-    DESCRIPTION = ("Load the complete MiniMax-H3 stack: diffusion model, "
-                   "text encoder, video VAE, and audio VAE.")
+    DESCRIPTION = ("Lazy-load one selected MiniMax-H3 model, one video VAE, "
+                   "one audio VAE, and CLIP. Each resource is "
+                   "loaded only when its corresponding output is connected.")
 
     @classmethod
     def VALIDATE_INPUTS(cls, **kwargs):
         return True
 
-    def load(self, model_1_name, model_2_name, clip_name, clip_type, video_vae_name,
-             audio_vae_name, activation_reserve_gb=-1.0,
-             mmproj_name="(auto)", active_model=MODEL_SLOT_1):
-        import nodes as core_nodes
-        if str(video_vae_name).startswith("(no VAE"):
-            raise _h3_fail("No VAE files found. Install the MiniMax-H3 video "
-                           "and audio VAE files, then restart ComfyUI.",
-                           RuntimeError, "H3 VAE missing",
-                           tag="MultishotAdvanceMultiModelLoader")
-        if str(audio_vae_name).startswith("(no VAE"):
-            raise _h3_fail("No VAE files found. Install the MiniMax-H3 video "
-                           "and audio VAE files, then restart ComfyUI.",
-                           RuntimeError, "H3 VAE missing",
-                           tag="MultishotAdvanceMultiModelLoader")
+    @classmethod
+    def IS_CHANGED(cls, prompt=None, unique_id=None, **_kwargs):
+        # KursatAs 2026-08-29: Connection changes invalidate ComfyUI's cached
+        # tuple without exposing an implementation widget on the node canvas.
+        connected = _connected_output_indices(prompt, unique_id)
+        return "".join("1" if index in connected else "0" for index in range(4))
+
+    def load(self, model_1_name, model_2_name, model_3_name,
+             video_vae_name, audio_vae_name,
+             clip_name, clip_type, mmproj_name="(auto)",
+             active_model=MODEL_SLOT_1, activation_reserve_gb=-1.0,
+             prompt=None, unique_id=None):
+        # KursatAs 2026-08-29: Connection gating is resolved before importing
+        # or invoking any heavyweight loader, so an unused output allocates
+        # neither disk I/O nor VRAM.
+        connected = _connected_output_indices(prompt, unique_id)
 
         active_model = str(active_model or self.MODEL_SLOT_1)
-        if active_model not in (self.MODEL_SLOT_1, self.MODEL_SLOT_2):
+        model_names = {
+            self.MODEL_SLOT_1: model_1_name,
+            self.MODEL_SLOT_2: model_2_name,
+            self.MODEL_SLOT_3: model_3_name,
+        }
+        if active_model not in model_names:
             active_model = self.MODEL_SLOT_1
-        model_name = model_2_name if active_model == self.MODEL_SLOT_2 else model_1_name
+        model_name = model_names[active_model]
 
-        # KursatAs 2026-08-20: dual model slots are a fast switch, not a
-        # two-model loader. Only the selected MiniMax-H3 checkpoint is touched;
-        # the inactive slot creates no disk load and no VRAM allocation.
-        model = _MultishotAdvanceModelLoaderSupport().load(
-            model_name, activation_reserve_gb)[0]
-        clip = _MultishotAdvanceClipLoaderSupport().load(
-            clip_name, clip_type, mmproj_name)[0]
-        vae_loader = core_nodes.VAELoader()
-        try:
-            video_vae = vae_loader.load_vae(video_vae_name)[0]
-        except Exception as e:
-            raise _h3_fail("Video VAE could not be loaded: %s" % e,
-                           RuntimeError, "H3 video VAE missing",
-                           tag="MultishotAdvanceMultiModelLoader")
-        try:
-            audio_vae = vae_loader.load_vae(audio_vae_name)[0]
-        except Exception as e:
-            raise _h3_fail("Audio VAE could not be loaded: %s" % e,
-                           RuntimeError, "H3 audio VAE missing",
-                           tag="MultishotAdvanceMultiModelLoader")
+        # KursatAs 2026-08-29: the three model slots are a fast switch, not a
+        # three-model loader. Only the selected MiniMax-H3 checkpoint is
+        # touched; inactive slots create no disk load or VRAM allocation.
+        model = None
+        if 0 in connected:
+            model = _MultishotAdvanceModelLoaderSupport().load(
+                model_name, activation_reserve_gb)[0]
+
+        clip = None
+        if 3 in connected:
+            clip = _MultishotAdvanceClipLoaderSupport().load(
+                clip_name, clip_type, mmproj_name)[0]
+
+        vae_names = (video_vae_name, audio_vae_name)
+        for index, vae_name in enumerate(vae_names, start=1):
+            if index in connected and str(vae_name).startswith("(no VAE"):
+                raise _h3_fail(
+                    "No VAE files found. Install the MiniMax-H3 video and "
+                    "audio VAE files, then restart ComfyUI.",
+                    RuntimeError, "H3 VAE missing",
+                    tag="MultishotAdvanceMultiModelLoader")
+
+        vae_loader = None
+        if connected.intersection((1, 2)):
+            import nodes as core_nodes
+            vae_loader = core_nodes.VAELoader()
+
+        video_vae = None
+        if 1 in connected:
+            try:
+                video_vae = vae_loader.load_vae(video_vae_name)[0]
+            except Exception as e:
+                raise _h3_fail(
+                    "Video VAE could not be loaded: %s" % e,
+                    RuntimeError, "H3 video VAE missing",
+                    tag="MultishotAdvanceMultiModelLoader")
+
+        audio_vae = None
+        if 2 in connected:
+            try:
+                audio_vae = vae_loader.load_vae(audio_vae_name)[0]
+            except Exception as e:
+                raise _h3_fail("Audio VAE could not be loaded: %s" % e,
+                               RuntimeError, "H3 audio VAE missing",
+                               tag="MultishotAdvanceMultiModelLoader")
         # KursatAs 2026-08-19: project cache must identify the model
         # stack by stable names after a ComfyUI restart; runtime object ids are
         # deliberately not usable for long-lived projects.
@@ -179,22 +258,28 @@ class MultishotAdvanceMultiModelLoader:
             (video_vae, {
                 "h3_vae_name": video_vae_name,
                 "h3_vae_role": "video",
+                "h3_vae_slot": "video_vae",
             }),
             (audio_vae, {
                 "h3_vae_name": audio_vae_name,
                 "h3_vae_role": "audio",
             }),
         ):
+            if obj is None:
+                continue
             for key, value in attrs.items():
                 try:
                     setattr(obj, key, str(value))
                 except Exception:
                     pass
-        print("[Multishot-Advance] active %s loaded model=%r, clip=%r, "
-              "video_vae=%r, audio_vae=%r" % (
-                  active_model, model_name, clip_name, video_vae_name,
-                  audio_vae_name), flush=True)
-        return (model, clip, video_vae, audio_vae)
+        labels = ("model", "video_vae", "audio_vae", "clip")
+        loaded = [labels[index] for index in sorted(connected)]
+        skipped = [label for index, label in enumerate(labels)
+                   if index not in connected]
+        print("[Multishot-Advance] active %s lazy load; loaded=%s; skipped=%s" % (
+            active_model, ",".join(loaded) or "none",
+            ",".join(skipped) or "none"), flush=True)
+        return (model, video_vae, audio_vae, clip)
 
 
 NODE_CLASS_MAPPINGS = {

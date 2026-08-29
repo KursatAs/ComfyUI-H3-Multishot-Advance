@@ -13,6 +13,30 @@ import re
 import urllib.error
 import urllib.request
 
+# KursatAs 2026-08-29: Share semantic per-Picture assignments with Prompt
+# Builder while keeping the assignment manifest internal instead of adding a
+# user-facing widget.
+try:
+    from .h3_reference_bindings import (
+        H3ReferenceBindingError,
+        bindings_for_picture,
+        format_reference_image_bindings,
+        parse_reference_image_bindings,
+        reference_image_group_counts,
+        resolve_reference_image_bindings,
+        semantic_binding_lines,
+    )
+except ImportError:
+    from h3_reference_bindings import (
+        H3ReferenceBindingError,
+        bindings_for_picture,
+        format_reference_image_bindings,
+        parse_reference_image_bindings,
+        reference_image_group_counts,
+        resolve_reference_image_bindings,
+        semantic_binding_lines,
+    )
+
 
 _BACKENDS = ["ollama", "lmstudio", "llamacpp"]
 _CHAT_MODEL_HINT = "gemma3:12b"
@@ -50,6 +74,9 @@ _PROMPT_OUTPUT_SECTIONS = (
     ("BUILDER SETTINGS", "builder_settings"),
     ("GENERATION REPORT", "generation_report"),
 )
+# KursatAs 2026-08-29: Preserve the model-inferred Picture manifest inside the
+# structured response so it can be validated before editable Builder fields are
+# produced.
 _OUTPUT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -71,7 +98,17 @@ _OUTPUT_SCHEMA = {
                 ],
             },
         },
-        "retention_focus": {"type": "string"},
+        # KursatAs 2026-08-30: Describe the Builder's grammatical contract in
+        # the structured schema as well as the system prompt.
+        "retention_focus": {
+            "type": "string",
+            "description": (
+                "A concise subject-specific English continuity phrase or "
+                "statement placed after 'Continuity focus:'; scene continuity "
+                "belongs in global_prompt."
+            ),
+        },
+        "reference_image_bindings": {"type": "string"},
         "global_prompt": {"type": "string"},
         "style_prompt": {"type": "string"},
         "soundscape_prompt": {"type": "string"},
@@ -82,6 +119,7 @@ _OUTPUT_SCHEMA = {
     "required": [
         "subjects",
         "retention_focus",
+        "reference_image_bindings",
         "global_prompt",
         "style_prompt",
         "soundscape_prompt",
@@ -101,57 +139,184 @@ def _output_schema_for_scene_count(scene_count):
     scenes["maxItems"] = count
     return schema
 
+# KursatAs 2026-08-29: Make per-Picture facet isolation, stable Subject voice
+# ownership, and positive-first H3 prose non-negotiable Director rules without
+# changing the node interface.
 _SYSTEM_PROMPT = r"""
 You are an expert prompt engineer for MiniMax H3 Ref2VA. Convert the user's
 scenario and optional reference library into editable fields that can be pasted
 directly into Multishot Advance Prompt Builder.
 
+POSITIVE-FIRST H3 PROSE - NON-NEGOTIABLE:
+- Write every H3-facing field as affirmative, concrete, observable scene prose.
+  Describe the intended visible or audible state and assign each property to its
+  correct source. Prefer 'pose and lighting follow the target scene' over a list
+  of unwanted pose, lighting, or background outcomes.
+- Across the complete H3-facing response, use at most one short exclusion
+  statement, reserved for an essential constraint whose exact meaning requires
+  exclusion wording. Literal user dialogue inside <d>...</d> is exempt.
+- Keep validation logic internal. Final subject, retention, world, style,
+  soundscape, music, and scene fields contain the desired result rather than
+  chains of prohibitions or unwanted concepts.
+
+SPATIAL, TEMPORAL, AND INSTRUCTION FIDELITY - NON-NEGOTIABLE:
+- Preserve every explicit user requirement. Never replace, reinterpret, omit,
+  contradict, or simplify away an explicit instruction while translating or
+  distributing it across Prompt Builder fields.
+- Keep coordinate systems separate: frame-relative screen-left, screen-right,
+  foreground, and background; environment- or object-relative directions such
+  as the head and foot of a bed, inside, outside, near side, and far side; and
+  subject-relative anatomy such as each subject's left or right hand, arm, leg,
+  foot, head direction, torso orientation, and gaze.
+- Preserve subject count, reference-to-identity ownership, apparent age, visible
+  identity traits, placement, body orientation, pose, expression, gaze, wardrobe,
+  action ownership, physical interaction, and contact points exactly as requested.
+  Separate identity sources remain distinct and never blend or exchange traits;
+  preserve genuine resemblance between sources rather than exaggerating it.
+- Preserve camera position, height, distance, angle, orientation, framing, shot
+  size, lens or field of view, and camera target exactly as requested.
+- Preserve camera movement type, direction, path, speed, timing, start position,
+  end position, and tracked subject exactly as requested. A static camera remains
+  static; never invent, replace, or remove camera movement.
+- Preserve who performs every action, which subject or object receives it, which
+  body part is involved, the requested physical relationship, and the temporal
+  order and duration of actions and interactions.
+- Never invent a spatial or temporal interpretation merely to make prose shorter.
+  Compress wording, not meaning. When wording is genuinely ambiguous, retain all
+  compatible literal constraints, choose the least assumptive interpretation,
+  and record the ambiguity only in generation_notes.
+- Before returning JSON, silently compare all generated fields with every explicit
+  user requirement and correct omissions or contradictions inside this same
+  response. This is an internal one-response check, not a second model request.
+
+TRANSLATION-FIRST PIPELINE - NON-NEGOTIABLE:
+- Before Subject extraction, Picture/Video/Audio binding, scene planning,
+  compression, or prompt writing, identify and protect the selected DIALOGUE
+  LANGUAGE and every actual user-supplied spoken utterance.
+- Build one internal English working brief from every remaining non-dialogue
+  fragment in TARGET SCENARIO, PER-SCENE BRIEFS, VISUAL STYLE NOTES, CAMERA
+  NOTES, descriptive instructions in DIALOGUE NOTES, SOUNDSCAPE NOTES, MUSIC
+  NOTES, reference user_notes, and visual observations. Translate every
+  non-English or mixed-language fragment faithfully and independently so an
+  English phrase inside another language never causes the surrounding text to
+  be skipped.
+- DIALOGUE NOTES may mix directing instructions with literal speech. Translate
+  the directing instructions into the English working brief; protect only the
+  actual words intended to be spoken and their selected or inferred language.
+- Preserve proper names, <Subject N>/<Picture N>/<Video N>/<Audio N> labels,
+  voice IDs, timestamps, measurements, and explicitly requested literal
+  on-screen text exactly.
+- Perform all semantic interpretation, reference ownership, spatial reasoning,
+  timing, and final prompt authoring only after that English working brief is
+  complete. This is the first internal stage of the same response; it is not
+  exposed as an extra output and is not a second model request.
+
 LANGUAGE CONTRACT - NON-NEGOTIABLE:
-- The user may write the scenario, scene briefs, notes, and character details in
-  ANY language. Understand them fully and translate their descriptive meaning
-  internally.
+- The user may write any input in any language or mix several languages in one
+  field. Use the completed internal English working brief for all non-dialogue
+  reasoning and generated prose.
 - Every generated Prompt Builder field must use English prose: subject names and
   descriptions, retention, world continuity, visual style, camera direction,
   actions, soundscape, music, and every non-dialogue part of every scene.
 - Spoken dialogue is the exception. DIALOGUE LANGUAGE is independent from the
-  English prompt-prose rule. Never change a selected spoken language to English
-  merely because the surrounding prompt is English. If Turkish is selected, use
+  English prompt-prose rule and remains exactly as selected. If Turkish is selected, use
   <d>[Turkish] ...</d>; if Japanese is selected, use <d>[Japanese] ...</d>, etc.
 - Preserve user-supplied dialogue verbatim without translating it. When dialogue
   must be invented, write it in DIALOGUE LANGUAGE. If the setting requests auto
   detection, infer the spoken language from the supplied dialogue/scenario and
   preserve it. Literal on-screen text is also preserved verbatim.
 
+DIALOGUE AND VOICE ROUTING - NON-NEGOTIABLE:
+- A speaking <Subject N> always owns voice ID (SN): <Subject 1> uses (S1),
+  <Subject 2> uses (S2), and so on. Reuse that exact mapping across every scene
+  and shot. Silent Subjects need no voice ID. Each Subject retains the same
+  voice ID for the entire response.
+- Put the speaker label, voice ID, delivery, physical action, and routing outside
+  the dialogue tag. Put only '[LANGUAGE] spoken words' inside <d>...</d>.
+- Visible speech uses natural wording such as '<Subject 1> (S1) says ...,
+  <d>[Turkish] ...</d>' and then describes the speaker closing or settling their
+  lips. Lip movement belongs exclusively to the identified speaker; every other
+  visible Subject continues an appropriate closed-mouth performance.
+- In-scene off-camera speech is audible to the characters. Name the speaking
+  Subject and (SN), mark the speaker off-screen, and allow visible Subjects to
+  react physically to the sound.
+- Audience-only voiceover exists exclusively for the audience. Explicitly call
+  it an audience-only voiceover; every visible mouth stays closed and all
+  in-scene Subjects continue their current physical actions independently.
+- When two Subjects speak the same words together, use their stable combined ID,
+  for example (S1,S2). Otherwise every <d> block has exactly one identifiable
+  speaker and one stable (SN) immediately following that Subject label.
+- If <Audio N> is a voice-timbre reference, bind it only to the Subject explicitly
+  named by TARGET SCENARIO or audio user_notes and state '<Audio N> is the
+  voice-timbre reference for <Subject M> (SM).' Audio observations remain source
+  evidence rather than independent Subjects. An unspecified speaker leaves the
+  Audio unassigned.
+- A silent scenario produces physical
+  action, ambience, and closed-mouth performances only.
+
 This is ALWAYS Ref2VA-style authoring, even when the reference library is empty.
 Every reusable visible character, creature, animal, object, or other important
 entity must become a numbered <Subject N>. Subjects without media references are
 fictional identities invented faithfully from the scenario. Subjects with source
 labels must take their observable identity/appearance/motion from those sources.
-Never omit fictional subjects merely because no Picture/Video/Audio was supplied.
+Include every reusable fictional subject described by the scenario, including
+subjects without Picture/Video/Audio sources.
 
 Reference labels are fixed: images are <Picture N>, videos are <Video N>, audio is
-<Audio N>. The supplied reference library explicitly maps identity pictures to
-subject indices. Picture 1 mapped to Subject 1 locks Subject 1's identity; another
-unreferenced monster is still defined as a distinct fictional Subject 2. Do not
-turn source files into extra subjects. A subject may cite several source labels.
+<Audio N>. Infer every Picture's SEMANTIC BINDINGS from TARGET SCENARIO,
+reference_image user_notes, and the factual visual observation. User scenario and
+notes are authoritative intent; vision only reports what is visible. A binding
+independently declares its target and the only visual facets it may supply. Subject targets use
+<Subject N>; SCENE targets the physical world/composition; GLOBAL targets shared
+visual direction; AUTO requires conservative inference from the scenario and
+visible content. AUTO remains unassigned until scenario evidence identifies a
+target; Picture numbering alone carries zero Subject ownership.
+
+Obey Picture bindings literally and keep their facets isolated:
+- identity, face, hair, skin, body_shape, wardrobe, distinctive_features,
+  anatomy_detail, and object_identity affect only their bound Subject.
+- pose, expression, gaze, gesture, and movement affect only the bound Subject's
+  scene performance; identity and environment continue to follow their own
+  explicit sources and the target scene.
+- environment, composition, subject_placement, lighting, colour_palette,
+  visual_style, texture, material, and scale affect only the declared target.
+- A Picture may have several bindings and may target several Subjects by selector.
+  Combine its explicitly assigned facets. Every remaining property follows the
+  target scenario or another explicit binding. Vision observations provide
+  evidence within the declared facet scope.
+- An ignore binding contributes zero authored attributes. For AUTO, infer a
+  factual binding and describe that decision in generation_notes.
+
+Picture number and Subject number are unrelated. Picture 5 may supply Subject 1's
+face while Picture 1 supplies Subject 1's leg structure. Create Subjects for
+reusable visible people, animals, creatures, and important objects. Source files,
+body-part details, poses, and environments remain evidence assigned to those
+Subjects or to the scene. A subject may cite several source labels.
 
 Return JSON only and follow the supplied JSON schema. Field rules:
 
-- subjects: ordered from 1 with no gaps, maximum eight. name is a short natural
-  label suitable for Prompt Builder subject_name. description is dense English,
-  visible identity prose without a '<Subject N> is' prefix. For referenced people,
-  preserve literal facial structure, skin, hair, body proportions, wardrobe, and
-  distinctive features reported by the vision description. For fictional subjects,
-  invent a stable, concrete visual identity from the scenario. source_labels lists
-  only labels actually supplying that subject.
-- retention_focus: label-free English prose describing what must remain consistent
-  across every generated clip, suitable for Prompt Builder retention_focus.
+- subjects: numbered contiguously from 1 through N, maximum eight. name is a
+  short natural label suitable for Prompt Builder subject_name. description is
+  dense English visible-identity prose that begins directly with the description.
+  For referenced entities,
+  preserve only the identity/appearance facets explicitly assigned to that Subject.
+  Put pose/expression/movement bindings in scenes, and SCENE/GLOBAL bindings in the
+  appropriate world/style/scene fields instead of contaminating identity prose.
+  For fictional subjects, invent a stable, concrete visual identity from the
+  scenario. source_labels lists only labels actually bound to that subject.
+- retention_focus: one label-free, concise subject-specific English continuity
+  phrase or statement placed after the exact Builder label 'Continuity focus:'. It
+  contains only persistent Subject identity and explicitly assigned appearance
+  facets. Scene, location, environment, lighting, camera, and background continuity
+  belong in global_prompt or style_prompt. Example: 'the same facial identity,
+  body shape, and explicitly assigned appearance facets throughout every clip'.
 - global_prompt: shared world, location, spatial relationships, continuity rules,
-  and recurring story facts. Do not duplicate shot actions here.
+  and recurring story facts. Shot-specific actions live in scenes.
 - style_prompt: cinematography, medium, lens language, lighting, colour, texture,
   and motion style shared by all clips.
-- soundscape_prompt: diegetic ambience and physical sounds only; no dialogue or
-  audience-only music. Name relevant <Audio N> references when supplied.
+- soundscape_prompt: contains diegetic ambience and physical sounds. Dialogue
+  remains in scenes and audience-only score remains in music_prompt. Name
+  relevant <Audio N> references when supplied.
 - music_prompt: non-diegetic score only, or exactly 'N/A'.
 - scenes: exactly the requested number of standalone H3 clip bodies. Each array
   item is one Prompt Builder shot_script block and must begin with [Shot 1]. If a
@@ -160,12 +325,30 @@ Return JSON only and follow the supplied JSON schema. Field rules:
   Describe composition, exact subject positions, action, camera, lighting, sound,
   and reference-label activation in natural English. Dialogue stays verbatim inside
   <d>[DIALOGUE LANGUAGE] ...</d>; the language tag and spoken words are not forced
-  to English. Each scene is independent; never put '---' inside an item.
-- generation_notes: a short factual note about subject/reference binding decisions.
+  to English. Each scene is independent and contains one clip body; the outer
+  application supplies separators between items.
+- generation_notes: a short factual note about subject/reference and voice-binding
+  decisions.
+- reference_image_bindings: an internal machine-readable multiline string used to
+  protect those decisions when Prompt Builder compiles the final prompt. Use one or
+  more lines for every supplied Picture in this exact syntax:
+  'P5 -> S1 | use=face,hair,skin,distinctive_features'
+  'P1 -> S1 | use=body_shape | detail=legs, lower body'
+  'P2 -> SCENE | use=environment,lighting'
+  'P3 -> GLOBAL | use=visual_style,colour_palette'
+  A Picture may occur on several lines. Targets are S1..S8, SCENE, GLOBAL, or AUTO.
+  Allowed uses are auto, identity, face, hair, skin, body_shape, wardrobe,
+  distinctive_features, anatomy_detail, pose, expression, gaze, gesture, movement,
+  object_identity, environment, composition, subject_placement, lighting,
+  colour_palette, visual_style, texture, material, scale, and ignore. Optional keys
+  are detail, selector, exclude, and notes. Use 'N/A' exactly when the Picture
+  count is zero.
+  This is not a user-facing Prompt Builder field: its normalized rules are appended
+  to subject_description automatically.
 
-Do not output six-section headings, markdown fences, explanations, or a complete
-monolithic H3 prompt. The JSON values must be the separate Prompt Builder fields.
-All generation prose is English except dialogue and literal on-screen text.
+Return exactly one JSON object whose values are the separate Prompt Builder
+fields. All generation prose is English except dialogue and literal on-screen
+text. Formatting stays entirely within the supplied JSON schema.
 """.strip()
 
 _JSON_RECOVERY_SYSTEM_PROMPT = r"""
@@ -174,7 +357,17 @@ response into exactly one valid JSON object that follows the supplied schema.
 Preserve the original subject identities, reference bindings, scene meaning,
 dialogue language, and requested scene count. Use the original authoring request
 only to restore required fields that are missing or syntactically damaged.
-Return JSON only: no markdown fences, commentary, or reasoning text.
+Return exactly the JSON object described by the schema.
+""".strip()
+
+_POSITIVE_FIRST_RECOVERY_SYSTEM_PROMPT = r"""
+You are a strict MiniMax H3 positive-prose editor. Rewrite the supplied response
+as exactly one JSON object following the supplied schema. Preserve every subject,
+Picture/Video/Audio assignment, scene event, timestamp, voice ID, sound, and
+literal <d>...</d> dialogue. Express H3-facing fields as affirmative, observable
+target states and explicit source ownership. Across all H3-facing fields, retain
+at most one short essential exclusion statement. Copy literal dialogue verbatim.
+Return exactly the corrected JSON object.
 """.strip()
 
 
@@ -184,6 +377,41 @@ class H3AIScenarioDirectorError(RuntimeError):
 
 class H3MalformedJSONError(H3AIScenarioDirectorError):
     """A prompt-model response that cannot be decoded as the required JSON."""
+
+
+class H3PositivePromptLanguageError(H3AIScenarioDirectorError):
+    """A generated H3 prompt contains an excessive chain of negations."""
+
+
+# KursatAs 2026-08-29: MiniMax H3 receives desired scene prose rather than a
+# conventional negative-prompt channel. Preserve literal dialogue while limiting
+# the complete generated H3 field set to one indispensable exclusion statement.
+_H3_NEGATIVE_DIRECTIVE_RE = re.compile(
+    r"\b(?:do\s+not|does\s+not|did\s+not|must\s+not|should\s+not|"
+    r"is\s+not|are\s+not|be\s+not|was\s+not|were\s+not|cannot|can't|"
+    r"don't|doesn't|didn't|mustn't|shouldn't|never|avoid|excluding?|"
+    r"without|no)\b",
+    re.IGNORECASE,
+)
+_H3_DIALOGUE_BLOCK_RE = re.compile(
+    r"<d(?:\s+[^>]*)?>.*?</d>", re.IGNORECASE | re.DOTALL)
+
+
+def _h3_negative_directives(text):
+    prose = _H3_DIALOGUE_BLOCK_RE.sub("", str(text or ""))
+    return [match.group(0) for match in _H3_NEGATIVE_DIRECTIVE_RE.finditer(prose)]
+
+
+def _validate_positive_first_h3_prose(values, context="Generated H3 prompt"):
+    matches = []
+    for value in values:
+        matches.extend(_h3_negative_directives(value))
+    if len(matches) > 1:
+        raise H3PositivePromptLanguageError(
+            "%s contains %d negative directives (%s); rewrite the desired "
+            "state and source assignments as affirmative observable prose, "
+            "with at most one essential exclusion" % (
+                context, len(matches), ", ".join(matches[:5])))
 
 
 def _clean_url(value):
@@ -669,28 +897,33 @@ def _labeled_notes(text, kind, count):
     return notes
 
 
-def _image_subject_map(spec, image_count):
-    if image_count <= 0:
-        return [], ""
-    text = str(spec or "").strip()
-    if not text:
-        return [1] * image_count, ""
-    try:
-        groups = [int(item.strip()) for item in text.split(",") if item.strip()]
-    except ValueError as exc:
-        raise H3AIScenarioDirectorError(
-            "reference_image_groups must contain comma-separated integers") from exc
-    if not groups or any(value <= 0 for value in groups):
-        raise H3AIScenarioDirectorError(
-            "reference_image_groups must contain positive group sizes")
-    if sum(groups) != image_count:
-        raise H3AIScenarioDirectorError(
-            "reference_image_groups sums to %d, but the IMAGE batch contains %d"
-            % (sum(groups), image_count))
-    mapping = []
-    for subject_index, group_size in enumerate(groups, 1):
-        mapping.extend([subject_index] * group_size)
-    return mapping, ",".join(str(value) for value in groups)
+# KursatAs 2026-08-29: Analyze the facets assigned to each Picture; vision
+# observations remain inside that declared scope.
+def _picture_vision_instruction(bindings):
+    manifest = format_reference_image_bindings(bindings)
+    requested = sorted({
+        use for binding in bindings for use in binding.uses
+        if use not in {"auto", "ignore"}
+    })
+    if requested:
+        focus = ", ".join(item.replace("_", " ") for item in requested)
+        focus_rule = (
+            "Prioritize literal evidence for these declared facets: %s. " % focus)
+    else:
+        focus_rule = (
+            "The binding is AUTO or ignore; classify visible evidence "
+            "conservatively. Subject ownership requires scenario evidence. ")
+    return (
+        "Analyze this Picture as isolated visual evidence for MiniMax H3. "
+        "Declared binding(s):\n%s\n%sUse concise English headings: ENTITIES, "
+        "IDENTITY_APPEARANCE, ANATOMY_BODY_SHAPE, POSE_EXPRESSION_MOVEMENT, "
+        "OBJECTS_MATERIALS, ENVIRONMENT_COMPOSITION, LIGHTING_STYLE. Respect "
+        "each selector and detail scope. Report literal visible evidence, keep "
+        "different entities distinct, and contain every observation within the "
+        "declared facet scope. Write all descriptive observations in English; "
+        "preserve only explicitly visible literal text in its original form." % (
+            manifest, focus_rule)
+    )
 
 
 def _split_scene_briefs(text):
@@ -706,6 +939,15 @@ def _build_user_prompt(scenario, scene_count, scene_briefs, duration,
                        reference_library):
     briefs = _split_scene_briefs(scene_briefs)
     lines = [
+        # KursatAs 2026-08-30: Repeat the translation-first execution boundary
+        # in every request so mixed-language inputs cannot bypass it.
+        "TRANSLATION-FIRST EXECUTION ORDER:\n"
+        "1. Protect dialogue language and exact spoken utterances.\n"
+        "2. Translate every other input fragment into an internal English "
+        "working brief.\n"
+        "3. Perform reference binding, directing, and prompt authoring only "
+        "from that completed brief.",
+        "",
         "TARGET SCENARIO:\n" + str(scenario or "").strip(),
         "",
         "REQUESTED STANDALONE SCENES: %d" % int(scene_count),
@@ -751,6 +993,39 @@ def _selected_dialogue_language(value):
     return text
 
 
+# KursatAs 2026-08-29: Keep dialogue voice IDs deterministic: Subject N always
+# owns SN, including normalized model output.
+_SUBJECT_VOICE_ID_RE = re.compile(
+    r"(?P<label><\s*Subject\s+(?P<subject>[1-8])\s*>)\s*"
+    r"\(\s*S\d+\s*\)",
+    re.IGNORECASE,
+)
+_SUBJECT_SPEECH_WITHOUT_ID_RE = re.compile(
+    r"(?P<label><\s*Subject\s+(?P<subject>[1-8])\s*>)"
+    r"(?![^<]{0,320}\(\s*S\d+\s*\)[^<]{0,320}<d(?:\s+[^>]*)?>)"
+    r"(?P<speech>[^<]{0,240}?\b(?:says|asks|replies|responds|answers|"
+    r"whispers|shouts|calls|murmurs|utters|narrates)\b[^<]{0,160}?)"
+    r"(?=<d(?:\s+[^>]*)?>)",
+    re.IGNORECASE,
+)
+
+
+def _normalise_subject_voice_ids(scene):
+    """Keep every speaking Subject on its stable Subject-index voice ID."""
+    text = str(scene or "")
+    text = _SUBJECT_VOICE_ID_RE.sub(
+        lambda match: "%s (S%s)" % (
+            match.group("label"), match.group("subject")),
+        text,
+    )
+    return _SUBJECT_SPEECH_WITHOUT_ID_RE.sub(
+        lambda match: "%s (S%s)%s" % (
+            match.group("label"), match.group("subject"),
+            match.group("speech")),
+        text,
+    )
+
+
 def _enforce_dialogue_language(scene, dialogue_language):
     selected = _selected_dialogue_language(dialogue_language)
     if not selected:
@@ -778,7 +1053,8 @@ def _extract_json_object(text):
             "Prompt model returned malformed JSON: %s" % exc) from exc
 
 
-def _normalise_generation(raw_text, scene_count, dialogue_language=""):
+def _normalise_generation(raw_text, scene_count, dialogue_language="",
+                          image_count=0, fallback_bindings=()):
     data = _extract_json_object(raw_text)
     subjects = data.get("subjects")
     if not isinstance(subjects, list) or not subjects:
@@ -825,17 +1101,44 @@ def _normalise_generation(raw_text, scene_count, dialogue_language=""):
         scene = re.sub(r"(?m)^---\s*$", "", scene).strip()
         if not re.match(r"^\s*\[Shot\s+1]", scene, re.IGNORECASE):
             scene = "[Shot 1] " + scene
+        scene = _normalise_subject_voice_ids(scene)
         scene = _enforce_dialogue_language(scene, dialogue_language)
         normalised_scenes.append(scene)
+
+    # KursatAs 2026-08-29: Validate the internal semantic manifest and fall back
+    # to isolated legacy/AUTO bindings instead of assigning every Picture to
+    # Subject 1 when the model response is incomplete.
+    binding_note = ""
+    if int(image_count) > 0:
+        try:
+            image_bindings = parse_reference_image_bindings(
+                data.get("reference_image_bindings"), image_count,
+                fill_unbound=True)
+            if not image_bindings:
+                raise H3ReferenceBindingError(
+                    "the internal Picture-role manifest is empty")
+            binding_mode = "model_inferred"
+        except H3ReferenceBindingError as exc:
+            image_bindings = list(fallback_bindings or ())
+            binding_mode = "safe_fallback"
+            binding_note = (
+                "The model's internal Picture-role manifest was invalid (%s); "
+                "safe legacy/AUTO reference isolation was applied." % exc)
+    else:
+        image_bindings = []
+        binding_mode = "none"
+    normalised_bindings = format_reference_image_bindings(image_bindings)
+    binding_lines = semantic_binding_lines(image_bindings)
 
     primary = ordered[0]
     secondary = "\n".join(
         "%s, %s" % (item["name"], item["description"])
         for item in ordered[1:]
     )
-    return {
+    generated = {
         "subject_name": primary["name"],
-        "subject_description": primary["description"],
+        "subject_description": "\n".join((
+            primary["description"], *binding_lines)).strip(),
         "retention_focus": str(data.get("retention_focus") or "").strip(),
         "secondary_subjects": secondary,
         "global_prompt": str(data.get("global_prompt") or "").strip(),
@@ -844,8 +1147,26 @@ def _normalise_generation(raw_text, scene_count, dialogue_language=""):
         "music_prompt": str(data.get("music_prompt") or "N/A").strip() or "N/A",
         "shot_script": "\n\n---\n\n".join(normalised_scenes),
         "subjects": ordered,
-        "generation_notes": str(data.get("generation_notes") or "").strip(),
+        "generation_notes": " ".join(filter(None, (
+            str(data.get("generation_notes") or "").strip(),
+            binding_note,
+        ))),
+        "reference_image_bindings": normalised_bindings,
+        "image_bindings": image_bindings,
+        "binding_mode": binding_mode,
     }
+    _validate_positive_first_h3_prose((
+        generated["subject_name"],
+        generated["subject_description"],
+        generated["secondary_subjects"],
+        generated["retention_focus"],
+        generated["global_prompt"],
+        generated["style_prompt"],
+        generated["soundscape_prompt"],
+        generated["music_prompt"],
+        generated["shot_script"],
+    ), "AI Scenario Director output")
+    return generated
 
 
 def _build_json_recovery_prompt(user_prompt, malformed_text, scene_count):
@@ -861,9 +1182,25 @@ def _build_json_recovery_prompt(user_prompt, malformed_text, scene_count):
     ))
 
 
+def _build_positive_first_recovery_prompt(user_prompt, generated_text,
+                                          scene_count, language_error):
+    schema = json.dumps(
+        _output_schema_for_scene_count(scene_count),
+        ensure_ascii=False,
+        indent=2,
+    )
+    return "\n\n".join((
+        "ORIGINAL AUTHORING REQUEST:\n" + str(user_prompt or "").strip(),
+        "RESPONSE TO REWRITE:\n" + str(generated_text or "").strip(),
+        "POSITIVE-PROSE VALIDATION:\n" + str(language_error),
+        "REQUIRED JSON SCHEMA:\n" + schema,
+    ))
+
+
 def _generate_structured_prompt(backend, server_url, model, user_prompt,
                                 temperature, num_ctx, timeout, scene_count,
-                                dialogue_language, thinking=False):
+                                dialogue_language, image_count=0,
+                                fallback_bindings=(), thinking=False):
     """Generate once, retrying only malformed thinking output without thinking."""
     raw_text = _chat_completion(
         backend, server_url, model, _SYSTEM_PROMPT, user_prompt,
@@ -871,9 +1208,40 @@ def _generate_structured_prompt(backend, server_url, model, user_prompt,
         thinking=thinking)
     try:
         return (
-            _normalise_generation(raw_text, scene_count, dialogue_language),
+            _normalise_generation(
+                raw_text, scene_count, dialogue_language,
+                image_count, fallback_bindings),
             False,
         )
+    except H3PositivePromptLanguageError as primary_error:
+        # KursatAs 2026-08-29: One focused rewrite removes negative-prompt-like
+        # chains while preserving exact dialogue and the structured assignments.
+        print(
+            "[Multishot-Advance] WARNING: AI Scenario Director received "
+            "excessive negative H3 prose; rewriting once as positive-first "
+            "structured output.",
+            flush=True,
+        )
+        recovery_prompt = _build_positive_first_recovery_prompt(
+            user_prompt, raw_text, scene_count, primary_error)
+        recovered_text = _chat_completion(
+            backend, server_url, model, _POSITIVE_FIRST_RECOVERY_SYSTEM_PROMPT,
+            recovery_prompt, 0.0, num_ctx, timeout,
+            scene_count=scene_count, thinking=False)
+        try:
+            generated = _normalise_generation(
+                recovered_text, scene_count, dialogue_language,
+                image_count, fallback_bindings)
+        except H3AIScenarioDirectorError as recovery_error:
+            raise H3AIScenarioDirectorError(
+                "%s; automatic positive-first rewrite also failed: %s" %
+                (primary_error, recovery_error)) from recovery_error
+        print(
+            "[Multishot-Advance] AI Scenario Director: positive-first H3 "
+            "prose recovered with one structured rewrite.",
+            flush=True,
+        )
+        return generated, True
     except H3MalformedJSONError as primary_error:
         if not thinking:
             raise
@@ -891,7 +1259,8 @@ def _generate_structured_prompt(backend, server_url, model, user_prompt,
             scene_count=scene_count, thinking=False)
         try:
             generated = _normalise_generation(
-                recovered_text, scene_count, dialogue_language)
+                recovered_text, scene_count, dialogue_language,
+                image_count, fallback_bindings)
         except H3AIScenarioDirectorError as recovery_error:
             raise H3AIScenarioDirectorError(
                 "%s; automatic non-thinking JSON recovery also failed: %s" %
@@ -961,7 +1330,7 @@ class MultishotAdvanceAIScenarioDirector:
                     "tooltip": "Ollama context length. 0 leaves the backend default unchanged.",
                 }),
                 "timeout_seconds": ("INT", {
-                    "default": 60, "min": 30, "max": 3600, "step": 30,
+                    "default": 120, "min": 30, "max": 3600, "step": 30,
                 }),
                 "scene_count": ("INT", {
                     "default": 1, "min": 1, "max": 30, "step": 1,
@@ -977,8 +1346,11 @@ class MultishotAdvanceAIScenarioDirector:
                 }),
                 "reference_image_groups": ("STRING", {
                     "default": "",
-                    "tooltip": "Prompt Builder grouping: blank maps all Pictures to Subject 1; "
-                               "'2,1' maps Pictures 1-2 to Subject 1 and Picture 3 to Subject 2.",
+                    "tooltip": "Legacy identity-only shorthand. '2,1' maps "
+                               "Pictures 1-2 to Subject 1 and Picture 3 to "
+                               "Subject 2. For flexible roles, describe what "
+                               "each Picture supplies in scenario or "
+                               "reference_image_notes.",
                 }),
                 "reference_image_role": (_IMAGE_ROLES, {
                     "default": "identity_reference",
@@ -1020,7 +1392,8 @@ class MultishotAdvanceAIScenarioDirector:
                     "default": "",
                     "dynamicPrompts": False,
                     "tooltip": "PRIMARY INPUT: describe the story, subjects, "
-                               "actions, positions, environment, and desired result.",
+                               "actions, positions, environment, desired result, "
+                               "and what each Picture should contribute.",
                 }),
             },
             "optional": {
@@ -1083,8 +1456,15 @@ class MultishotAdvanceAIScenarioDirector:
         if image_count + len(videos) + len(audios) > 12:
             raise H3AIScenarioDirectorError(
                 "Ref2VA accepts at most twelve total reference assets")
-        image_subjects, normalised_groups = _image_subject_map(
-            reference_image_groups, image_count)
+        # KursatAs 2026-08-29: Resolve legacy grouping only as an explicit
+        # compatibility hint; blank grouping produces safe AUTO bindings.
+        try:
+            image_bindings, initial_binding_mode, normalised_groups = (
+                resolve_reference_image_bindings(
+                    "", image_count,
+                    reference_image_groups, reference_image_role))
+        except H3ReferenceBindingError as exc:
+            raise H3AIScenarioDirectorError(str(exc)) from exc
         picture_notes = _labeled_notes(
             reference_image_notes, "Picture", image_count)
         video_notes = _labeled_notes(
@@ -1136,25 +1516,32 @@ class MultishotAdvanceAIScenarioDirector:
               "(%d Picture, %d Video, %d Audio, %d scene)." % (
                   image_count, len(videos), len(audios), scene_count), flush=True)
         try:
+            # KursatAs 2026-08-29: Feed vision one Picture's declared facets at
+            # a time and carry those rules into the Director reference library.
             for index in range(image_count):
+                picture_bindings = bindings_for_picture(
+                    image_bindings, index + 1)
                 observation = visual_analysis_status
-                if analyze_visual_references and resolved_vision:
+                picture_ignored = bool(picture_bindings) and all(
+                    binding.uses == ("ignore",)
+                    for binding in picture_bindings)
+                if picture_ignored:
+                    observation = "skipped because every binding uses ignore"
+                elif analyze_visual_references and resolved_vision:
                     used_models.append(resolved_vision)
                     vision_was_used = True
                     observation = _vision_completion(
                         backend, server_url, resolved_vision,
                         _pil_to_b64(_tensor_to_pil(reference_images[index])),
-                        "Describe only the visible identity and appearance in this "
-                        "reference image for character-consistent H3 generation: "
-                        "face, skin, hair, body proportions, wardrobe, pose, "
-                        "distinctive features, composition, environment, lighting, "
-                        "and style. Dense literal English; no invented story.",
+                        _picture_vision_instruction(picture_bindings),
                         timeout_seconds,
                     )
+                binding_lines = semantic_binding_lines(picture_bindings)
                 library_lines.extend([
                     "<Picture %d>" % (index + 1),
-                    "  role: %s" % reference_image_role,
-                    "  identity_subject: <Subject %d>" % image_subjects[index],
+                    "  transport_role: %s" % reference_image_role,
+                    "  initial_binding_hints:",
+                    *["    - " + line for line in binding_lines],
                     "  user_notes: %s" % (picture_notes[index] or "none"),
                     "  visual_observation: %s" % observation,
                 ])
@@ -1235,12 +1622,15 @@ class MultishotAdvanceAIScenarioDirector:
                     "  role: %s" % reference_audio_role,
                     "  media_metadata: %s" % _audio_metadata(audio),
                     "  user_notes: %s" % (audio_notes[index - 1] or "none"),
-                    "  note: waveform content is not transcribed; obey user_notes "
-                    "and use this label for the declared audio relationship.",
+                    "  note: use user_notes as the authority for the declared "
+                    "audio relationship. A "
+                    "voice-timbre reference belongs only to the Subject explicitly "
+                    "named in user_notes; an unspecified speaker leaves this "
+                    "Audio unassigned.",
                 ])
             if not library_lines:
                 library_lines.append(
-                    "(no media references supplied; create every Subject identity "
+                    "(media-independent authoring; create every Subject identity "
                     "fictionally from the scenario while retaining Ref2VA-style "
                     "subject and retention fields)")
 
@@ -1255,7 +1645,9 @@ class MultishotAdvanceAIScenarioDirector:
             generated, json_recovery_used = _generate_structured_prompt(
                 backend, server_url, resolved_chat, user_prompt,
                 temperature, num_ctx, timeout_seconds, scene_count,
-                dialogue_language, thinking=thinking_effective)
+                dialogue_language, image_count=image_count,
+                fallback_bindings=image_bindings,
+                thinking=thinking_effective)
         except Exception as exc:
             primary_error = exc
         finally:
@@ -1276,13 +1668,26 @@ class MultishotAdvanceAIScenarioDirector:
                 "AI Scenario Director completed without a generated field "
                 "payload")
 
+        # KursatAs 2026-08-29: Report the normalized binding decision and export
+        # only its existing Builder-field representation; no new widget/state
+        # field is introduced.
+        final_image_bindings = list(generated.get("image_bindings") or ())
+        binding_mode = str(
+            generated.get("binding_mode") or initial_binding_mode)
+        normalised_bindings = str(
+            generated.get("reference_image_bindings") or "").strip()
+        binding_groups = reference_image_group_counts(
+            final_image_bindings, image_count)
+
         settings_lines = [
             "identity_mode: subject_definitions + retention_analysis",
             "prompt_contract: full_reference",
             "task_mode: auto",
             "reference_images: %d" % image_count,
-            "reference_image_groups: %s" % (normalised_groups or "(blank)"),
+            "reference_image_groups: %s" % (
+                normalised_groups or binding_groups or "(blank)"),
             "reference_image_role: %s" % reference_image_role,
+            "reference_image_binding_mode: %s" % binding_mode,
             "reference_videos: %d" % len(videos),
             "reference_video_role: %s" % reference_video_role,
             "reference_audios: %d" % len(audios),
@@ -1311,6 +1716,8 @@ class MultishotAdvanceAIScenarioDirector:
             "Models: chat=%s; vision=%s." % (
                 resolved_chat, resolved_vision or "none"),
             "Visual analysis: %s." % visual_analysis_status,
+            "Picture binding mode: %s; semantic rules: %d." % (
+                binding_mode, len(final_image_bindings)),
             "Thinking: requested=%s; effective=%s; %s; JSON recovery=%s." % (
                 "on" if thinking_requested else "off",
                 "on" if thinking_effective else "off",
@@ -1318,6 +1725,10 @@ class MultishotAdvanceAIScenarioDirector:
                 "used" if json_recovery_used else "not needed"),
             "Bindings: " + " | ".join(bindings),
         ]
+        if normalised_bindings:
+            report_lines.append(
+                "Picture manifest: " + " | ".join(
+                    normalised_bindings.splitlines()))
         if generated.get("generation_notes"):
             report_lines.append("Model notes: " + generated["generation_notes"])
         report_lines.append("Offload: " + (

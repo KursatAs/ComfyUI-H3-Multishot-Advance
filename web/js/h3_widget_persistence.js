@@ -11,12 +11,39 @@ const PERSISTED_NODES = new Set([
     "MultishotAdvanceControls",
     "MultishotAdvancePromptBuilder",
     "MultishotAdvanceProject",
+    "MultishotAdvanceMultiModelLoader",
 ]);
 const SAMPLER_NODES = new Set(["MultishotAdvanceSampler"]);
 const H3_CONTROL_NODES = new Set(["MultishotAdvanceControls"]);
 const PROMPT_BUILDER_NODES = new Set(["MultishotAdvancePromptBuilder"]);
 const PROJECT_NODES = new Set(["MultishotAdvanceProject"]);
 const MULTILOADER_NODES = new Set(["MultishotAdvanceMultiModelLoader"]);
+// KursatAs 2026-08-29: Define the canonical three-model, video/audio VAE, and
+// CLIP widget order used by persistence and legacy video workflow repair.
+const MULTILOADER_MODEL_SLOTS = ["model_1", "model_2", "model_3"];
+const MULTILOADER_WIDGET_ORDER = [
+    "model_1_name",
+    "model_2_name",
+    "model_3_name",
+    "video_vae_name",
+    "audio_vae_name",
+    "clip_name",
+    "clip_type",
+    "mmproj_name",
+    "active_model",
+    "activation_reserve_gb",
+];
+const MULTILOADER_LEGACY_WIDGET_ORDER = [
+    "model_1_name",
+    "model_2_name",
+    "clip_name",
+    "clip_type",
+    "video_vae_name",
+    "audio_vae_name",
+    "activation_reserve_gb",
+    "mmproj_name",
+    "active_model",
+];
 const PROJECT_PICKER_MANUAL = "(manual / new project_name)";
 const PROMPT_BUILDER_EXTERNAL_IMPORT_HASH_WIDGET = "external_prompt_import_hash";
 const PROMPT_BUILDER_EXTERNAL_IMPORT_PAYLOAD_WIDGET = "external_prompt_import_payload";
@@ -641,6 +668,136 @@ function isMultiLoaderNode(node) {
         || values.some((v) => /h3.*multi.*loader/i.test(v));
 }
 
+// KursatAs 2026-08-29: Migrate older Multi Loader widget/output layouts while
+// preserving their existing links and selected resource names.
+function remapOriginSlots(links, nodeId, oldToNew) {
+    let changed = false;
+    const items = Array.isArray(links) ? links : Object.values(links ?? {});
+    for (const link of items) {
+        if (Array.isArray(link)) {
+            if (String(link[1]) !== String(nodeId)) continue;
+            const originSlot = oldToNew.get(Number(link[2]));
+            if (originSlot === undefined || originSlot === link[2]) continue;
+            link[2] = originSlot;
+            changed = true;
+            continue;
+        }
+        if (!link || typeof link !== "object") continue;
+        const originIdKey = "origin_id" in link ? "origin_id" : "originId";
+        const originSlotKey = "origin_slot" in link ? "origin_slot" : "originSlot";
+        if (!(originIdKey in link) || !(originSlotKey in link)
+                || String(link[originIdKey]) !== String(nodeId)) continue;
+        const originSlot = oldToNew.get(Number(link[originSlotKey]));
+        if (originSlot === undefined || originSlot === link[originSlotKey]) continue;
+        link[originSlotKey] = originSlot;
+        changed = true;
+    }
+    return changed;
+}
+
+function repairMultiLoaderLayout(node, links) {
+    if (!isMultiLoaderNode(node)) return false;
+    const values = Array.isArray(node?.widgets_values)
+        ? [...node.widgets_values] : [];
+    const nativeSaved = node?.widgets_values_named;
+    const persisted = node?.properties?.[PROP];
+    const valuesByName = new Map();
+    if (values.length === MULTILOADER_LEGACY_WIDGET_ORDER.length) {
+        MULTILOADER_LEGACY_WIDGET_ORDER.forEach((name, index) =>
+            valuesByName.set(name, values[index]));
+    } else if (values.length === MULTILOADER_WIDGET_ORDER.length) {
+        MULTILOADER_WIDGET_ORDER.forEach((name, index) =>
+            valuesByName.set(name, values[index]));
+    }
+    for (const source of [persisted, nativeSaved]) {
+        if (!source || typeof source !== "object") continue;
+        for (const [name, value] of Object.entries(source)) {
+            valuesByName.set(name, value);
+        }
+    }
+
+    const legacyOutputs = Array.isArray(node?.outputs)
+        && node.outputs.length === 4
+        && String(node.outputs[1]?.type || "").toUpperCase() === "CLIP"
+        && String(node.outputs[2]?.type || "").toUpperCase() === "VAE";
+    const legacyWidgets = values.length === MULTILOADER_LEGACY_WIDGET_ORDER.length;
+    const currentNamesNeedRepair = (
+        values.length === MULTILOADER_WIDGET_ORDER.length
+        && String(node?.inputs?.[3]?.name || "") !== "video_vae_name"
+    ) || (
+        Array.isArray(node?.outputs)
+        && node.outputs.length === 4
+        && String(node.outputs[1]?.name || "") !== "video_vae"
+        && !legacyOutputs
+    );
+    if (!legacyOutputs && !legacyWidgets && !currentNamesNeedRepair) return false;
+
+    const valueFor = (name, fallbackName, fallbackValue = null) => {
+        if (valuesByName.has(name)) return valuesByName.get(name);
+        if (fallbackName && valuesByName.has(fallbackName)) {
+            return valuesByName.get(fallbackName);
+        }
+        return fallbackValue;
+    };
+    const canonical = {
+        model_1_name: valueFor("model_1_name"),
+        model_2_name: valueFor("model_2_name", "model_1_name"),
+        model_3_name: valueFor("model_3_name", "model_2_name"),
+        video_vae_name: valueFor("video_vae_name"),
+        audio_vae_name: valueFor("audio_vae_name"),
+        clip_name: valueFor("clip_name"),
+        clip_type: valueFor("clip_type", null, "minimax"),
+        mmproj_name: valueFor("mmproj_name", null, "(auto)"),
+        active_model: valueFor("active_model", null, "model_1"),
+        activation_reserve_gb: valueFor("activation_reserve_gb", null, -1),
+    };
+    if (!MULTILOADER_MODEL_SLOTS.includes(String(canonical.active_model))) {
+        canonical.active_model = "model_1";
+    }
+    node.widgets_values = MULTILOADER_WIDGET_ORDER.map((name) => canonical[name]);
+    node.widgets_values_named = {...canonical};
+    node.properties = node.properties || {};
+    node.properties[PROP] = {...canonical};
+
+    if (!legacyWidgets && Array.isArray(node?.inputs) && node.inputs[3]) {
+        // KursatAs 2026-08-29: The video project has one video VAE channel;
+        // repair its saved input identity in place without shifting links.
+        node.inputs[3].name = "video_vae_name";
+        node.inputs[3].localized_name = "video_vae_name";
+        if (node.inputs[3].widget && typeof node.inputs[3].widget === "object") {
+            node.inputs[3].widget.name = "video_vae_name";
+        }
+    }
+
+    const connectable = node.properties?.ue_properties?.widget_ue_connectable;
+    if (connectable && typeof connectable === "object") {
+        for (const name of Object.keys(connectable)) delete connectable[name];
+        for (const name of MULTILOADER_WIDGET_ORDER) connectable[name] = true;
+    }
+
+    if (legacyOutputs) {
+        const [model, clip, videoVae, audioVae] = node.outputs;
+        node.outputs = [
+            {...model, name: "model", type: "MODEL"},
+            {...videoVae, name: "video_vae", type: "VAE"},
+            {...audioVae, name: "audio_vae", type: "VAE"},
+            {...clip, name: "clip", type: "CLIP"},
+        ];
+        remapOriginSlots(links, node?.id, new Map([
+            [0, 0], [1, 3], [2, 1], [3, 2],
+        ]));
+    } else if (Array.isArray(node?.outputs) && node.outputs.length === 4) {
+        const [model, videoVae, audioVae, clip] = node.outputs;
+        node.outputs = [
+            {...model, name: "model", type: "MODEL"},
+            {...videoVae, name: "video_vae", type: "VAE"},
+            {...audioVae, name: "audio_vae", type: "VAE"},
+            {...clip, name: "clip", type: "CLIP"},
+        ];
+    }
+    return true;
+}
+
 function setMultiLoaderModelWidgetState(widget, inactive) {
     if (!widget) return;
     widget.__h3MultiLoaderInactive = Boolean(inactive);
@@ -658,15 +815,20 @@ function installMultiLoaderStatusDraw(node) {
     node.onDrawForeground = function (ctx) {
         const result = originalDrawForeground?.apply(this, arguments);
         if (!ctx || !isMultiLoaderNode(this) || !Array.isArray(this.size)) return result;
-        const active = String(widgetByName(this, "active_model")?.value || "model_1");
-        const inactive = active === "model_2" ? "model_1 inactive" : "model_2 inactive";
+        const selected = String(
+            widgetByName(this, "active_model")?.value || "model_1");
+        const active = MULTILOADER_MODEL_SLOTS.includes(selected)
+            ? selected : "model_1";
+        const inactive = MULTILOADER_MODEL_SLOTS
+            .filter((slot) => slot !== active)
+            .join(", ");
         const y = Math.max(24, Number(this.size[1]) - 8);
         ctx.save();
         ctx.font = "11px sans-serif";
         ctx.fillStyle = H3_FLAT_THEME.accent;
         ctx.fillText(`active: ${active}`, 12, y);
         ctx.fillStyle = H3_FLAT_THEME.textMuted;
-        ctx.fillText(inactive, 108, y);
+        ctx.fillText(`inactive: ${inactive}`, 108, y);
         ctx.restore();
         return result;
     };
@@ -677,9 +839,13 @@ function applyMultiLoaderModelState(node) {
     if (!isMultiLoaderNode(node)) return;
     installMultiLoaderStatusDraw(node);
     const activeWidget = widgetByName(node, "active_model");
-    const active = String(activeWidget?.value || "model_1");
-    setMultiLoaderModelWidgetState(widgetByName(node, "model_1_name"), active === "model_2");
-    setMultiLoaderModelWidgetState(widgetByName(node, "model_2_name"), active !== "model_2");
+    const selected = String(activeWidget?.value || "model_1");
+    const active = MULTILOADER_MODEL_SLOTS.includes(selected)
+        ? selected : "model_1";
+    for (const slot of MULTILOADER_MODEL_SLOTS) {
+        setMultiLoaderModelWidgetState(
+            widgetByName(node, `${slot}_name`), active !== slot);
+    }
 
     if (activeWidget && !activeWidget.__h3MultiLoaderCallbackPatched) {
         const originalCallback = activeWidget.callback;
@@ -2756,10 +2922,21 @@ app.registerExtension({
         }
     },
 
+    // KursatAs 2026-08-29: Reapply active-slot state after graph restoration,
+    // including workflows repaired from an older video-loader layout.
+    loadedGraphNode(node) {
+        if (isMultiLoaderNode(node)) {
+            applyMultiLoaderModelState(node);
+        }
+    },
+
     beforeConfigureGraph(graphData) {
         // KursatAs 2026-08-23: Repair positions before widget validation.
-        let n = 0, c = 0, p = 0, r = 0;
+        let n = 0, c = 0, p = 0, r = 0, m = 0;
         for (const node of graphData?.nodes ?? []) {
+            if (MULTILOADER_NODES.has(node?.type)
+                    && repairMultiLoaderLayout(
+                        node, graphData?.links)) m++;
             if (PROMPT_BUILDER_NODES.has(node?.type)
                     && repairPromptBuilderLayout(node, graphData?.links)) p++;
             if (PROJECT_NODES.has(node?.type)
@@ -2774,6 +2951,9 @@ app.registerExtension({
         if (r) {
             // KursatAs 2026-08-23: Report Project field-order repair.
             h3Console("warn", `mapped ${r} Multishot Advance Project panel(s) to the setup/script/override layout. Save the workflow to make the repair permanent.`);
+        }
+        if (m) {
+            h3Console("warn", `mapped ${m} Multi Model Loader node(s) to the current three-model/video/audio-VAE/CLIP layout. Existing links were preserved. Save the workflow to make the repair permanent.`);
         }
         if (c) {
             h3Console("warn", `mapped ${c} Multishot Advance Controls panel(s) to official aspect/MP controls on H3's fixed 32-pixel grid.`);

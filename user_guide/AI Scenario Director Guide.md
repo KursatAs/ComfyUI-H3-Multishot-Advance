@@ -60,13 +60,70 @@ Supported node limits are:
 - up to 3 Audios;
 - up to 12 reference assets in total.
 
-`reference_image_groups` maps Pictures to Subjects. For example, `2,1` maps
-Pictures 1–2 to Subject 1 and Picture 3 to Subject 2. Reference roles and note
-fields describe how each asset should influence the result.
+Describe each Picture's purpose directly in `scenario` or
+`reference_image_notes`. For example:
+
+```text
+Picture 5 provides Subject 1's face, hair, skin, and distinctive identity.
+Picture 1 provides only the requested body part or anatomical feature for Subject 1.
+Picture 3 provides only Subject 1's pose.
+Picture 2 provides only the environment and lighting.
+Picture 4 provides only the visual style and colour palette.
+```
+
+Picture and Subject numbers are independent: Picture 5 may define Subject 1's
+face while Picture 1 defines another requested anatomical feature. One Picture
+may also have several purposes or target several visible entities. Describe them
+in plain language, for example:
+
+```text
+In Picture 1, the woman on the left provides Subject 1's face.
+In Picture 1, the woman on the right provides Subject 2's face.
+Picture 1 also provides the environment and composition.
+```
+
+The described purpose may be identity, face, hair, skin, body shape, wardrobe,
+distinctive features, any body part or anatomical feature, pose, expression,
+gaze, gesture, movement, an object or animal, environment, composition, subject
+placement, lighting, colour palette, visual style, texture, material, scale, or
+any combination of these.
+
+AI Scenario Director preserves these assignments in `subject_description`.
+Only the declared properties may transfer; all other visible properties follow
+the target scene or another explicit instruction. An unassigned connected Picture
+is never silently assigned to Subject 1.
+
+`reference_image_groups` remains as a legacy identity-only shorthand. For
+example, `2,1` maps Pictures 1–2 to Subject 1 and Picture 3 to Subject 2.
+`reference_image_role` sets the general identity, keyframe, or storyboard use.
+Plain-language Picture instructions determine the finer purpose.
 
 Audio waveform content is not transcribed by this node. Use the audio role and
 audio notes to state whether an Audio is a voice-timbre, soundscape, or rhythm
 reference.
+
+## Dialogue and voice routing
+
+AI Scenario Director keeps voice identity tied to Subject identity. A speaking
+`<Subject 1>` uses `(S1)`, `<Subject 2>` uses `(S2)`, and the same mapping is
+reused in every generated scene. If an Audio is a voice-timbre reference, name
+its owner in `reference_audio_notes`, for example:
+
+```text
+<Audio 1>: voice-timbre reference for Subject 2.
+```
+
+Only the language tag and spoken words belong inside `<d>...</d>`. The speaker,
+voice ID, delivery, and physical action remain outside it. The Director also
+distinguishes three routes:
+
+- visible speech: the named Subject speaks and performs the lip movement;
+- in-scene off-camera speech: characters can hear it and may react;
+- audience-only voiceover: visible mouths remain closed and characters do not
+  react to it.
+
+An Audio without an explicitly named speaker is not automatically assigned to
+Subject 1. Silent scenarios do not gain invented dialogue or voiceover.
 
 ## Thinking
 
@@ -87,9 +144,12 @@ AI Scenario Director.prompt_output
     -> Prompt Builder.external_prompt_input
 ```
 
-The first run imports the generated block into Prompt Builder's editable
-fields and stops downstream execution. Review or edit the imported fields,
-then run the workflow again to continue to the Sampler.
+The first run imports the generated block into Prompt Builder's editable fields
+and stops downstream execution. Picture assignments are compiled into
+`subject_definitions`. When using Prompt Builder without AI Scenario Director,
+write each Picture's purpose directly in the relevant subject, retention, global,
+style, sound, music, or shot text field. Review the imported fields, then run the
+workflow again to continue to the Sampler.
 
 The complete generated block can also be copied manually with the
 `Copy complete prompt block` button.

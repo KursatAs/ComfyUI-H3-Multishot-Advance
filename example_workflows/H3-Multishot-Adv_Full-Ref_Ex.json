@@ -28,13 +28,6 @@
           ]
         },
         {
-          "name": "clip",
-          "type": "CLIP",
-          "links": [
-            2
-          ]
-        },
-        {
           "name": "video_vae",
           "type": "VAE",
           "links": [
@@ -47,6 +40,13 @@
           "links": [
             4
           ]
+        },
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "links": [
+            2
+          ]
         }
       ],
       "properties": {
@@ -55,39 +55,54 @@
           "widget_ue_connectable": {
             "model_1_name": true,
             "model_2_name": true,
-            "clip_name": true,
-            "clip_type": true,
+            "model_3_name": true,
             "video_vae_name": true,
             "audio_vae_name": true,
-            "activation_reserve_gb": true,
+            "clip_name": true,
+            "clip_type": true,
             "mmproj_name": true,
-            "active_model": true
+            "active_model": true,
+            "activation_reserve_gb": true
           },
           "version": "7.8",
           "input_ue_unconnectable": {}
+        },
+        "h3_advance_widget_values": {
+          "model_1_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+          "model_2_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+          "model_3_name": "minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors",
+          "video_vae_name": "minimax_h3_video_vae_fp16.safetensors",
+          "audio_vae_name": "minimax_h3_audio_vae_fp32.safetensors",
+          "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+          "clip_type": "minimax",
+          "mmproj_name": "(auto)",
+          "active_model": "model_1",
+          "activation_reserve_gb": -1
         }
       },
       "widgets_values": [
         "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
         "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
-        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
-        "minimax",
+        "minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors",
         "minimax_h3_video_vae_fp16.safetensors",
         "minimax_h3_audio_vae_fp32.safetensors",
-        -1,
+        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "minimax",
         "(auto)",
-        "model_1"
+        "model_1",
+        -1
       ],
       "widgets_values_named": {
         "model_1_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
         "model_2_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
-        "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
-        "clip_type": "minimax",
+        "model_3_name": "minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors",
         "video_vae_name": "minimax_h3_video_vae_fp16.safetensors",
         "audio_vae_name": "minimax_h3_audio_vae_fp32.safetensors",
-        "activation_reserve_gb": -1,
+        "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "clip_type": "minimax",
         "mmproj_name": "(auto)",
-        "active_model": "model_1"
+        "active_model": "model_1",
+        "activation_reserve_gb": -1
       },
       "color": "#035d6c",
       "bgcolor": "#2b2b2b",
@@ -1457,7 +1472,7 @@
     [
       2,
       1,
-      1,
+      3,
       6,
       1,
       "CLIP"
@@ -1465,7 +1480,7 @@
     [
       3,
       1,
-      2,
+      1,
       6,
       2,
       "VAE"
@@ -1473,7 +1488,7 @@
     [
       4,
       1,
-      3,
+      2,
       6,
       3,
       "VAE"

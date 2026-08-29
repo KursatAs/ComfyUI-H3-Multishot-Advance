@@ -69,7 +69,7 @@ Core nodes:
 
 | Node | Purpose |
 | --- | --- |
-| `MultishotAdvanceMultiModelLoader` / Multishot Advance Multi Model Loader | Loads the H3 diffusion model, CLIP/text encoder, video VAE and audio VAE from one node. `clip_type` defaults to `minimax`. |
+| `MultishotAdvanceMultiModelLoader` / Multishot Advance Multi Model Loader | Selects one of three H3 diffusion-model slots and exposes one video VAE, one audio VAE, and CLIP. Every resource is lazy-loaded independently only when its corresponding output is connected; inactive model slots and disconnected outputs are not loaded. `clip_type` defaults to `minimax`. |
 | `MultishotAdvanceControls` / Multishot Advance Controls | Central render controls: aspect ratio, megapixels on H3's fixed 32-pixel grid, frames per target clip (`frames_per_shot`), seed, steps, sampler, scheduler and target-clip count (`shot_count`). |
 | `MultishotAdvancePromptBuilder` / Multishot Advance Prompt Builder | Builds a reusable target-clip script that can connect directly to the Sampler or pass through the optional Project node. |
 | `MultishotAdvanceAIScenarioDirector` / Multishot Advance AI Scenario Director | Experimental and optional local-LLM authoring node. Converts a user scenario, with optional reference analysis, into structured English fields for Prompt Builder. It is not yet feature-complete; see the [AI Scenario Director Guide](user_guide/AI%20Scenario%20Director%20Guide.md). |
@@ -85,6 +85,41 @@ Support nodes:
 | `MultishotAdvanceMarkdownPreview` / Multishot Advance Markdown Preview | Trims leading/trailing whitespace, displays the normalized STRING/TEXT or markdown in the node UI, and passes that normalized value through `text_out`. Empty input is displayed and returned as `_No text received._`. |
 | `MultishotAdvanceProjectCachePreview` / Multishot Advance Project Cache Preview | Plays compatible cached project clips without sampling, model loading, or VAE decoding. |
 | `MultishotAdvanceSpeedBoosters` / Multishot Advance Speed Boosters (optional packs) | Applies optional H3 speed/VRAM helper patches when the matching external packs are installed. |
+
+### Multi Model Loader interface
+
+The Multishot Advance Multi Model Loader widgets appear in this order:
+
+```text
+model_1_name
+model_2_name
+model_3_name
+video_vae_name
+audio_vae_name
+clip_name
+clip_type
+mmproj_name
+active_model
+activation_reserve_gb
+```
+
+Its outputs appear in this fixed order:
+
+```text
+model
+video_vae
+audio_vae
+clip
+```
+
+Loading is controlled by the real output links in the workflow graph:
+
+- If `model` is connected, only the model selected by `active_model` is loaded.
+  The other two model slots are not loaded.
+- If `model` is not connected, no diffusion model is loaded, even though
+  `active_model` still displays a selected slot.
+- `video_vae`, `audio_vae`, and `clip` are each loaded only when that exact
+  output is connected.
 
 ### Loader activation memory reserve
 
@@ -283,11 +318,16 @@ New Prompt Builder authoring helpers are optional and default-safe:
 - `camera_preset` adds a camera-language bank such as static, slow push-in,
   handheld follow, tracking, close-up, wide establishing, aerial or arc/orbit.
   `Off` leaves camera wording fully manual.
-- `reference_image_role` controls how `<Picture 1>` is used: `off` adds no extra
-  role, `identity_reference` supplies identity, `first_frame_anchor` or
-  `last_frame_anchor` fixes the corresponding boundary, `storyboard_reference`
-  supplies composition guidance, and `identity + first_frame_anchor` combines
-  identity with the opening-frame anchor.
+- Write each Picture's purpose directly in the existing Prompt Builder fields.
+  Picture and Subject numbers are independent; one Picture may provide explicitly
+  named properties for multiple
+  subjects, objects, animals, the scene, or any body part/anatomical feature.
+  Only the declared properties transfer.
+- With multiple Pictures and a blank `reference_image_groups`, unassigned
+  Pictures remain `AUTO` instead of becoming Subject 1. The groups field remains
+  available as the legacy identity-only shorthand.
+- `reference_image_role` sets the general identity, boundary-frame, or
+  storyboard use for the declared Pictures.
 - `prompt_contract` records `auto`, `base` or `full_reference` authoring
   intent. `auto` selects full-reference only when declared reference items are
   present; the sampler still validates the result against runtime payloads.
