@@ -6,8 +6,8 @@ from .nodes.h3_console import (h3_console_banner, h3_console_info,
 install_console_patch()
 from .nodes import h3_multishot_sampler as _core
 
-# KursatAs 2026-08-24: keep the runtime version aligned with package metadata.
-__version__ = "1.3.2"
+# KursatAs 2026-09-01: keep the runtime version aligned for the DOM overlay fix.
+__version__ = "1.3.3"
 VERSION = __version__
 WEB_DIRECTORY = "web/js"
 NODE_CLASS_MAPPINGS = {}

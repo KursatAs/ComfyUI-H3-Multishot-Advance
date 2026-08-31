@@ -218,8 +218,10 @@ function textareaElements(widget) {
 }
 
 function syncPromptTextRow(textarea, height) {
-    const row = textarea?.closest?.(".grid-cols-subgrid")
-        || textarea?.parentElement?.parentElement;
+    // KursatAs 2026-08-31: Never climb through generic parent elements here.
+    // Legacy ComfyUI DOM widgets mount the textarea under .dom-widget, whose
+    // next parent is the shared full-canvas div.isolate interaction layer.
+    const row = textarea?.closest?.(".grid-cols-subgrid");
     if (!(row instanceof HTMLElement)) return;
     row.style.height = `${height + 4}px`;
     row.style.minHeight = `${height + 4}px`;

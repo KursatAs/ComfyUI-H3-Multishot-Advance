@@ -2212,7 +2212,10 @@ function findTextareasByFieldLabel(fieldName) {
             found.push(direct);
         }
 
-        const row = label.closest?.(".grid-cols-subgrid") || label.parentElement?.parentElement;
+        // KursatAs 2026-08-31: Keep label lookup inside a real widget row.
+        // A generic two-parent fallback can resolve to ComfyUI's shared
+        // div.isolate layer and accidentally search every mounted DOM widget.
+        const row = label.closest?.(".grid-cols-subgrid");
         const nested = row?.querySelectorAll?.("textarea");
         if (nested?.length) found.push(...nested);
     }
